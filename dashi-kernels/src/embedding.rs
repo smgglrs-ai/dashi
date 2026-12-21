@@ -161,8 +161,18 @@ mod proptests {
 }
 
 #[cfg(kani)]
-mod kani {
+mod kani_proofs {
     use super::*;
+
+    // Kani 0.67 checks NaN generation: a raw kani::any::<f32>() yields NaN/Inf
+    // bit patterns, so every float draw is bounded to a finite magnitude
+    // (tempura's finite-f32 harness pattern). 1e10 keeps every intermediate
+    // here finite (worst products <= ~1e20, far under f32::MAX).
+    fn any_bounded_f32() -> f32 {
+        let v: f32 = kani::any();
+        kani::assume(v.abs() <= 1.0e10);
+        v
+    }
 
     #[kani::proof]
     #[kani::unwind(32)]
@@ -178,7 +188,7 @@ mod kani {
         }
         let mut d_out = Vec::with_capacity(T * D);
         for _ in 0..T * D {
-            d_out.push(kani::any());
+            d_out.push(any_bounded_f32());
         }
         let mut d_table = vec![0.0f32; VOCAB * D];
         embedding_backward(&ids, &d_out, VOCAB, D, &mut d_table);

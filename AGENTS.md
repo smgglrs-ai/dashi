@@ -82,7 +82,13 @@ curriculum in the same commit that adds a capability an article covers.
 - Rust edition 2021, resolver v2
 - No comments unless the WHY is non-obvious
 - Tests go in `#[cfg(test)] mod tests` at the bottom of each file; Kani
-  harnesses in `#[cfg(kani)] mod kani` (they compile only under `cargo kani`)
+  harnesses in `#[cfg(kani)] mod kani_proofs` (NEVER `mod kani` — the
+  module name collides with the kani extern crate and breaks compilation
+  under `cargo kani`; found on the first fishtank run, 2026-12-21). Float
+  draws must be bounded: `kani::any::<f32>()` yields NaN/Inf bit patterns
+  that trip Kani 0.67's NaN checks — use a per-module
+  `any_bounded_f32()` helper with `kani::assume(v.abs() <= 1.0e10)`
+  (80.0 for kernels evaluating exp: silu overflows to Inf beyond ~88.7).
 - **Kani NEVER runs on the laptop** — the standing user directive from
   tempura (it OOMs the box; "NO FUCKING CBMC LOCALLY"). Local verification =
   `cargo test` + proptest ONLY. Kani runs on fishtank or the GB10s ONLY,

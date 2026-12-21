@@ -633,8 +633,18 @@ mod proptests {
 }
 
 #[cfg(kani)]
-mod kani {
+mod kani_proofs {
     use super::*;
+
+    // Kani 0.67 checks NaN generation: a raw kani::any::<f32>() yields NaN/Inf
+    // bit patterns, so every float draw is bounded to a finite magnitude
+    // (tempura's finite-f32 harness pattern). 1e10 keeps every intermediate
+    // here finite (worst products <= ~1e20, far under f32::MAX).
+    fn any_bounded_f32() -> f32 {
+        let v: f32 = kani::any();
+        kani::assume(v.abs() <= 1.0e10);
+        v
+    }
 
     #[kani::proof]
     #[kani::unwind(16)]
@@ -646,10 +656,10 @@ mod kani {
         let mut v = Vec::with_capacity(T * D);
         let mut d_out = Vec::with_capacity(T * D);
         for _ in 0..T * D {
-            q.push(kani::any());
-            k.push(kani::any());
-            v.push(kani::any());
-            d_out.push(kani::any());
+            q.push(any_bounded_f32());
+            k.push(any_bounded_f32());
+            v.push(any_bounded_f32());
+            d_out.push(any_bounded_f32());
         }
         let mut out = vec![0.0f32; T * D];
         attention_head_forward(T, D, &q, &k, &v, &mut out);
@@ -671,10 +681,10 @@ mod kani {
         let mut v = Vec::with_capacity(total);
         let mut d_out = Vec::with_capacity(total);
         for _ in 0..total {
-            q.push(kani::any());
-            k.push(kani::any());
-            v.push(kani::any());
-            d_out.push(kani::any());
+            q.push(any_bounded_f32());
+            k.push(any_bounded_f32());
+            v.push(any_bounded_f32());
+            d_out.push(any_bounded_f32());
         }
         let mut out = vec![0.0f32; total];
         attention_forward(T, H, D, &q, &k, &v, &mut out);

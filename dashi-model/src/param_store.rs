@@ -256,7 +256,7 @@ mod tests {
 }
 
 #[cfg(kani)]
-mod kani {
+mod kani_proofs {
     use super::*;
 
     /// The OOB surface of ParamStore is manifest slicing: `data[offset..offset+len]`

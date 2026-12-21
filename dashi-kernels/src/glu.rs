@@ -174,8 +174,17 @@ mod proptests {
 }
 
 #[cfg(kani)]
-mod kani {
+mod kani_proofs {
     use super::*;
+
+    // Bounded to 80, not 1e10: silu evaluates exp(-z), which overflows to
+    // +Inf for -z > ~88.7; |z| <= 80 keeps exp finite and every intermediate
+    // far from the f32 edges.
+    fn any_bounded_f32() -> f32 {
+        let v: f32 = kani::any();
+        kani::assume(v.abs() <= 80.0);
+        v
+    }
 
     #[kani::proof]
     #[kani::unwind(16)]
@@ -185,9 +194,9 @@ mod kani {
         let mut u = Vec::with_capacity(N);
         let mut d_out = Vec::with_capacity(N);
         for _ in 0..N {
-            g.push(kani::any());
-            u.push(kani::any());
-            d_out.push(kani::any());
+            g.push(any_bounded_f32());
+            u.push(any_bounded_f32());
+            d_out.push(any_bounded_f32());
         }
         let mut d_g = vec![0.0f32; N];
         let mut d_u = vec![0.0f32; N];

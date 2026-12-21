@@ -15,8 +15,22 @@ and overflow — exactly what bounded model checking proves absent.
 
 ## The staged harnesses
 
-dashi v0 stages four `#[cfg(kani)]` harnesses (they compile only under
-`cargo kani`, so normal builds never see them):
+dashi stages its harnesses in `#[cfg(kani)] mod kani_proofs` (they compile
+only under `cargo kani`, so normal builds never see them). Two conventions
+are load-bearing, both learned the hard way on the first fishtank run:
+
+1. **The module is never named `kani`** — it collides with the `kani`
+   extern crate, making every `kani::proof`/`kani::any` ambiguous and even
+   breaking the production `assert!`s in the same file (E0659).
+2. **Float draws are bounded.** A raw `kani::any::<f32>()` yields NaN/Inf
+   bit patterns, and Kani 0.67's float checks flag the NaN arithmetic they
+   produce — even though the no-panic/no-OOB property the harness exists
+   for holds everywhere. Every float draw goes through a per-module
+   `any_bounded_f32()` helper: `kani::assume(v.abs() <= 1.0e10)` (which
+   also excludes NaN and ±Inf). Kernels evaluating `exp` use a tighter
+   bound (80 — `exp(1e10)` overflows to Inf).
+
+The current set:
 
 | Harness | What it proves |
 |---|---|

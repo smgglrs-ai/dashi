@@ -68,10 +68,19 @@ Last updated: 2026-12-21 (feat/model: first end-to-end model + gates; feat/block
 
 ## Open items (do not assume done)
 
-- Kani run of the 10 staged harnesses (matmul fwd/bwd, rmsnorm, adamw +
-  feat/blocks: embedding bwd, softmax_ce bwd, silu_glu bwd, linear bwd +
-  feat/model: param_store view_at symbolic-manifest, view-by-name) —
-  written, NOT yet run (laptop Kani ban; fishtank/GB10 capped window).
+- Kani run — FIRST FISHTANK ROUND COMPLETE (2026-12-21): the four v0
+  harnesses (matmul fwd/bwd, rmsnorm, adamw) VERIFIED 4/4 after two
+  harness-pattern fixes (module named `kani` collides with the extern
+  crate → renamed `kani_proofs` repo-wide; raw `kani::any::<f32>()`
+  yields NaN/Inf bit patterns tripping Kani 0.67's NaN checks →
+  per-module `any_bounded_f32()` bounded draws, 1e10 / 80 for exp
+  kernels). The kernels' no-panic/no-OOB properties held on the FIRST
+  unpatched attempt — every failure was NaN-class, zero OOB. Fixes
+  applied to all 12 staged harnesses (kernels 10, opt 1, model 1); peak
+  RSS 2.14 GB under the 32G cap; rmsnorm is the expensive one (~49 min
+  under full IEEE float modeling). Full 12-harness re-run on fishtank
+  PENDING (verifies the blocks/attention/param_store harnesses for the
+  first time).
 - ~~`TrainableLayer` impls for the remaining blocks + first model assembly
   (tiny transformer).~~ CLOSED across feat/blocks (Linear, RmsNormBlock,
   embedding / SiLU-GLU / softmax-CE free kernels) and feat/model (the
