@@ -6,8 +6,8 @@ license.workspace = true
 repository.workspace = true
 description = "f32/BF16 training kernels: forward + hand-written backward, fixed reduction order"
 
-# dashi-kernel-api lands as a dependency when the TrainableLayer impls do
-# (the free-function kernels are deliberately api-free today).
+[dependencies]
+dashi-kernel-api.workspace = true
 
 [dev-dependencies]
 dashi-data.workspace = true

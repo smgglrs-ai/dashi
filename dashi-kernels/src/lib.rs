@@ -6,5 +6,10 @@
 //! style) or bisect-gated. No autograd — every backward here is the product
 //! and is gated against finite differences in `proptest`.
 
+pub mod embedding;
+pub mod glu;
+pub mod linear;
+pub mod loss;
 pub mod matmul;
 pub mod rmsnorm;
+pub mod rmsnorm_block;
