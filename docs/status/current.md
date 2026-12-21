@@ -1,6 +1,8 @@
 # dashi status — current
 
-Last updated: 2026-12-21 (feat/corpus: experiment-capture layer — corpus/batcher, loss chronology, dense checkpoints; feat/model before that)
+Last updated: 2026-12-21 (feat/corpus: experiment-capture layer — corpus/
+batcher, loss chronology, dense checkpoints; feat/tla: DpStep TLA+ model,
+safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Verified state
 
@@ -106,6 +108,33 @@ Last updated: 2026-12-21 (feat/corpus: experiment-capture layer — corpus/batch
   captured checkpoints reload carrying exactly the run's step-0..n prefix
   record (bit-exact); config mismatches (window > max_seq, empty/short
   corpus) are errors, not panics.
+- **tla/ DpStep** (feat/tla, 2026-12-21): the DP training step as a
+  TLC-checked state machine (`tla/DpStep.tla`, modeled after tempura's
+  KvTransfer.tla). N ranks run per-rank `LocalGrad → ring collective →
+  CompleteCombine → ApplyOpt` with fully nondeterministic interleaving
+  (including one-step cross-collective skew — a fast rank's step-s+1
+  segments buffer until the slow peer applies step s). The ring is
+  chunk-level and faithful to tp-ring: `2N-2` steps, reduce-scatter
+  add-folds then allgather copy-folds, rank r sends chunk `(r-t) mod N`
+  at step t, and the single load-bearing guard "send t requires fold of
+  t-1" from which the whole pipeline emerges. Gradients are abstract
+  values from a finite set; the combine is an exact per-chunk sum.
+  SAFETY (7 invariants incl. conservation, no-early-apply, cross-rank
+  agreement, no-gradient-loss, applied-value = exact sum) and LIVENESS
+  (`StepCompletes` under weak fairness on the five progress actions)
+  are TLC-clean at N=2 (3 steps, grads {0,1}: 179k states) and N=3
+  (2 steps grads {1}: 1.9k states; 1 step grads {0,1}: 416k states) —
+  TLC2 2026.11.06, ~68 s total under the 4 GiB cap. NON-VACUITY: three
+  deliberately broken companions fail exactly as designed — dropping
+  the send-dependency guard violates `CombinedBufferFull`; removing
+  fairness (with explicit stutter self-loops) violates `StepCompletes`;
+  message loss under full fairness stalls mid-collective (liveness
+  fails) while ALL safety invariants still hold. Protocol observations
+  for the Rust side recorded in tla/README.md: loss ⇒ stall never
+  corruption; the completion criterion needs both sent=all and
+  folded=all (each alone deadlocks or corrupts); cross-rank skew is
+  structurally bounded to one training step; folds need no ordering
+  constraint (distinct chunks per step).
 - **docs site**: Zola + adidoks (theme submodule, same as tempura),
   10 pages / 7 sections of teaching curriculum; `zola build` green locally,
   pages.yml deploys on docs/** pushes.
@@ -136,9 +165,11 @@ Last updated: 2026-12-21 (feat/corpus: experiment-capture layer — corpus/batch
   `LossChronology`/`StepRecord`, `TinyModel::loss_per_position`, `DSHK`
   checkpoints with `CheckpointSchedule`, and `train_with_capture` — all
   gated, see the Verified state entries.
-- TLA+ model of the DP step protocol (conservation: each gradient batch
+- ~~TLA+ model of the DP step protocol (conservation: each gradient batch
   combined and applied exactly once per step; no double-apply; the
-  tempura KvTransfer pattern).
+  tempura KvTransfer pattern).~~ CLOSED on feat/tla (2026-12-21):
+  `DpStep.tla` — safety + liveness TLC-clean at N=2/3, non-vacuity via
+  three broken companions; see the Verified state entry.
 - Verus modules (optimizer invariants, shape algebra) + drift detection,
   mirroring tempura's verus-verified/ discipline.
 - GPU path on the GB10s: cutile JIT probe on sm_121 FIRST (tempura's

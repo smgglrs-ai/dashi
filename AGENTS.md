@@ -31,9 +31,9 @@ Record session progress there; archive completed items to `docs/history/`.**
    bit-patterns across world sizes.
 4. **Verification to the maximum extent each tool supports.** Kani (bounded
    safety, `#[cfg(kani)]` harnesses), Verus (unbounded deductive, queued),
-   TLA+ (the DP step protocol, queued), proptest (float properties:
-   finite-difference gradient gates), DualPipeline-style reference gates.
-   New code without verification is incomplete code.
+   TLA+ (the DP step protocol — TLC-checked, `tla/DpStep.tla`), proptest
+   (float properties: finite-difference gradient gates), DualPipeline-style
+   reference gates. New code without verification is incomplete code.
 
 ## Layout
 
@@ -64,7 +64,15 @@ dashi-model/        the first end-to-end model: flat ParamStore (one
                     corrupt-file rejection; 2 staged Kani harnesses
                     (manifest slicing) + 1 in dashi-data (batcher index
                     arithmetic)
-tla/                TLC models (the DP step protocol — queued)
+tla/                TLC models: DpStep.tla — the DP training step as a
+                    state machine (ring reduce-scatter/allgather at chunk
+                    level, nondeterministic interleavings + one-step
+                    cross-collective skew), safety invariants (conservation,
+                    no-early-apply, agreement, no-gradient-loss, per-chunk
+                    exact sums) + liveness (StepCompletes under weak
+                    fairness) TLC-clean at N=2 and N=3; three deliberately
+                    broken companions prove the gates are non-vacuous
+                    (tla/README.md has the results + protocol observations)
 docs/               Zola site (adidoks theme, git submodule) with the full
                     teaching curriculum — deployed by
                     .github/workflows/pages.yml to
