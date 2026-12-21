@@ -41,7 +41,9 @@ Record session progress there; archive completed items to `docs/history/`.**
 dashi-kernel-api/   traits only, zero impls (Optimizer, GradientCombine,
                     TrainableLayer, Verified* contracts)
 dashi-kernels/      f32 CPU reference kernels: forward + hand-written
-                    backward, FD-gated (matmul, rmsnorm today)
+                    backward, FD-gated (matmul, rmsnorm, linear, embedding,
+                    SiLU-GLU, softmax-CE) + TrainableLayer impls (Linear,
+                    RmsNormBlock)
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules
 dashi-data/         deterministic corpus pipeline: SplitMix64, seeded
                     order-stable doc sharding

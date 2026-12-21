@@ -1,6 +1,6 @@
 # dashi status — current
 
-Last updated: 2026-12-21 (v0 scaffold, first commit)
+Last updated: 2026-12-21 (feat/blocks: training blocks + gates; v0 scaffold before that)
 
 ## Verified state
 
@@ -11,6 +11,20 @@ Last updated: 2026-12-21 (v0 scaffold, first commit)
   fixed loop orders (the order-faithful spec). Gates: identity/known-product
   unit tests; FD proptests (f64 central differences validate the FORMULA at
   1e-6, the f32 kernel sits in the f32 band vs the f64 analytic gradient).
+- **dashi-kernels blocks** (feat/blocks, 2026-12-21): `Linear`
+  (`TrainableLayer`, free `linear_forward`/`linear_backward` kernels; the
+  trait methods return `KernelError::Shape`, the free kernels assert;
+  `linear_forward` pinned bit-exact against matmul's b-as-column),
+  `RmsNormBlock` (trait wrapper over the rmsnorm free kernels, bit-exact
+  vs them, FD proptest through the trait), token `embedding` (scatter-add
+  backward with ascending-position accumulation as the spec — the order is
+  observable in f32 when positions share a token, unit-pinned with the
+  1e20/−1e20/1.0 triple), SiLU-GLU (σ and silu each defined ONCE, shared
+  by forward and backward), and softmax cross-entropy (stable, forward and
+  backward share the same m/s op sequence). Every backward carries the
+  two-sided FD proptest; 4 new staged Kani harnesses (embedding bwd
+  T=4/vocab=8/d=3, softmax_ce bwd n=8, silu_glu bwd n=8, linear bwd
+  m=3/k=4). `dashi-kernel-api` re-added as a real dependency.
 - **dashi-opt**: AdamW — bias correction, decoupled weight decay, ascending
   element loop. Gates: first-step bias-correction identity, bit-determinism
   across repeated runs (to_bits), shape errors not panics.
@@ -27,11 +41,14 @@ Last updated: 2026-12-21 (v0 scaffold, first commit)
 
 ## Open items (do not assume done)
 
-- Kani run of the 4 staged harnesses (matmul fwd/bwd, rmsnorm, adamw) —
+- Kani run of the 8 staged harnesses (matmul fwd/bwd, rmsnorm, adamw +
+  feat/blocks: embedding bwd, softmax_ce bwd, silu_glu bwd, linear bwd) —
   written, NOT yet run (laptop Kani ban; fishtank/GB10 capped window).
-- `TrainableLayer` impls (Linear, RMSNorm block) + first model assembly
-  (tiny transformer: embedding, attention, GLU FFN, softmax-CE — each block
-  forward+backward+gates).
+- `TrainableLayer` impls for the remaining blocks + first model assembly
+  (tiny transformer). LANDED in feat/blocks: Linear, RmsNormBlock, and the
+  embedding / SiLU-GLU / softmax-CE free kernels (each fwd+bwd+gates).
+  Still open: the attention block (fwd+bwd+FD gates) and wiring the blocks
+  into a trainable model with a loss and an optimizer loop.
 - Corpus pipeline beyond sharding: tokenized docs → deterministic batches,
   per-token loss chronology, dense checkpoint schedule.
 - TLA+ model of the DP step protocol (conservation: each gradient batch

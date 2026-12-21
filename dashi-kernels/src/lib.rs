@@ -7,5 +7,10 @@
 //! and is gated against finite differences in `proptest`.
 
 pub mod attention;
+pub mod embedding;
+pub mod glu;
+pub mod linear;
+pub mod loss;
 pub mod matmul;
 pub mod rmsnorm;
+pub mod rmsnorm_block;
