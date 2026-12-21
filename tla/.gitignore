@@ -1,0 +1,5 @@
+states/
+*.log
+*.err
+*_TTrace_*.tla
+*_TTrace_*.bin
