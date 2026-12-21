@@ -18,3 +18,5 @@ at a scale where every hypothesis is affordable.
   research.
 - [dashi trains, tempura inspects](the-loop/) — the closed loop, and the
   first experiments worth running on it.
+- [The first deterministic training run](first-run/) — the tiny LM, the
+  flat ParamStore, and the three gates that make a run a fact.

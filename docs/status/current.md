@@ -1,6 +1,6 @@
 # dashi status — current
 
-Last updated: 2026-12-21 (feat/blocks: training blocks + gates; v0 scaffold before that)
+Last updated: 2026-12-21 (feat/model: first end-to-end model + gates; feat/blocks before that)
 
 ## Verified state
 
@@ -35,20 +35,48 @@ Last updated: 2026-12-21 (feat/blocks: training blocks + gates; v0 scaffold befo
   tp-ring. Gate (in-process MemWorld, worlds 2 and 3): every rank's combined
   grads BIT-EQUAL to `ring_reference`; params bit-identical across ranks;
   params bit-equal to a local AdamW run on the reference gradients.
+- **dashi-model** (feat/model, 2026-12-21): the first end-to-end model.
+  `ParamStore` — ALL parameters in one flat `Vec<f32>` behind an ordered
+  named manifest; init is a pure function of (specs, seed): manifest order,
+  storage order, uniform ±1/√fan_in from one SplitMix64 stream (fan_in
+  documented per weight type: linear weights use their input width, RMSNorm
+  gains use 1, the embedding uses the GPT-2 0.02 constant). `TinyModel` —
+  pre-norm decoder-only LM over the gated kernels (attention/linear/
+  rmsnorm/silu-glu/softmax-ce — zero new kernel math), with the
+  order-faithful composition choices FIXED and documented: residual add
+  `resid + block_out` (residual first), residual split `d_out + d_sublayer`
+  (residual path first), q/k/v → `(d_q+d_k)+d_v`, gate before up, per-
+  position gradient accumulation ascending, loss = mean over positions
+  ascending (divided once). Backward reuses forward intermediates via an
+  internal ForwardCache (cache, not recompute — the adjoint consumes
+  exactly the forward's values); `loss_and_backward` runs ONE forward per
+  training step. `train_step` composes through `dp_step` + AdamW directly
+  on the flat vectors; `train` returns the per-step loss chronology.
+  GATES: training smoke (vocab16/d32/h2/l2/f64, repeating 16-token
+  pattern, 100 AdamW steps, lr 1e-2): 2.7928822 → 0.001611626 (< 0.6×
+  bar cleared ~1700×); FULL-run bit-determinism: two runs from the same
+  seed agree in `to_bits()` at EVERY step for losses AND params;
+  end-to-end FD wiring check (13 probes across every block type, f32
+  central differences h=1e-2): worst relative error 0.00175 inside the
+  pinned 5e-2-rel + 5e-4-abs band; manifest roundtrip + init determinism
+  unit tests. 2 staged Kani harnesses (symbolic-manifest view_at/
+  view_mut_at slicing + name-lookup path) — written, NOT run (laptop Kani
+  ban).
 - **docs site**: Zola + adidoks (theme submodule, same as tempura),
-  9 pages / 7 sections of teaching curriculum; `zola build` green locally,
+  10 pages / 7 sections of teaching curriculum; `zola build` green locally,
   pages.yml deploys on docs/** pushes.
 
 ## Open items (do not assume done)
 
-- Kani run of the 8 staged harnesses (matmul fwd/bwd, rmsnorm, adamw +
-  feat/blocks: embedding bwd, softmax_ce bwd, silu_glu bwd, linear bwd) —
+- Kani run of the 10 staged harnesses (matmul fwd/bwd, rmsnorm, adamw +
+  feat/blocks: embedding bwd, softmax_ce bwd, silu_glu bwd, linear bwd +
+  feat/model: param_store view_at symbolic-manifest, view-by-name) —
   written, NOT yet run (laptop Kani ban; fishtank/GB10 capped window).
-- `TrainableLayer` impls for the remaining blocks + first model assembly
-  (tiny transformer). LANDED in feat/blocks: Linear, RmsNormBlock, and the
-  embedding / SiLU-GLU / softmax-CE free kernels (each fwd+bwd+gates).
-  Still open: the attention block (fwd+bwd+FD gates) and wiring the blocks
-  into a trainable model with a loss and an optimizer loop.
+- ~~`TrainableLayer` impls for the remaining blocks + first model assembly
+  (tiny transformer).~~ CLOSED across feat/blocks (Linear, RmsNormBlock,
+  embedding / SiLU-GLU / softmax-CE free kernels) and feat/model (the
+  attention block + the first model: TinyModel with loss, hand-wired
+  backward and the training loop, gated).
 - Corpus pipeline beyond sharding: tokenized docs → deterministic batches,
   per-token loss chronology, dense checkpoint schedule.
 - TLA+ model of the DP step protocol (conservation: each gradient batch

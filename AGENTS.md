@@ -49,6 +49,13 @@ dashi-data/         deterministic corpus pipeline: SplitMix64, seeded
                     order-stable doc sharding
 dashi-train/        the rig: dp_step over the ring collective, RingCombine
                     bridge, checkpointing/chronology (queued)
+dashi-model/        the first end-to-end model: flat ParamStore (one
+                    Vec<f32> + named manifest, SplitMix64 init) + TinyModel
+                    (pre-norm decoder-only LM wired by hand through the
+                    gated kernels, hand-written backward) + the train_step/
+                    train loop over dp_step; gates: smoke (2.79 → 0.0016),
+                    bit-determinism every step, end-to-end FD wiring check;
+                    2 staged Kani harnesses (manifest slicing)
 tla/                TLC models (the DP step protocol — queued)
 docs/               Zola site (adidoks theme, git submodule) with the full
                     teaching curriculum — deployed by

@@ -1,0 +1,19 @@
+[package]
+name = "dashi-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The first end-to-end model: flat ParamStore + tiny decoder-only LM wired through the gated kernels"
+
+[dependencies]
+dashi-kernel-api.workspace = true
+dashi-kernels.workspace = true
+dashi-data.workspace = true
+dashi-opt.workspace = true
+dashi-train.workspace = true
+
+[lints.rust]
+# cfg(kani) gates the staged harnesses (inert under cargo build/test);
+# registering it keeps the genuinely-unexpected cfg warnings live.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

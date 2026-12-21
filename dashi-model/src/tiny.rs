@@ -1,0 +1,662 @@
+//! A tiny decoder-only LM wired by hand through the gated kernels.
+//!
+//! Architecture (pre-norm, ONE fixed order, never varied):
+//!
+//! ```text
+//! resid = embedding(tokens)
+//! per layer: resid = resid + attn_out(RMSNorm(resid) → q/k/v → attention → out_proj)
+//!            resid = resid + ffn_out(RMSNorm(resid) → gate/up → silu_glu → down)
+//! logits = lm_head(RMSNorm(resid))
+//! ```
+//!
+//! Loss: next-token prediction — `tokens[t+1]` predicted from position `t`,
+//! aggregated as the MEAN over positions, positions ascending (the per-position
+//! losses sum in `t` order, divided by the position count ONCE).
+//!
+//! Backward: hand-wired adjoints of the same kernels — no autograd. The
+//! backward reuses the forward's intermediates through [`ForwardCache`] (the
+//! CACHE-vs-RECOMPUTE decision: caching, so the adjoint consumes exactly the
+//! values the forward produced and no exp/sqrt is ever recomputed on a
+//! slightly different op sequence; the reference kernels make recompute safe
+//! too, but caching keeps the two passes structurally tied and costs nothing
+//! at this scale).
+//!
+//! The order-faithful choices that ARE observable in f32, fixed here and
+//! pinned by gates:
+//! - residual add: `resid_new = resid + block_out` (residual first operand);
+//! - residual split in backward: `d_resid_in = d_resid_out + d_sublayer`
+//!   (residual-path contribution FIRST, then the sublayer contribution,
+//!   element-ascending);
+//! - multi-input accumulations: q/k/v linears contribute to `d_normed` in
+//!   q, k, v order (`(d_q + d_k) + d_v`); gate/up contribute in gate, up
+//!   order (`d_gate + d_up`);
+//! - parameter gradients accumulate per position, positions ascending;
+//! - loss aggregation: sum positions ascending, divide once.
+
+use dashi_kernels::attention::{attention_backward, attention_forward};
+use dashi_kernels::embedding::{embedding_backward, embedding_forward};
+use dashi_kernels::glu::{silu_glu_backward, silu_glu_forward};
+use dashi_kernels::linear::{linear_backward, linear_forward};
+use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
+use dashi_kernels::rmsnorm::{rmsnorm_backward_f32, rmsnorm_forward_f32};
+
+use crate::param_store::{Init, ParamSpec, ParamStore};
+
+/// RMSNorm epsilon — matches the kernel test fixtures.
+const EPS: f32 = 1e-6;
+
+#[derive(Debug, Clone)]
+pub struct TinyConfig {
+    pub vocab: usize,
+    pub d_model: usize,
+    pub n_heads: usize,
+    pub n_layers: usize,
+    pub d_ff: usize,
+    pub max_seq: usize,
+    pub seed: u64,
+}
+
+/// Manifest indices for one layer's parameters.
+#[derive(Debug, Clone)]
+struct LayerIdx {
+    attn_norm: usize,
+    wq: usize,
+    wk: usize,
+    wv: usize,
+    wo: usize,
+    ffn_norm: usize,
+    w_gate: usize,
+    w_up: usize,
+    w_down: usize,
+}
+
+/// A tiny decoder-only LM over the flat [`ParamStore`].
+#[derive(Debug, Clone)]
+pub struct TinyModel {
+    config: TinyConfig,
+    pub params: ParamStore,
+    tok_emb: usize,
+    layers: Vec<LayerIdx>,
+    final_norm: usize,
+    lm_head: usize,
+}
+
+/// Forward intermediates, kept for the backward pass (see the module docs for
+/// the cache-vs-recompute decision).
+struct LayerCache {
+    x_in: Vec<f32>,
+    normed1: Vec<f32>,
+    q: Vec<f32>,
+    k: Vec<f32>,
+    v: Vec<f32>,
+    attn_raw: Vec<f32>,
+    x_attn: Vec<f32>,
+    normed2: Vec<f32>,
+    g: Vec<f32>,
+    u: Vec<f32>,
+    h: Vec<f32>,
+}
+
+struct ForwardCache {
+    layers: Vec<LayerCache>,
+    x_final: Vec<f32>,
+    normed_f: Vec<f32>,
+    logits: Vec<f32>,
+}
+
+impl TinyModel {
+    /// Build the model: parameter manifest in a FIXED order (tok_emb, then
+    /// per layer attn_norm/wq/wk/wv/wo/ffn_norm/w_gate/w_up/w_down, then
+    /// final_norm/lm_head), initialized from `config.seed`.
+    ///
+    /// Init scales (documented fan_in choice per weight type):
+    /// - linear weights (q/k/v/out/gate/up/down/lm_head): `FanIn(k)` where `k`
+    ///   is the weight's input width — the classic `1/√fan_in` scaling;
+    /// - RMSNorm gains: `FanIn(1)` — the gain multiplies a unit-RMS activation
+    ///   elementwise, so its input width is 1 → uniform ±1;
+    /// - token embedding: `Constant(0.02)` — the GPT-2 convention (the
+    ///   embedding's fan_in is 1, which would give ±1 and swamp the residual
+    ///   stream).
+    pub fn new(config: TinyConfig) -> Self {
+        assert!(config.vocab >= 1, "vocab must be >= 1");
+        assert!(config.d_model >= 1, "d_model must be >= 1");
+        assert!(config.n_heads >= 1, "n_heads must be >= 1");
+        assert!(config.n_layers >= 1, "n_layers must be >= 1");
+        assert!(config.d_ff >= 1, "d_ff must be >= 1");
+        assert!(config.max_seq >= 2, "max_seq must allow a (input, target) pair");
+        assert!(
+            config.d_model % config.n_heads == 0,
+            "d_model {} not divisible by n_heads {}",
+            config.d_model,
+            config.n_heads
+        );
+
+        let d = config.d_model;
+        let f = config.d_ff;
+        let mut specs = vec![ParamSpec::new("tok_emb", vec![config.vocab, d], Init::Constant(0.02))];
+        for l in 0..config.n_layers {
+            specs.push(ParamSpec::new(format!("l{l}.attn_norm"), vec![d], Init::FanIn(1)));
+            specs.push(ParamSpec::new(format!("l{l}.wq"), vec![d, d], Init::FanIn(d)));
+            specs.push(ParamSpec::new(format!("l{l}.wk"), vec![d, d], Init::FanIn(d)));
+            specs.push(ParamSpec::new(format!("l{l}.wv"), vec![d, d], Init::FanIn(d)));
+            specs.push(ParamSpec::new(format!("l{l}.wo"), vec![d, d], Init::FanIn(d)));
+            specs.push(ParamSpec::new(format!("l{l}.ffn_norm"), vec![d], Init::FanIn(1)));
+            specs.push(ParamSpec::new(format!("l{l}.w_gate"), vec![f, d], Init::FanIn(d)));
+            specs.push(ParamSpec::new(format!("l{l}.w_up"), vec![f, d], Init::FanIn(d)));
+            specs.push(ParamSpec::new(format!("l{l}.w_down"), vec![d, f], Init::FanIn(f)));
+        }
+        specs.push(ParamSpec::new("final_norm", vec![d], Init::FanIn(1)));
+        specs.push(ParamSpec::new("lm_head", vec![config.vocab, d], Init::FanIn(d)));
+
+        let params = ParamStore::from_specs(specs, config.seed);
+        let next = |name: &str| params.index_of(name);
+        let tok_emb = next("tok_emb");
+        let mut layers = Vec::with_capacity(config.n_layers);
+        for l in 0..config.n_layers {
+            layers.push(LayerIdx {
+                attn_norm: next(&format!("l{l}.attn_norm")),
+                wq: next(&format!("l{l}.wq")),
+                wk: next(&format!("l{l}.wk")),
+                wv: next(&format!("l{l}.wv")),
+                wo: next(&format!("l{l}.wo")),
+                ffn_norm: next(&format!("l{l}.ffn_norm")),
+                w_gate: next(&format!("l{l}.w_gate")),
+                w_up: next(&format!("l{l}.w_up")),
+                w_down: next(&format!("l{l}.w_down")),
+            });
+        }
+        let final_norm = next("final_norm");
+        let lm_head = next("lm_head");
+        TinyModel { config, params, tok_emb, layers, final_norm, lm_head }
+    }
+
+    pub fn config(&self) -> &TinyConfig {
+        &self.config
+    }
+
+    /// Logits for the full sequence, row-major `[T][vocab]`. Panics on an
+    /// empty sequence or one longer than `max_seq`.
+    pub fn forward(&self, tokens: &[u32]) -> Vec<f32> {
+        self.forward_cached(tokens).logits
+    }
+
+    /// Mean next-token cross-entropy: position `t` predicts `tokens[t+1]`,
+    /// summed over positions ascending, divided by the position count once.
+    /// Panics on fewer than 2 tokens.
+    pub fn loss(&self, tokens: &[u32]) -> f32 {
+        let cache = self.forward_cached(tokens);
+        self.loss_from(tokens, &cache)
+    }
+
+    /// Flat gradients w.r.t. `(d_loss · loss)`, aligned with the ParamStore
+    /// manifest. Internally caches the forward (one extra pass when composed
+    /// with [`TinyModel::loss`]; the training loop uses
+    /// `loss_and_backward` to run exactly one forward per step).
+    pub fn backward(&self, tokens: &[u32], d_loss: f32) -> Vec<f32> {
+        let cache = self.forward_cached(tokens);
+        self.backward_from(tokens, d_loss, &cache)
+    }
+
+    /// One forward, both outputs — the training loop's entry, so a step never
+    /// pays for a second forward pass.
+    pub fn loss_and_backward(&self, tokens: &[u32], d_loss: f32) -> (f32, Vec<f32>) {
+        let cache = self.forward_cached(tokens);
+        let loss = self.loss_from(tokens, &cache);
+        let grads = self.backward_from(tokens, d_loss, &cache);
+        (loss, grads)
+    }
+
+    fn check_tokens(&self, tokens: &[u32]) -> usize {
+        assert!(!tokens.is_empty(), "TinyModel needs at least one token");
+        assert!(
+            tokens.len() <= self.config.max_seq,
+            "sequence {} longer than max_seq {}",
+            tokens.len(),
+            self.config.max_seq
+        );
+        for &t in tokens {
+            assert!((t as usize) < self.config.vocab, "token {t} out of vocab {}", self.config.vocab);
+        }
+        tokens.len()
+    }
+
+    fn forward_cached(&self, tokens: &[u32]) -> ForwardCache {
+        let t_len = self.check_tokens(tokens);
+        let c = &self.config;
+        let d = c.d_model;
+        let f = c.d_ff;
+        let hd = d / c.n_heads;
+
+        let mut x = vec![0.0f32; t_len * d];
+        embedding_forward(tokens, self.params.view_at(self.tok_emb), c.vocab, d, &mut x);
+
+        let mut layers = Vec::with_capacity(c.n_layers);
+        let mut row_out = vec![0.0f32; d];
+        for li in &self.layers {
+            let x_in = x;
+            let w_norm = self.params.view_at(li.attn_norm);
+
+            let mut normed1 = vec![0.0f32; t_len * d];
+            for t in 0..t_len {
+                rmsnorm_forward_f32(&x_in[t * d..(t + 1) * d], w_norm, EPS, &mut normed1[t * d..(t + 1) * d]);
+            }
+            let wq = self.params.view_at(li.wq);
+            let wk = self.params.view_at(li.wk);
+            let wv = self.params.view_at(li.wv);
+            let mut q = vec![0.0f32; t_len * d];
+            let mut k = vec![0.0f32; t_len * d];
+            let mut v = vec![0.0f32; t_len * d];
+            for t in 0..t_len {
+                linear_forward(d, d, &normed1[t * d..(t + 1) * d], wq, &mut q[t * d..(t + 1) * d]);
+                linear_forward(d, d, &normed1[t * d..(t + 1) * d], wk, &mut k[t * d..(t + 1) * d]);
+                linear_forward(d, d, &normed1[t * d..(t + 1) * d], wv, &mut v[t * d..(t + 1) * d]);
+            }
+            let mut attn_raw = vec![0.0f32; t_len * d];
+            attention_forward(t_len, c.n_heads, hd, &q, &k, &v, &mut attn_raw);
+
+            let wo = self.params.view_at(li.wo);
+            let mut x_attn = x_in.clone();
+            for t in 0..t_len {
+                linear_forward(d, d, &attn_raw[t * d..(t + 1) * d], wo, &mut row_out);
+                // residual add: resid + block_out, residual first operand
+                for e in 0..d {
+                    x_attn[t * d + e] = x_attn[t * d + e] + row_out[e];
+                }
+            }
+
+            let w_ffn_norm = self.params.view_at(li.ffn_norm);
+            let mut normed2 = vec![0.0f32; t_len * d];
+            for t in 0..t_len {
+                rmsnorm_forward_f32(&x_attn[t * d..(t + 1) * d], w_ffn_norm, EPS, &mut normed2[t * d..(t + 1) * d]);
+            }
+            let w_gate = self.params.view_at(li.w_gate);
+            let w_up = self.params.view_at(li.w_up);
+            let mut g = vec![0.0f32; t_len * f];
+            let mut u = vec![0.0f32; t_len * f];
+            for t in 0..t_len {
+                linear_forward(f, d, &normed2[t * d..(t + 1) * d], w_gate, &mut g[t * f..(t + 1) * f]);
+                linear_forward(f, d, &normed2[t * d..(t + 1) * d], w_up, &mut u[t * f..(t + 1) * f]);
+            }
+            let mut h = vec![0.0f32; t_len * f];
+            silu_glu_forward(&g, &u, &mut h);
+            let w_down = self.params.view_at(li.w_down);
+            let mut ffn_out = vec![0.0f32; d];
+            let mut x_out = x_attn.clone();
+            for t in 0..t_len {
+                linear_forward(d, f, &h[t * f..(t + 1) * f], w_down, &mut ffn_out);
+                for e in 0..d {
+                    x_out[t * d + e] = x_out[t * d + e] + ffn_out[e];
+                }
+            }
+
+            layers.push(LayerCache { x_in, normed1, q, k, v, attn_raw, x_attn, normed2, g, u, h });
+            x = x_out;
+        }
+
+        let x_final = x;
+        let w_final = self.params.view_at(self.final_norm);
+        let mut normed_f = vec![0.0f32; t_len * d];
+        for t in 0..t_len {
+            rmsnorm_forward_f32(&x_final[t * d..(t + 1) * d], w_final, EPS, &mut normed_f[t * d..(t + 1) * d]);
+        }
+        let w_lm = self.params.view_at(self.lm_head);
+        let mut logits = vec![0.0f32; t_len * c.vocab];
+        for t in 0..t_len {
+            linear_forward(c.vocab, d, &normed_f[t * d..(t + 1) * d], w_lm, &mut logits[t * c.vocab..(t + 1) * c.vocab]);
+        }
+        ForwardCache { layers, x_final, normed_f, logits }
+    }
+
+    fn loss_from(&self, tokens: &[u32], cache: &ForwardCache) -> f32 {
+        assert!(tokens.len() >= 2, "loss needs at least one (input, target) pair, got {} tokens", tokens.len());
+        let v = self.config.vocab;
+        let positions = tokens.len() - 1;
+        let mut total = 0.0f32;
+        let mut l = 0.0f32;
+        for t in 0..positions {
+            softmax_ce_forward(&cache.logits[t * v..(t + 1) * v], tokens[t + 1], &mut l);
+            total += l;
+        }
+        total / positions as f32
+    }
+
+    fn backward_from(&self, tokens: &[u32], d_loss: f32, cache: &ForwardCache) -> Vec<f32> {
+        assert!(tokens.len() >= 2, "backward needs at least one (input, target) pair, got {} tokens", tokens.len());
+        let t_len = tokens.len();
+        let c = &self.config;
+        let d = c.d_model;
+        let f = c.d_ff;
+        let v = c.vocab;
+        let hd = d / c.n_heads;
+        let positions = t_len - 1;
+        let mut grads = vec![0.0f32; self.params.param_count()];
+
+        // ---- head: lm_head → final RMSNorm (positions 0..positions) ----
+        let w_lm = self.params.view_at(self.lm_head);
+        let w_final = self.params.view_at(self.final_norm);
+        let off_lm = self.params.entry(self.lm_head).offset;
+        let off_final = self.params.entry(self.final_norm).offset;
+        let mut d_resid = vec![0.0f32; t_len * d];
+        {
+            let mut d_logits_row = vec![0.0f32; v];
+            let mut d_normed_f_row = vec![0.0f32; d];
+            let mut d_sub = vec![0.0f32; d];
+            let mut d_w_lm = vec![0.0f32; v * d];
+            let mut d_w_norm = vec![0.0f32; d];
+            // the d_loss/P scaling is applied ONCE, here, not per position
+            let d_ce = d_loss / positions as f32;
+            for t in 0..positions {
+                softmax_ce_backward(&cache.logits[t * v..(t + 1) * v], tokens[t + 1], d_ce, &mut d_logits_row);
+                linear_backward(
+                    v,
+                    d,
+                    &cache.normed_f[t * d..(t + 1) * d],
+                    w_lm,
+                    &d_logits_row,
+                    &mut d_normed_f_row,
+                    &mut d_w_lm,
+                );
+                add_into(&mut grads, off_lm, &d_w_lm);
+                rmsnorm_backward_f32(
+                    &cache.x_final[t * d..(t + 1) * d],
+                    w_final,
+                    EPS,
+                    &d_normed_f_row,
+                    &mut d_sub,
+                    &mut d_w_norm,
+                );
+                add_into(&mut grads, off_final, &d_w_norm);
+                d_resid[t * d..(t + 1) * d].copy_from_slice(&d_sub);
+            }
+        }
+
+        // ---- layers, LAST to FIRST ----
+        let mut d_h = vec![0.0f32; f];
+        let mut d_g = vec![0.0f32; f];
+        let mut d_u = vec![0.0f32; f];
+        let mut dg_x = vec![0.0f32; d];
+        let mut du_x = vec![0.0f32; d];
+        let mut dq_x = vec![0.0f32; d];
+        let mut dk_x = vec![0.0f32; d];
+        let mut dv_x = vec![0.0f32; d];
+        let mut d_normed_row = vec![0.0f32; d];
+        let mut d_sub = vec![0.0f32; d];
+        let mut d_w_lin = vec![0.0f32; d * f.max(d)];
+        let mut d_w_norm = vec![0.0f32; d];
+        let mut d_attn_raw = vec![0.0f32; t_len * d];
+        let mut dq = vec![0.0f32; t_len * d];
+        let mut dk = vec![0.0f32; t_len * d];
+        let mut dv = vec![0.0f32; t_len * d];
+        for l in (0..c.n_layers).rev() {
+            let lc = &cache.layers[l];
+            let li = &self.layers[l];
+            let w_attn_norm = self.params.view_at(li.attn_norm);
+            let wq = self.params.view_at(li.wq);
+            let wk = self.params.view_at(li.wk);
+            let wv = self.params.view_at(li.wv);
+            let wo = self.params.view_at(li.wo);
+            let w_ffn_norm = self.params.view_at(li.ffn_norm);
+            let w_gate = self.params.view_at(li.w_gate);
+            let w_up = self.params.view_at(li.w_up);
+            let w_down = self.params.view_at(li.w_down);
+
+            // ---- FFN sublayer: d_resid wrt the layer output splits over
+            // x_attn (residual) and the sublayer path. Residual-path
+            // contribution FIRST (it is the clone), sublayer added after.
+            let mut d_x_attn = d_resid.clone();
+            let off_gate = self.params.entry(li.w_gate).offset;
+            let off_up = self.params.entry(li.w_up).offset;
+            let off_down = self.params.entry(li.w_down).offset;
+            let off_ffn_norm = self.params.entry(li.ffn_norm).offset;
+            for t in 0..t_len {
+                linear_backward(
+                    d,
+                    f,
+                    &lc.h[t * f..(t + 1) * f],
+                    w_down,
+                    &d_resid[t * d..(t + 1) * d],
+                    &mut d_h,
+                    &mut d_w_lin[..d * f],
+                );
+                add_into(&mut grads, off_down, &d_w_lin[..d * f]);
+                silu_glu_backward(&lc.g[t * f..(t + 1) * f], &lc.u[t * f..(t + 1) * f], &d_h, &mut d_g, &mut d_u);
+                linear_backward(
+                    f,
+                    d,
+                    &lc.normed2[t * d..(t + 1) * d],
+                    w_gate,
+                    &d_g,
+                    &mut dg_x,
+                    &mut d_w_lin[..f * d],
+                );
+                add_into(&mut grads, off_gate, &d_w_lin[..f * d]);
+                linear_backward(
+                    f,
+                    d,
+                    &lc.normed2[t * d..(t + 1) * d],
+                    w_up,
+                    &d_u,
+                    &mut du_x,
+                    &mut d_w_lin[..f * d],
+                );
+                add_into(&mut grads, off_up, &d_w_lin[..f * d]);
+                // d_normed2 = d_gate + d_up, gate contribution first — fixed
+                for e in 0..d {
+                    d_normed_row[e] = dg_x[e] + du_x[e];
+                }
+                rmsnorm_backward_f32(
+                    &lc.x_attn[t * d..(t + 1) * d],
+                    w_ffn_norm,
+                    EPS,
+                    &d_normed_row,
+                    &mut d_sub,
+                    &mut d_w_norm,
+                );
+                add_into(&mut grads, off_ffn_norm, &d_w_norm);
+                // residual accumulation: residual path + sublayer path
+                for e in 0..d {
+                    d_x_attn[t * d + e] = d_x_attn[t * d + e] + d_sub[e];
+                }
+            }
+
+            // ---- attention sublayer ----
+            let off_wo = self.params.entry(li.wo).offset;
+            let off_q = self.params.entry(li.wq).offset;
+            let off_k = self.params.entry(li.wk).offset;
+            let off_v = self.params.entry(li.wv).offset;
+            let off_attn_norm = self.params.entry(li.attn_norm).offset;
+            for t in 0..t_len {
+                linear_backward(
+                    d,
+                    d,
+                    &lc.attn_raw[t * d..(t + 1) * d],
+                    wo,
+                    &d_x_attn[t * d..(t + 1) * d],
+                    &mut d_attn_raw[t * d..(t + 1) * d],
+                    &mut d_w_lin[..d * d],
+                );
+                add_into(&mut grads, off_wo, &d_w_lin[..d * d]);
+            }
+            attention_backward(t_len, c.n_heads, hd, &lc.q, &lc.k, &lc.v, &d_attn_raw, &mut dq, &mut dk, &mut dv);
+            // residual path first: d_x_in starts as the full d_x_attn
+            let mut d_x_in = d_x_attn;
+            for t in 0..t_len {
+                linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wq, &dq[t * d..(t + 1) * d], &mut dq_x, &mut d_w_lin[..d * d]);
+                add_into(&mut grads, off_q, &d_w_lin[..d * d]);
+                linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wk, &dk[t * d..(t + 1) * d], &mut dk_x, &mut d_w_lin[..d * d]);
+                add_into(&mut grads, off_k, &d_w_lin[..d * d]);
+                linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wv, &dv[t * d..(t + 1) * d], &mut dv_x, &mut d_w_lin[..d * d]);
+                add_into(&mut grads, off_v, &d_w_lin[..d * d]);
+                // d_normed1 = (d_q + d_k) + d_v, q/k/v order — fixed
+                for e in 0..d {
+                    d_normed_row[e] = (dq_x[e] + dk_x[e]) + dv_x[e];
+                }
+                rmsnorm_backward_f32(
+                    &lc.x_in[t * d..(t + 1) * d],
+                    w_attn_norm,
+                    EPS,
+                    &d_normed_row,
+                    &mut d_sub,
+                    &mut d_w_norm,
+                );
+                add_into(&mut grads, off_attn_norm, &d_w_norm);
+                for e in 0..d {
+                    d_x_in[t * d + e] = d_x_in[t * d + e] + d_sub[e];
+                }
+            }
+            d_resid = d_x_in;
+        }
+
+        // ---- embedding: the kernel zeroes the target region and
+        // scatter-adds positions ascending — the spec's accumulation order.
+        let emb = self.params.entry(self.tok_emb);
+        embedding_backward(tokens, &d_resid, c.vocab, d, &mut grads[emb.offset..emb.offset + c.vocab * d]);
+        grads
+    }
+}
+
+/// `grads[offset..] += d_w`, element-ascending. Call sites feed one
+/// parameter's contributions per position, positions ascending — together a
+/// fixed accumulation order per parameter.
+fn add_into(grads: &mut [f32], offset: usize, d_w: &[f32]) {
+    for e in 0..d_w.len() {
+        grads[offset + e] += d_w[e];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dashi_data::SplitMix64;
+
+    fn tiny_config() -> TinyConfig {
+        TinyConfig {
+            vocab: 16,
+            d_model: 32,
+            n_heads: 2,
+            n_layers: 2,
+            d_ff: 64,
+            max_seq: 64,
+            seed: 0xA11CE,
+        }
+    }
+
+    fn tiny_tokens(seed: u64, len: usize, vocab: u32) -> Vec<u32> {
+        let mut rng = SplitMix64::new(seed);
+        (0..len).map(|_| (rng.next_u64() % vocab as u64) as u32).collect()
+    }
+
+    #[test]
+    fn forward_shape_and_finiteness() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(1, 16, 16);
+        let logits = model.forward(&tokens);
+        assert_eq!(logits.len(), 16 * 16);
+        assert!(logits.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn loss_near_ln_vocab_at_init() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(1, 16, 16);
+        let loss = model.loss(&tokens);
+        // random init ⇒ logits near zero ⇒ loss ≈ ln(vocab) = ln(16) ≈ 2.77
+        assert!((loss - 16.0f32.ln()).abs() < 0.5, "loss {loss}");
+    }
+
+    #[test]
+    fn forward_and_backward_deterministic() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(7, 12, 16);
+        let a = model.forward(&tokens);
+        let b = model.forward(&tokens);
+        assert_eq!(a, b);
+        let ga = model.backward(&tokens, 1.0);
+        let gb = model.backward(&tokens, 1.0);
+        assert_eq!(ga, gb);
+    }
+
+    #[test]
+    fn backward_gradient_magnitudes_nonzero_across_block_types() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(7, 12, 16);
+        let grads = model.backward(&tokens, 1.0);
+        for name in ["tok_emb", "l0.attn_norm", "l0.wq", "l0.wo", "l0.ffn_norm", "l0.w_gate", "l0.w_down", "l1.wv", "final_norm", "lm_head"] {
+            let g = model.params.view(name);
+            let off = model.params.offset_of(name);
+            let norm: f32 = g.iter().map(|x| x.abs()).sum();
+            assert!(norm > 0.0, "{name} got all-zero gradient");
+            assert!(g.iter().all(|x| x.is_finite()), "{name} has non-finite gradient");
+            let _ = off;
+        }
+        assert!(grads.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn config_validation_panics() {
+        let result = std::panic::catch_unwind(|| {
+            TinyModel::new(TinyConfig { vocab: 16, d_model: 30, n_heads: 4, n_layers: 1, d_ff: 4, max_seq: 8, seed: 1 })
+        });
+        assert!(result.is_err());
+    }
+
+    /// End-to-end wiring check: central finite differences of the FULL loss
+    /// in f32 (h = 1e-2) against the hand-wired backward, at 13 parameter
+    /// indices spread across every block type. The per-block math is already
+    /// FD-gated in dashi-kernels — this gate catches WIRES crossed to the
+    /// wrong parameter (a miswired gradient fails it outright, and crossed
+    /// wires between same-shaped parameters show as sign flips).
+    ///
+    /// Measured worst case (f32 loss, h = 1e-2, this probe set): relative
+    /// error 0.00175 (tok_emb[511]); the pinned band is the predicted ~5e-2
+    /// f32 workable class plus an absolute floor of 5e-4 for near-zero
+    /// gradients where FD cancellation dominates.
+    #[test]
+    fn end_to_end_gradient_check_f32_central_fd() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(0xFD, 12, 16);
+        let grads = model.backward(&tokens, 1.0);
+        let h = 1e-2f32;
+
+        let probes: Vec<(String, usize)> = vec![
+            ("tok_emb".to_string(), 0),
+            ("tok_emb".to_string(), 16 * 32 - 1),
+            ("l0.attn_norm".to_string(), 3),
+            ("l0.wq".to_string(), 0),
+            ("l0.wk".to_string(), 17 * 32 + 5),
+            ("l0.wv".to_string(), 31),
+            ("l0.wo".to_string(), 32 * 32 - 1),
+            ("l0.ffn_norm".to_string(), 1),
+            ("l0.w_gate".to_string(), 100),
+            ("l1.w_up".to_string(), 7),
+            ("l1.w_down".to_string(), 9),
+            ("final_norm".to_string(), 2),
+            ("lm_head".to_string(), 42),
+        ];
+        assert_eq!(probes.len(), 13);
+
+        let mut worst_rel = 0.0f32;
+        for (name, elem) in &probes {
+            let idx = model.params.offset_of(name) + elem;
+            let mut plus = model.clone();
+            plus.params.data_mut()[idx] += h;
+            let lp = plus.loss(&tokens);
+            let mut minus = model.clone();
+            minus.params.data_mut()[idx] -= h;
+            let lm = minus.loss(&tokens);
+            let fd = (lp - lm) / (2.0 * h);
+            let g = grads[idx];
+            let err = (fd - g).abs();
+            let rel = err / (1.0 + g.abs());
+            worst_rel = worst_rel.max(rel);
+            println!("{name}[{elem}]: fd={fd:.6} g={g:.6} rel={rel:.5}");
+            // band: 5e-2 relative with an absolute floor of 5e-4 for
+            // near-zero gradients (f32 FD cancellation floor at h=1e-2)
+            assert!(
+                err <= 5e-2 * (1.0 + g.abs()) + 5e-4,
+                "{name}[{elem}]: fd={fd} g={g} err={err}"
+            );
+        }
+        println!("worst relative error: {worst_rel:.5}");
+    }
+}

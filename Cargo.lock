@@ -119,6 +119,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dashi-model"
+version = "0.1.0"
+dependencies = [
+ "dashi-data",
+ "dashi-kernel-api",
+ "dashi-kernels",
+ "dashi-opt",
+ "dashi-train",
+]
+
+[[package]]
 name = "dashi-opt"
 version = "0.1.0"
 dependencies = [

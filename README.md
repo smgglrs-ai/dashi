@@ -19,8 +19,11 @@ artifact, not about the run.
 - **Verification-first** — Kani harnesses, Verus modules, TLA+ protocol
   models, and proptest gradient gates, mirroring tempura's architecture.
 
-Status: v0 scaffold — kernel contracts, matmul/RMSNorm forward+backward,
-AdamW, seeded sharding, and the in-process DP step gated bit-exact against
-the ring spec. See `docs/status/current.md`.
+Status: the first end-to-end model is gated — kernel contracts, matmul/
+RMSNorm/attention/linear/embedding/SiLU-GLU/softmax-CE forward+backward,
+AdamW, seeded sharding, the in-process DP step bit-exact against the ring
+spec, and `dashi-model`'s tiny LM trained end-to-end (smoke, bit-determinism
+at every step, and an end-to-end finite-difference wiring check). See
+`docs/status/current.md`.
 
 Apache-2.0.

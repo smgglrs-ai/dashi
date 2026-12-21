@@ -6,6 +6,7 @@ members = [
     "dashi-opt",
     "dashi-data",
     "dashi-train",
+    "dashi-model",
 ]
 
 [workspace.package]
@@ -16,7 +17,9 @@ repository = "https://github.com/smgglrs-ai/dashi"
 
 [workspace.dependencies]
 dashi-kernel-api = { path = "dashi-kernel-api" }
+dashi-kernels = { path = "dashi-kernels" }
 dashi-data = { path = "dashi-data" }
 dashi-opt = { path = "dashi-opt" }
+dashi-train = { path = "dashi-train" }
 tp-ring = { path = "../tempura/crates/tp-ring" }
 proptest = "1"
