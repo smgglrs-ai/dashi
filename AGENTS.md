@@ -46,16 +46,24 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     RmsNormBlock)
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules
 dashi-data/         deterministic corpus pipeline: SplitMix64, seeded
-                    order-stable doc sharding
+                    order-stable doc sharding, tokenized corpus + the
+                    pure-function sliding-window batcher
 dashi-train/        the rig: dp_step over the ring collective, RingCombine
-                    bridge, checkpointing/chronology (queued)
+                    bridge
 dashi-model/        the first end-to-end model: flat ParamStore (one
                     Vec<f32> + named manifest, SplitMix64 init) + TinyModel
                     (pre-norm decoder-only LM wired by hand through the
                     gated kernels, hand-written backward) + the train_step/
-                    train loop over dp_step; gates: smoke (2.79 → 0.0016),
-                    bit-determinism every step, end-to-end FD wiring check;
-                    2 staged Kani harnesses (manifest slicing)
+                    train loop over dp_step + the experiment-capture layer
+                    (chronology/checkpoint): per-step per-position
+                    LossChronology, DSHK checkpoints under
+                    run-<seed>/step-<n>.dshk, train_with_capture; gates:
+                    smoke (2.79 → 0.0016), bit-determinism every step,
+                    end-to-end FD wiring check, capture-vs-train bit
+                    identity, byte-identical checkpoints across runs,
+                    corrupt-file rejection; 2 staged Kani harnesses
+                    (manifest slicing) + 1 in dashi-data (batcher index
+                    arithmetic)
 tla/                TLC models (the DP step protocol — queued)
 docs/               Zola site (adidoks theme, git submodule) with the full
                     teaching curriculum — deployed by

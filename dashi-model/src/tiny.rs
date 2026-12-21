@@ -188,6 +188,17 @@ impl TinyModel {
         self.loss_from(tokens, &cache)
     }
 
+    /// Per-position next-token cross-entropy, positions ascending: position
+    /// `t` is the loss of predicting `tokens[t + 1]`. Length `T - 1`. The
+    /// mean loss ([`TinyModel::loss`]) is exactly this vector summed
+    /// ascending and divided once — the two share one computation path, so
+    /// the fossil record and the training loss can never disagree. Panics on
+    /// fewer than 2 tokens.
+    pub fn loss_per_position(&self, tokens: &[u32]) -> Vec<f32> {
+        let cache = self.forward_cached(tokens);
+        self.per_position_from(tokens, &cache)
+    }
+
     /// Flat gradients w.r.t. `(d_loss · loss)`, aligned with the ParamStore
     /// manifest. Internally caches the forward (one extra pass when composed
     /// with [`TinyModel::loss`]; the training loop uses
@@ -204,6 +215,19 @@ impl TinyModel {
         let loss = self.loss_from(tokens, &cache);
         let grads = self.backward_from(tokens, d_loss, &cache);
         (loss, grads)
+    }
+
+    /// One forward, the full fossil record for the step — per-position losses
+    /// (positions ascending), the mean loss, and the gradients. The mean is
+    /// computed from the per-position vector by the shared reduction, so it
+    /// is bit-identical to [`TinyModel::loss_and_backward`]'s loss on the
+    /// same inputs. The capture path's entry ([`crate::train::train_with_capture`]).
+    pub fn loss_per_position_and_backward(&self, tokens: &[u32], d_loss: f32) -> (Vec<f32>, f32, Vec<f32>) {
+        let cache = self.forward_cached(tokens);
+        let per_position = self.per_position_from(tokens, &cache);
+        let loss = mean_over_positions(&per_position);
+        let grads = self.backward_from(tokens, d_loss, &cache);
+        (per_position, loss, grads)
     }
 
     fn check_tokens(&self, tokens: &[u32]) -> usize {
@@ -307,17 +331,29 @@ impl TinyModel {
         ForwardCache { layers, x_final, normed_f, logits }
     }
 
-    fn loss_from(&self, tokens: &[u32], cache: &ForwardCache) -> f32 {
-        assert!(tokens.len() >= 2, "loss needs at least one (input, target) pair, got {} tokens", tokens.len());
+    /// Per-position losses from a forward cache — the ONE computation both
+    /// the mean loss and the fossil record consume. Each position's loss is
+    /// one `softmax_ce_forward` call, positions ascending.
+    fn per_position_from(&self, tokens: &[u32], cache: &ForwardCache) -> Vec<f32> {
+        assert!(
+            tokens.len() >= 2,
+            "loss needs at least one (input, target) pair, got {} tokens",
+            tokens.len()
+        );
         let v = self.config.vocab;
         let positions = tokens.len() - 1;
-        let mut total = 0.0f32;
+        let mut out = Vec::with_capacity(positions);
         let mut l = 0.0f32;
         for t in 0..positions {
             softmax_ce_forward(&cache.logits[t * v..(t + 1) * v], tokens[t + 1], &mut l);
-            total += l;
+            out.push(l);
         }
-        total / positions as f32
+        out
+    }
+
+    fn loss_from(&self, tokens: &[u32], cache: &ForwardCache) -> f32 {
+        let per_position = self.per_position_from(tokens, cache);
+        mean_over_positions(&per_position)
     }
 
     fn backward_from(&self, tokens: &[u32], d_loss: f32, cache: &ForwardCache) -> Vec<f32> {
@@ -524,6 +560,17 @@ fn add_into(grads: &mut [f32], offset: usize, d_w: &[f32]) {
     }
 }
 
+/// Positions ascending, divided once — the loss aggregation spec. Shared by
+/// `loss_from` and `loss_per_position_and_backward` so the mean and the
+/// per-position record are one computation, not two that might drift.
+fn mean_over_positions(per_position: &[f32]) -> f32 {
+    let mut total = 0.0f32;
+    for &l in per_position {
+        total += l;
+    }
+    total / per_position.len() as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,5 +705,48 @@ mod tests {
             );
         }
         println!("worst relative error: {worst_rel:.5}");
+    }
+
+    #[test]
+    fn loss_per_position_shape_and_agreement_with_loss() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(0xC0, 12, 16);
+        let per = model.loss_per_position(&tokens);
+        assert_eq!(per.len(), tokens.len() - 1);
+        assert!(per.iter().all(|x| x.is_finite()));
+        // the mean of the fossil record IS the loss, bit-identically
+        let mut total = 0.0f32;
+        for &l in &per {
+            total += l;
+        }
+        assert_eq!((total / per.len() as f32).to_bits(), model.loss(&tokens).to_bits());
+    }
+
+    #[test]
+    fn loss_per_position_matches_the_forward_logits_row_by_row() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(0xCE, 9, 16);
+        let logits = model.forward(&tokens);
+        let per = model.loss_per_position(&tokens);
+        let v = tiny_config().vocab;
+        for t in 0..tokens.len() - 1 {
+            let mut expected = 0.0f32;
+            softmax_ce_forward(&logits[t * v..(t + 1) * v], tokens[t + 1], &mut expected);
+            assert_eq!(per[t].to_bits(), expected.to_bits(), "position {t}");
+        }
+    }
+
+    #[test]
+    fn capture_entry_matches_loss_and_backward_bit_exactly() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(0xCA, 10, 16);
+        let (loss_a, grads_a) = model.loss_and_backward(&tokens, 1.0);
+        let (per, loss_b, grads_b) = model.loss_per_position_and_backward(&tokens, 1.0);
+        assert_eq!(loss_a.to_bits(), loss_b.to_bits());
+        assert_eq!(per.len(), tokens.len() - 1);
+        assert_eq!(grads_a.len(), grads_b.len());
+        for (a, b) in grads_a.iter().zip(&grads_b) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
     }
 }

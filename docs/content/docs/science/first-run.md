@@ -126,11 +126,13 @@ recorded is the gradient we meant.
 
 `train(config, corpus, steps, params) -> Vec<f32>` returns the per-step
 loss measured *before* each update — the beginning of the fossil record the
-[reproducible-formation program](reproducible-formation/) calls for. A
-scalar per step is the rain-gauge view; but because every step is
-bit-replayable, the rain gauge can be upgraded later (per-token losses,
-dense checkpoints, activation snapshots) without ever invalidating a
-recorded run — the chronology of an old run remains a fact about that run.
+[reproducible-formation program](reproducible-formation/) calls for. The
+rain-gauge upgrade has since landed: `train_with_capture` records the
+per-step, **per-position** losses (`TinyModel::loss_per_position`, length
+T−1, positions ascending) alongside the mean — and the mean is *computed
+from* the per-position vector by the shared fixed reduction (sum ascending,
+divide once), so the aggregate and the fossils underneath it are one
+computation that can never drift apart.
 
 That is also what [dashi trains, tempura
 inspects](the-loop/) consumes: a checkpointed `ParamStore` plus its
@@ -138,11 +140,23 @@ recorded seeds is a complete recipe; tempura's replay machinery can load
 it, trace it, and diff it against a twin trained under a one-variable
 perturbation.
 
+## Checkpoints: `run-<seed>/step-<n>.dshk`
+
+`train_with_capture(config, corpus, seq_len, steps, params, schedule)`
+runs the same per-step op sequence as `train` — gated bit-identical on a
+corpus that is exactly one window — but every batch comes from
+`dashi-data`'s `CorpusBatcher` (batch *i* is a pure function of
+`(corpus, seq_len, i)`, wrapping at epoch boundaries by modular
+arithmetic), and per `CheckpointSchedule::every(n)` it writes a `DSHK`
+file: versioned header, the config, the raw parameter bits, and the full
+loss chronology up to that step. Identical runs write byte-identical
+files (that gate is the file-level form of the run-determinism gate), and
+a truncated or corrupt file is rejected with an error — a half-written
+checkpoint is a filesystem fact the rig reports, never a panic.
+
 ## What is deliberately missing
 
-One sequence per step, one rank, no schedule, no checkpointing on disk.
-Each is a follow-up with its own gates: multi-document batches and
-per-token chronology through `dashi-data`'s sharding; cross-node DP by
-swapping `LocalCombine` for the ring collective; dense checkpoints whose
-bit-identity is itself gated. The first run's job was to prove the spine —
-and the spine holds.
+One sequence per step, one rank. Each is a follow-up with its own gates:
+cross-node DP by swapping `LocalCombine` for the ring collective;
+activation snapshots and probe taps on top of the recorded chronology.
+The first run's job was to prove the spine — and the spine holds.

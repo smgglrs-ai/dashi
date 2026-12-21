@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Deterministic corpus pipeline: seeded PRNG, order-stable sharding"
+description = "Deterministic corpus pipeline: seeded PRNG, order-stable sharding, tokenized batches"
 
 [dependencies]
+
+[lints.rust]
+# cfg(kani) gates the staged harnesses (inert under cargo build/test);
+# registering it keeps the genuinely-unexpected cfg warnings live.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

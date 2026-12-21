@@ -1,6 +1,6 @@
 # dashi status — current
 
-Last updated: 2026-12-21 (feat/model: first end-to-end model + gates; feat/blocks before that)
+Last updated: 2026-12-21 (feat/corpus: experiment-capture layer — corpus/batcher, loss chronology, dense checkpoints; feat/model before that)
 
 ## Verified state
 
@@ -31,6 +31,22 @@ Last updated: 2026-12-21 (feat/model: first end-to-end model + gates; feat/block
 - **dashi-data**: SplitMix64 (known-vector pinned) + hash-based doc-rank
   sharding. Gates: partition for every world layout × seed, corpus-order
   preservation, world=1 owns everything.
+- **dashi-data corpus** (feat/corpus, 2026-12-21): `TokenCorpus` (docs
+  concatenated in document order around a fixed separator token into ONE
+  flat stream — the separator is a real trained token, part of the
+  experiment's identity) + `CorpusBatcher`: sliding windows of `seq_len+1`
+  tokens (input = window[..seq_len], targets = window[1..], overlapping by
+  seq_len−1 — position t predicts targets[t]; `Batch::tokens()` rebuilds the
+  full window the model consumes). Batch `i` is a PURE FUNCTION of
+  (corpus, seq_len, stride, i): start = `((i % m) · (stride % m)) % m` over
+  m = corpus_len − seq_len windows per epoch — `next()` is just
+  "increment + delegate to batch_at", so a run replays from the recorded
+  index alone. Errors (empty corpus / seq_len 0 / stride 0 / corpus shorter
+  than one window) are `Result`s at the API boundary, never panics. Gates:
+  purity in the index, input/target alignment, epoch wrap, stride schedule,
+  error paths. 1 staged Kani harness (symbolic call index over fixed small
+  dims, integer-only: no-OOB through the wrap + structural alignment
+  invariants) — written, NOT run (laptop Kani ban).
 - **dashi-train**: `dp_step` (combine → optimize) + `RingCombine` bridging
   tp-ring. Gate (in-process MemWorld, worlds 2 and 3): every rank's combined
   grads BIT-EQUAL to `ring_reference`; params bit-identical across ranks;
@@ -62,6 +78,34 @@ Last updated: 2026-12-21 (feat/model: first end-to-end model + gates; feat/block
   unit tests. 2 staged Kani harnesses (symbolic-manifest view_at/
   view_mut_at slicing + name-lookup path) — written, NOT run (laptop Kani
   ban).
+- **dashi-model capture layer** (feat/corpus, 2026-12-21): the fossil
+  record + dense checkpoints. `chronology.rs`: `LossChronology`/
+  `StepRecord { step, batch_index, loss, per_position }` — per-step,
+  per-position losses, positions ascending. `TinyModel::loss_per_position`
+  (length T−1) shares ONE computation path with `loss` (per-position vector,
+  then the shared mean-over-positions fold: sum ascending, divide once), so
+  the fossil record and the training loss can never drift — the existing
+  pinned smoke values (2.7928822 → 0.001611626) are UNCHANGED after the
+  refactor, and `loss_per_position_and_backward` is bit-identical to
+  `loss_and_backward` (loss + grads, gated). `checkpoint.rs`:
+  hand-rolled binary serialization (magic "DSHK", version 1, little-endian;
+  config fields, params as raw f32 bits, full chronology) with zero new
+  dependencies; `Checkpoint::save/load` + `CheckpointSchedule::every(n)`
+  laying out `run-<seed>/step-<n>.dshk` (n = COMPLETED steps; the
+  checkpoint holds post-n params + the step-0..n−1 record).
+  `train_with_capture`: the existing per-step semantics (forward →
+  backward → dp_step, loss measured before the update) over the corpus
+  batcher, recording the chronology and saving per schedule; the existing
+  `train()` is untouched. GATES: capture-vs-plain-train BIT-IDENTICAL
+  losses on a one-window corpus (100 steps, every step's loss bits
+  equal); two capture runs from the same seed → bit-identical chronology
+  AND byte-identical checkpoint files at every schedule point (30 steps,
+  every(10), 3 files compared byte-for-byte); save/load roundtrip
+  bit-exact (`to_bits` equality); truncated / bad-magic / bad-version /
+  trailing-byte / lying-count files rejected with errors, never panics;
+  captured checkpoints reload carrying exactly the run's step-0..n prefix
+  record (bit-exact); config mismatches (window > max_seq, empty/short
+  corpus) are errors, not panics.
 - **docs site**: Zola + adidoks (theme submodule, same as tempura),
   10 pages / 7 sections of teaching curriculum; `zola build` green locally,
   pages.yml deploys on docs/** pushes.
@@ -78,16 +122,20 @@ Last updated: 2026-12-21 (feat/model: first end-to-end model + gates; feat/block
   unpatched attempt — every failure was NaN-class, zero OOB. Fixes
   applied to all 12 staged harnesses (kernels 10, opt 1, model 1); peak
   RSS 2.14 GB under the 32G cap; rmsnorm is the expensive one (~49 min
-  under full IEEE float modeling). Full 12-harness re-run on fishtank
-  PENDING (verifies the blocks/attention/param_store harnesses for the
-  first time).
+  under full IEEE float modeling). Full 13-harness re-run on fishtank
+  PENDING (verifies the blocks/attention/param_store harnesses and the
+  new feat/corpus batcher-index harness for the first time).
 - ~~`TrainableLayer` impls for the remaining blocks + first model assembly
   (tiny transformer).~~ CLOSED across feat/blocks (Linear, RmsNormBlock,
   embedding / SiLU-GLU / softmax-CE free kernels) and feat/model (the
   attention block + the first model: TinyModel with loss, hand-wired
   backward and the training loop, gated).
-- Corpus pipeline beyond sharding: tokenized docs → deterministic batches,
-  per-token loss chronology, dense checkpoint schedule.
+- ~~Corpus pipeline beyond sharding: tokenized docs → deterministic batches,
+  per-token loss chronology, dense checkpoint schedule.~~ CLOSED on
+  feat/corpus (2026-12-21): `TokenCorpus`/`CorpusBatcher` (dashi-data) +
+  `LossChronology`/`StepRecord`, `TinyModel::loss_per_position`, `DSHK`
+  checkpoints with `CheckpointSchedule`, and `train_with_capture` — all
+  gated, see the Verified state entries.
 - TLA+ model of the DP step protocol (conservation: each gradient batch
   combined and applied exactly once per step; no double-apply; the
   tempura KvTransfer pattern).
