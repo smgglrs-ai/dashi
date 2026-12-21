@@ -1,0 +1,15 @@
+[package]
+name = "dashi-train"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The DP training rig: dp_step over the order-faithful ring collective"
+
+[dependencies]
+dashi-kernel-api.workspace = true
+tp-ring.workspace = true
+
+[dev-dependencies]
+dashi-data.workspace = true
+dashi-opt.workspace = true

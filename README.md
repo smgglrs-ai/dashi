@@ -1,0 +1,26 @@
+# dashi
+
+A proven-Rust, deterministic training rig for interpretability research.
+
+**dashi trains, [tempura](https://github.com/smgglrs-ai/tempura) inspects.**
+The pair closes a loop no one has end-to-end: a trainer whose every step is
+bit-reproducible feeding an inference engine whose every forward is
+bit-replayable — so a finding about a trained artifact is a fact about the
+artifact, not about the run.
+
+- **Determinism first** — same seed + world size + sharding = bit-identical
+  runs, replayable and diffable.
+- **No autograd** — hand-written backward passes with fixed reduction
+  orders, each gated against finite differences.
+- **Order-faithful collectives** — data-parallel gradient sync over
+  tempura's [tp-ring](../tempura/crates/tp-ring): the reduction order is the
+  schedule, bit-exact against an order-faithful reference, independent of
+  message timing.
+- **Verification-first** — Kani harnesses, Verus modules, TLA+ protocol
+  models, and proptest gradient gates, mirroring tempura's architecture.
+
+Status: v0 scaffold — kernel contracts, matmul/RMSNorm forward+backward,
+AdamW, seeded sharding, and the in-process DP step gated bit-exact against
+the ring spec. See `docs/status/current.md`.
+
+Apache-2.0.

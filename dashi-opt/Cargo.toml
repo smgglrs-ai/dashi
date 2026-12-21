@@ -1,0 +1,13 @@
+[package]
+name = "dashi-opt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic optimizers (AdamW) and LR schedules"
+
+[dependencies]
+dashi-kernel-api.workspace = true
+
+[dev-dependencies]
+dashi-data.workspace = true

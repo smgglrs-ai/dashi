@@ -1,0 +1,88 @@
+# dashi
+
+Proven-Rust deterministic training rig — the reproducible base for model
+interpretability research. Sibling of tempura (`../tempura`): **dashi trains,
+tempura inspects.** The same verification-first architecture: every layer of
+the training pipeline — backward kernels to the DP collective — carries
+machine-checked proofs alongside the production code, and DETERMINISM IS THE
+PRODUCT: same seed + same world size + same data sharding = bit-identical
+training runs, replayable and diffable, so every observation about a trained
+artifact is a fact about the artifact, not about the run.
+
+**STATUS lives in `docs/status/current.md` — read it before planning work.
+Record session progress there; archive completed items to `docs/history/`.**
+
+## Philosophy
+
+1. **Determinism first.** No wall-clock, no hash iteration order, no OS
+   entropy, no arrival-order-dependent reductions. Every data decision is a
+   pure function of recorded parameters. A training run is REPLAYABLE:
+   bit-identical from its recorded seeds. This is what makes the rig a
+   scientific instrument rather than a cauldron.
+2. **No autograd.** Backward passes are hand-written, one per differentiable
+   block, with fixed reduction orders — the same order-faithful discipline
+   as tempura's kernels. Every backward is gated against finite differences
+   (proptest) and a fixed-order reference; there is no autograd engine in
+   the trust base.
+3. **Order-faithful collectives.** The DP gradient allreduce IS tempura's
+   tp-ring (path dep, `../tempura/crates/tp-ring`): the reduction order is
+   the schedule, bit-exact against `ring_reference`, independent of message
+   timing. World size is part of the experiment's identity — never compare
+   bit-patterns across world sizes.
+4. **Verification to the maximum extent each tool supports.** Kani (bounded
+   safety, `#[cfg(kani)]` harnesses), Verus (unbounded deductive, queued),
+   TLA+ (the DP step protocol, queued), proptest (float properties:
+   finite-difference gradient gates), DualPipeline-style reference gates.
+   New code without verification is incomplete code.
+
+## Layout
+
+```
+dashi-kernel-api/   traits only, zero impls (Optimizer, GradientCombine,
+                    TrainableLayer, Verified* contracts)
+dashi-kernels/      f32 CPU reference kernels: forward + hand-written
+                    backward, FD-gated (matmul, rmsnorm today)
+dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules
+dashi-data/         deterministic corpus pipeline: SplitMix64, seeded
+                    order-stable doc sharding
+dashi-train/        the rig: dp_step over the ring collective, RingCombine
+                    bridge, checkpointing/chronology (queued)
+tla/                TLC models (the DP step protocol — queued)
+```
+
+## Conventions
+
+- All commits must be signed off (`git commit -s`)
+- Rust edition 2021, resolver v2
+- No comments unless the WHY is non-obvious
+- Tests go in `#[cfg(test)] mod tests` at the bottom of each file; Kani
+  harnesses in `#[cfg(kani)] mod kani` (they compile only under `cargo kani`)
+- **Kani NEVER runs on the laptop** — the standing user directive from
+  tempura (it OOMs the box; "NO FUCKING CBMC LOCALLY"). Local verification =
+  `cargo test` + proptest ONLY. Kani runs on fishtank or the GB10s ONLY,
+  always under `systemd-run --user -p MemoryMax=32G -p MemorySwapMax=0` with
+  a timeout (ulimit fallback if systemd-run is unavailable).
+- A SIBLING TEMPURA CHECKOUT is required (`../tempura` relative to this
+  repo) for the tp-ring path dependency. Keep that layout on every host:
+  laptop, fishtank, and the GB10s.
+- The GB10s (gx10-9b99/a772/d33b.local) have no GitHub access — sync via
+  git bundles over ssh (the established tempura workflow). NEVER stage
+  multi-GB files in `/tmp` (tmpfs = RAM, it OOMs hosts).
+- NEVER RUN MULTIPLE INSTANCES AT THE SAME TIME. CHECK AVAILABLE MEMORY
+  before any run.
+- Update this file in the same commit that adds a crate, module, or
+  capability.
+
+## Build & test
+
+```sh
+cargo test        # unit + proptest + in-process ring gates (no NIXL needed)
+cargo build -p dashi-train --features ???   # (no features yet; the nixl arm
+                                           # arrives with cross-node DP)
+```
+
+The GB10 target: aarch64 + CUDA 13.5, sm_121. The tempura aarch64 port is
+MERGED on tempura main (33875ca) — tempura-kernels builds and tests green on
+both architectures. Do NOT assume tempura's hand-written sm_120a PTX kernels
+load on sm_121: probe first (the cutile JIT path compiles for the local arch
+at runtime and is the expected GPU route).

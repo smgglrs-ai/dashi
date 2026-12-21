@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "dashi-kernel-api",
+    "dashi-kernels",
+    "dashi-opt",
+    "dashi-data",
+    "dashi-train",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/smgglrs-ai/dashi"
+
+[workspace.dependencies]
+dashi-kernel-api = { path = "dashi-kernel-api" }
+dashi-data = { path = "dashi-data" }
+dashi-opt = { path = "dashi-opt" }
+tp-ring = { path = "../tempura/crates/tp-ring" }
+proptest = "1"
