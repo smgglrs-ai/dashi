@@ -21,6 +21,9 @@ Last updated: 2026-12-21 (v0 scaffold, first commit)
   tp-ring. Gate (in-process MemWorld, worlds 2 and 3): every rank's combined
   grads BIT-EQUAL to `ring_reference`; params bit-identical across ranks;
   params bit-equal to a local AdamW run on the reference gradients.
+- **docs site**: Zola + adidoks (theme submodule, same as tempura),
+  9 pages / 7 sections of teaching curriculum; `zola build` green locally,
+  pages.yml deploys on docs/** pushes.
 
 ## Open items (do not assume done)
 

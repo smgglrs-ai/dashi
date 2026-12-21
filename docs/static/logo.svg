@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- dashi: a bowl of broth -->
+  <g stroke-linecap="round" fill="none">
+    <!-- steam -->
+    <path d="M470 130 C 445 190, 495 225, 470 285" stroke="#8A6A3B" stroke-width="26"/>
+    <path d="M560 105 C 535 175, 585 215, 558 285" stroke="#B5894A" stroke-width="22"/>
+    <path d="M648 145 C 628 200, 668 235, 650 290" stroke="#8A6A3B" stroke-width="18"/>
+    <!-- bowl -->
+    <path d="M255 430 L 769 430 C 769 640, 640 760, 512 760 C 384 760, 255 640, 255 430 Z" fill="#3C2A14" stroke="#3C1B0A" stroke-width="16"/>
+    <!-- broth surface -->
+    <path d="M273 452 L 751 452 C 748 500, 738 540, 722 572 L 302 572 C 286 540, 276 500, 273 452 Z" fill="#C98F3A"/>
+    <!-- bowl rim -->
+    <path d="M243 424 L 781 424 L 781 462 L 243 462 Z" fill="#8A6A3B" stroke="#3C1B0A" stroke-width="10" rx="8"/>
+    <!-- foot -->
+    <path d="M452 760 L 572 760 L 590 850 L 434 850 Z" fill="#3C1B0A"/>
+  </g>
+</svg>

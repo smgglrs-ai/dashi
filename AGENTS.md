@@ -48,7 +48,24 @@ dashi-data/         deterministic corpus pipeline: SplitMix64, seeded
 dashi-train/        the rig: dp_step over the ring collective, RingCombine
                     bridge, checkpointing/chronology (queued)
 tla/                TLC models (the DP step protocol — queued)
+docs/               Zola site (adidoks theme, git submodule) with the full
+                    teaching curriculum — deployed by
+                    .github/workflows/pages.yml to
+                    https://smgglrs-ai.github.io/dashi
 ```
+
+## Curriculum
+
+`docs/content/docs/` is a teaching track mirroring tempura's on the
+training side — **getting-started**, **foundations** (hand-written
+backprop, reduction order), **optimization** (AdamW), **distributed** (the
+DP step, the ring allreduce), **verification** (gradient gates, Kani
+harnesses), **science** (the reproducible-formation program, the
+dashi-trains-tempura-inspects loop). Every article connects the math to
+the Rust source that implements it and the gates that verify it. Build
+locally with `zola build` in docs/ (Zola 0.19.2); the site deploys on
+pushes touching docs/** via pages.yml. Update AGENTS.md, README and the
+curriculum in the same commit that adds a capability an article covers.
 
 ## Conventions
 
