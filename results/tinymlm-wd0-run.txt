@@ -1,0 +1,8 @@
+Running as unit: run-p1926639-i1932226.scope; invocation ID: bba58c49af874fb3b8445b57fd337743
+=== grokking pilot: results/grok-tinymlm-wd0 ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=3000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0 model=tinymlm
+wall: 0h15m55s (3.1 steps/s)
+memorization step: none (train acc never reached 99%)
+generalization step: none (val acc never reached 90%)
+final @ step 3000: train_loss=4.564573 train_acc=0.0160 val_loss=4.608822 val_acc=0.0093
+GROKKING SIGNATURE: NOT observed

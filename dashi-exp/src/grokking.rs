@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dashi_data::SplitMix64;
+use dashi_model::lm::Lm;
 use dashi_model::tiny::{TinyConfig, TinyModel};
+use dashi_model::tinymlm::{TinyMLM, TinyMLMConfig};
 use dashi_opt::AdamW;
 use dashi_train::{dp_step, LocalCombine};
 
@@ -35,6 +37,39 @@ const MEMORIZE_TRAIN_ACC: f32 = 0.99;
 const MEMORIZE_VAL_ACC_BELOW: f32 = 0.20;
 const GROK_VAL_ACC: f32 = 0.90;
 
+/// Which model the experiment drives. The default (`Tiny`) keeps every
+/// recorded trajectory's identity byte-for-byte; `TinyMLM` is the
+/// MatMul-free architecture round (arXiv:2406.02528 — MLGRU token mixer +
+/// ternary FFN, QAT with latent weights + STE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelKind {
+    Tiny,
+    TinyMLM,
+}
+
+impl Default for ModelKind {
+    fn default() -> Self {
+        ModelKind::Tiny
+    }
+}
+
+impl ModelKind {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "tiny" => Ok(ModelKind::Tiny),
+            "tinymlm" => Ok(ModelKind::TinyMLM),
+            _ => Err(format!("unknown model {s:?} (expected tiny|tinymlm)")),
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ModelKind::Tiny => "tiny",
+            ModelKind::TinyMLM => "tinymlm",
+        }
+    }
+}
+
 fn mix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -45,6 +80,7 @@ fn mix(mut z: u64) -> u64 {
 /// of the trajectory, recorded with the run.
 #[derive(Debug, Clone)]
 pub struct GrokConfig {
+    pub model: ModelKind,
     pub p: u32,
     pub train_frac: f64,
     pub split_seed: u64,
@@ -70,6 +106,7 @@ pub struct GrokConfig {
 impl Default for GrokConfig {
     fn default() -> Self {
         GrokConfig {
+            model: ModelKind::Tiny,
             p: P,
             train_frac: 0.4,
             split_seed: 0x5EED_5411,
@@ -107,8 +144,28 @@ impl GrokConfig {
         }
     }
 
+    /// The TinyMLM shape: single-head (the paper's stated MLGRU form —
+    /// `n_heads` is a Tiny-model field, unused here).
+    pub fn tinymlm_config(&self) -> TinyMLMConfig {
+        TinyMLMConfig {
+            vocab: (self.p + 1) as usize,
+            d_model: self.d_model,
+            n_layers: self.n_layers,
+            d_ff: self.d_ff,
+            max_seq: 8,
+            seed: self.model_seed,
+        }
+    }
+
+    pub fn build_model(&self) -> Box<dyn Lm> {
+        match self.model {
+            ModelKind::Tiny => Box::new(TinyModel::new(self.tiny_config())),
+            ModelKind::TinyMLM => Box::new(TinyMLM::new(self.tinymlm_config())),
+        }
+    }
+
     pub fn one_line(&self) -> String {
-        format!(
+        let mut s = format!(
             "p={} train_frac={} split_seed={:#x} batch_seed={:#x} model_seed={:#x} \
              B={} steps={} eval_every={} ckpt_every={} eval_train={} eval_val={} \
              d_model={} n_heads={} n_layers={} d_ff={} lr={} beta1={} beta2={} \
@@ -133,7 +190,14 @@ impl GrokConfig {
             self.beta2,
             self.eps,
             self.weight_decay,
-        )
+        );
+        // appended ONLY for non-default models: the default arm's line is
+        // byte-identical to the pre-TinyMLM recorded configs, so their
+        // replay gates keep passing unchanged.
+        if self.model != ModelKind::Tiny {
+            s.push_str(&format!(" model={}", self.model.as_str()));
+        }
+        s
     }
 }
 
@@ -229,7 +293,7 @@ pub fn csv_header() -> &'static str {
 /// Mean response-position cross-entropy and argmax accuracy over `pairs`.
 /// Fixed op order: max, ascending-index exp sum, `m + ln(sum) - logit`;
 /// argmax keeps the LOWEST index on ties.
-pub fn eval_subset(model: &TinyModel, pairs: &[(u32, u32)], p: u32) -> (f32, f32) {
+pub fn eval_subset(model: &dyn Lm, pairs: &[(u32, u32)], p: u32) -> (f32, f32) {
     let v = (p + 1) as usize;
     let mut total_loss = 0.0f32;
     let mut correct = 0usize;
@@ -312,8 +376,8 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
         data.train_pairs.len(),
         cfg.batch
     );
-    let mut model = TinyModel::new(cfg.tiny_config());
-    let n_params = model.params.param_count();
+    let mut model = cfg.build_model();
+    let n_params = model.param_count();
     let mut opt = AdamW::new(n_params, cfg.lr, cfg.beta1, cfg.beta2, cfg.eps, cfg.weight_decay);
     let mut combine = LocalCombine;
     let mut grad_acc = vec![0.0f32; n_params];
@@ -324,8 +388,8 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
     let mut step_losses = Vec::with_capacity(cfg.steps);
     for step in 0..=cfg.steps {
         if step % cfg.eval_every == 0 || step == cfg.steps {
-            let (tl, ta) = eval_subset(&model, &train_sample, cfg.p);
-            let (vl, va) = eval_subset(&model, &val_sample, cfg.p);
+            let (tl, ta) = eval_subset(&*model, &train_sample, cfg.p);
+            let (vl, va) = eval_subset(&*model, &val_sample, cfg.p);
             let rec = EvalRecord {
                 step,
                 train_loss: tl,
@@ -353,7 +417,7 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
             }
         }
         {
-            let mut params = model.params.data_mut();
+            let mut params = model.params_data_mut();
             dp_step(&mut params, &mut grad_acc, &mut combine, &mut opt).expect("dp_step failed");
         }
         for g in grad_acc.iter_mut() {
@@ -362,7 +426,7 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
         step_losses.push(batch_loss_sum / cfg.batch as f32);
         if (step + 1) % cfg.checkpoint_every == 0 {
             if let Some(o) = out.as_mut() {
-                o.checkpoint(step + 1, model.params.data());
+                o.checkpoint(step + 1, model.params_data());
             }
         }
     }
@@ -493,6 +557,7 @@ mod tests {
 
     fn small_cfg() -> GrokConfig {
         GrokConfig {
+            model: ModelKind::Tiny,
             p: 13,
             train_frac: 0.4,
             split_seed: 0x5EED_5411,
@@ -684,6 +749,47 @@ mod tests {
         let last = r1.step_losses.iter().rev().take(5).sum::<f32>() / 5.0;
         assert!(last < first, "no loss decrease: first {first}, last {last}");
         assert!(r1.step_losses.iter().all(|l| l.is_finite()));
+    }
+
+    #[test]
+    fn tinymlm_learns_small_task_and_is_bit_deterministic() {
+        let mut cfg = small_cfg();
+        cfg.model = ModelKind::TinyMLM;
+        cfg.d_model = 16;
+        cfg.d_ff = 32;
+        let r1 = run(&cfg, &mut None);
+        let r2 = run(&cfg, &mut None);
+        assert_eq!(r1.records.len(), r2.records.len());
+        for (a, b) in r1.records.iter().zip(&r2.records) {
+            assert_eq!(a.step, b.step);
+            assert_eq!(a.train_loss.to_bits(), b.train_loss.to_bits());
+            assert_eq!(a.train_acc.to_bits(), b.train_acc.to_bits());
+            assert_eq!(a.val_loss.to_bits(), b.val_loss.to_bits());
+            assert_eq!(a.val_acc.to_bits(), b.val_acc.to_bits());
+        }
+        for (a, b) in r1.step_losses.iter().zip(&r2.step_losses) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        assert_eq!(records_csv(&r1.records), records_csv(&r2.records));
+        let first = r1.step_losses.iter().take(5).sum::<f32>() / 5.0;
+        let last = r1.step_losses.iter().rev().take(5).sum::<f32>() / 5.0;
+        assert!(last < first, "no loss decrease: first {first}, last {last}");
+        assert!(r1.step_losses.iter().all(|l| l.is_finite()));
+        // init at chance: response-position accuracy near 1/vocab
+        assert!(r1.records[0].val_acc < 0.5, "init acc {} far above chance", r1.records[0].val_acc);
+    }
+
+    /// The default arm's identity is UNTOUCHED: one_line() byte-identical
+    /// to the pre-TinyMLM format (the recorded CSVs' config comments — and
+    /// therefore their replay gates — must keep matching).
+    #[test]
+    fn default_model_one_line_has_no_model_field() {
+        let cfg = GrokConfig::default();
+        let line = cfg.one_line();
+        assert!(!line.contains(" model="), "default one_line grew a model field: {line}");
+        let mut mlm = cfg.clone();
+        mlm.model = ModelKind::TinyMLM;
+        assert!(mlm.one_line().ends_with("model=tinymlm"));
     }
 
     #[test]

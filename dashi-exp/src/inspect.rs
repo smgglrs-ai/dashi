@@ -737,6 +737,7 @@ mod tests {
 
     fn small_cfg() -> GrokConfig {
         GrokConfig {
+            model: Default::default(),
             p: 13,
             train_frac: 0.4,
             split_seed: 0x5EED_5411,

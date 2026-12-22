@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use dashi_exp::grokking::{
-    self, parse_records_csv, records_csv, GrokConfig, RunOutput,
+    self, parse_records_csv, records_csv, GrokConfig, ModelKind, RunOutput,
 };
 
 fn main() {
@@ -30,7 +30,8 @@ fn main() {
         _ => {
             eprintln!(
                 "usage: dashi-exp <smoke|det-gate|run|analyze|inspect> [--steps N] [--wd F] \
-                 [--frac F] [--lr F] [--batch-size N] [--eval-every N] [--tag NAME]  \
+                 [--frac F] [--lr F] [--batch-size N] [--eval-every N] \
+                 [--model tiny|tinymlm] [--tag NAME]  \
                  (det-gate defaults to 500 steps; analyze takes a CSV path; inspect takes \
                  --ckpt-dir/--out-dir/--recorded-csv/--replay-csv)"
             );
@@ -67,6 +68,13 @@ fn parse_flags(flags: &[String], cfg: &mut GrokConfig, stem: &mut PathBuf) {
             "--lr" => cfg.lr = parse_flag_value(key, val()),
             "--batch-size" => cfg.batch = parse_flag_value(key, val()),
             "--eval-every" => cfg.eval_every = parse_flag_value(key, val()),
+            "--model" => {
+                let m = val();
+                cfg.model = ModelKind::parse(&m).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                });
+            }
             "--tag" => {
                 let tag = val().to_string();
                 *stem = PathBuf::from(format!("results/grok-{tag}"));

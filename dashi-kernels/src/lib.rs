@@ -12,5 +12,7 @@ pub mod glu;
 pub mod linear;
 pub mod loss;
 pub mod matmul;
+pub mod mlgru;
 pub mod rmsnorm;
 pub mod rmsnorm_block;
+pub mod ternary;

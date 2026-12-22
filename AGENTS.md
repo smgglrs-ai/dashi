@@ -46,17 +46,31 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     SiLU-GLU, softmax-CE) + TrainableLayer impls (Linear,
                     RmsNormBlock) + attention_row_probs (the attention
                     row-softmax made public so the inspection path reads
-                    the exact probabilities the kernel computes)
+                    the exact probabilities the kernel computes) +
+                    ternary.rs (BitNet absmean weight quantization + the
+                    add/sub/skip ternary accumulate/transpose/STE-grad —
+                    the MatMul-free dense layer) + mlgru.rs (the paper's
+                    MLGRU recurrence: forward t-ascending, BPTT with the
+                    state-adjoint chain t-descending, FD-gated); glu.rs's
+                    sigmoid/silu/silu' helpers are the crate's single
+                    definitions, shared by GLU and MLGRU
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules
 dashi-data/         deterministic corpus pipeline: SplitMix64, seeded
                     order-stable doc sharding, tokenized corpus + the
                     pure-function sliding-window batcher
 dashi-train/        the rig: dp_step over the ring collective, RingCombine
                     bridge
-dashi-model/        the first end-to-end model: flat ParamStore (one
+dashi-model/        the models: flat ParamStore (one
                     Vec<f32> + named manifest, SplitMix64 init) + TinyModel
                     (pre-norm decoder-only LM wired by hand through the
-                    gated kernels, hand-written backward) + the train_step/
+                    gated kernels, hand-written backward) + TinyMLM (the
+                    MatMul-free round: MLGRU token mixer + ternary SwiGLU
+                    channel mixer, QAT latent weights quantized per-forward
+                    with codes cached into the backward —
+                    arXiv:2406.02528, docs/content/docs/science/
+                    matmul-free.md) + the Lm trait (lm.rs) both models
+                    implement so the experiment harness is model-agnostic
+                    + the train_step/
                     train loop over dp_step + the experiment-capture layer
                     (chronology/checkpoint): per-step per-position
                     LossChronology, DSHK checkpoints under
@@ -73,7 +87,9 @@ dashi-model/        the first end-to-end model: flat ParamStore (one
                     identity, byte-identical checkpoints across runs,
                     corrupt-file rejection; 2 staged Kani harnesses
                     (manifest slicing) + 1 in dashi-data (batcher index
-                    arithmetic)
+                    arithmetic) + 5 in the MatMul-free kernels (ternary
+                    codes/scale/accumulates, MLGRU recurrence) — staged,
+                    fishtank-run
 dashi-exp/          the science experiments (binary + lib): grokking on
                     modular arithmetic (Power et al. 2022 class) —
                     deterministic dataset/split/batch (pure functions of
@@ -82,7 +98,12 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     det-gate / run / analyze subcommands (det-gate takes
                     the same flags as run, defaults 2x500 steps; flags:
                     --steps --wd --frac --lr --batch-size --eval-every
-                    --tag; analyze re-runs the signature analyzer on a
+                    --model tiny|tinymlm --tag; the model flag switches
+                    the harness between TinyModel (default — every
+                    recorded trajectory byte-identical) and TinyMLM; the
+                    default config's one_line() carries no model field so
+                    replay gates on recorded CSVs keep passing;
+                    analyze re-runs the signature analyzer on a
                     recorded CSV — the deadline-truncation path); inspect: the
                     TRANSITION-INSPECTION harness (2026-12-22, feat/loop)
                     — carry vs no-carry probe accuracy across the

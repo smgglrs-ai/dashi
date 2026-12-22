@@ -665,7 +665,7 @@ impl TinyModel {
 /// `grads[offset..] += d_w`, element-ascending. Call sites feed one
 /// parameter's contributions per position, positions ascending — together a
 /// fixed accumulation order per parameter.
-fn add_into(grads: &mut [f32], offset: usize, d_w: &[f32]) {
+pub(crate) fn add_into(grads: &mut [f32], offset: usize, d_w: &[f32]) {
     for e in 0..d_w.len() {
         grads[offset + e] += d_w[e];
     }
@@ -674,7 +674,8 @@ fn add_into(grads: &mut [f32], offset: usize, d_w: &[f32]) {
 /// Positions ascending, divided once — the loss aggregation spec. Shared by
 /// `loss_from` and `loss_per_position_and_backward` so the mean and the
 /// per-position record are one computation, not two that might drift.
-fn mean_over_positions(per_position: &[f32]) -> f32 {
+/// Also the shared reduction for [`crate::tinymlm`].
+pub(crate) fn mean_over_positions(per_position: &[f32]) -> f32 {
     let mut total = 0.0f32;
     for &l in per_position {
         total += l;
