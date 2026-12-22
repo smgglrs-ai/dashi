@@ -57,7 +57,26 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules;
                     AdamWState (m/v as exact bits + step_count) with
                     state()/from_state() — the resume-grade optimizer
-                    contract (continuation is bit-identical, gated)
+                    contract (continuation is bit-identical, gated);
+                    feat/lrsched: schedule.rs — LrSchedule (Constant
+                    default = the previous fixed-lr semantics BIT FOR BIT,
+                    pinned by pre/post-change trajectory-bit gates; Cosine
+                    = linear warmup + cosine decay + an EXACT lr_min clamp
+                    branch; Halving = lr0·2^-k via exact bit-pattern
+                    exponent arithmetic, lr_min floor) — a PURE function of
+                    the applied-step count, so resume recomputes the same
+                    schedule point (from_state_with_schedule, gated at
+                    optimizer / in-process / fresh-process tiers + a
+                    divergence-is-detected anti-vacuity gate); AdamW::step
+                    consumes schedule.lr(step_count) once per step;
+                    dashi-model TrainParams carries Option<LrSchedule>
+                    (None = previous semantics + unchanged manifest line;
+                    Some = recorded in the manifest train line, with
+                    schedule_line/parse_schedule_line shared by the resume
+                    CLI); dashi-exp --lr-schedule/--lr-min/--warmup/
+                    --halve-every (one_line grows fields ONLY for
+                    non-default schedules — the model-flag trick); 4
+                    staged Kani harnesses + Verus schedule.rs (22 proofs)
 dashi-data/         deterministic corpus pipeline: SplitMix64, seeded
                     order-stable doc sharding, tokenized corpus + the
                     pure-function sliding-window batcher (seek() is the
@@ -124,8 +143,12 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     eval chronology as CSV + checkpoint stream, smoke /
                     det-gate / run / analyze subcommands (det-gate takes
                     the same flags as run, defaults 2x500 steps; flags:
-                    --steps --wd --frac --lr --batch-size --eval-every
-                    --model tiny|tinymlm --tag; the model flag switches
+                    --steps --wd --frac --lr --lr-schedule
+                    constant|cosine|halving --lr-min --warmup
+                    --halve-every --batch-size --eval-every
+                    --model tiny|tinymlm --tag; the schedule flags build
+                    LrSchedule from the discrete fields (cosine's horizon
+                    = the run's own steps); the model flag switches
                     the harness between TinyModel (default — every
                     recorded trajectory byte-identical) and TinyMLM; the
                     default config's one_line() carries no model field so
@@ -166,9 +189,12 @@ tla/                TLC models: DpStep.tla — the DP training step as a
                     broken companions prove the gates are non-vacuous
                     (tla/README.md has the results + protocol observations)
 verus-verified/     standalone Verus crate (own rust-toolchain.toml 1.96.0,
-                    NOT a workspace member — tempura's discipline): 6
-                    modules, 139 proof obligations all verified (round 1:
-                    76; round 2, feat/verus2: +63), unbounded
+                    NOT a workspace member — tempura's discipline): 7
+                    modules, 161 proof obligations all verified (round 1:
+                    76; round 2, feat/verus2: +63; round 3, feat/lrsched:
+                    +22 — schedule.rs, the LR-schedule dispatch/clamp/
+                    progress-monotonicity/halving-bounds integer tier),
+                    unbounded
                     over the integer/bit tier. splitmix64 (next_u64
                     totality/determinism, doc_rank < world for every world,
                     the shard partition, and the STRETCH CLOSED: mix is a

@@ -10,11 +10,15 @@
 //! Usage:
 //! ```text
 //! resume-child <resume.dshk> <run_root> <corpus.txt> <seq_len> <steps> \
-//!              <dense_every> <resume_every> <lr> <beta1> <beta2> <eps> <wd>
+//!              <dense_every> <resume_every> <lr> <beta1> <beta2> <eps> <wd> \
+//!              [<schedule-line>]
 //! ```
 //! `corpus.txt`: one document per line, tokens as decimal u32 separated by
 //! single spaces (the parent writes it, so the corpus is bit-identical by
-//! construction).
+//! construction). The optional 13th argument is a scheduled run's
+//! [`dashi_model::train::schedule_line`] string (absent = the previous
+//! constant-lr semantics); the resumed segment must be handed the SAME
+//! schedule the original run recorded.
 
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -25,10 +29,10 @@ use dashi_model::train::{resume_with_capture, TrainParams};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() != 13 {
+    if args.len() != 13 && args.len() != 14 {
         eprintln!(
             "usage: {} <resume.dshk> <run_root> <corpus.txt> <seq_len> <steps> \
-             <dense_every> <resume_every> <lr> <beta1> <beta2> <eps> <wd>",
+             <dense_every> <resume_every> <lr> <beta1> <beta2> <eps> <wd> [<schedule-line>]",
             args.first().map(String::as_str).unwrap_or("resume-child")
         );
         std::process::exit(2);
@@ -70,6 +74,15 @@ fn main() {
         beta2: fnum(10, "beta2"),
         eps: fnum(11, "eps"),
         weight_decay: fnum(12, "wd"),
+        schedule: if args.len() == 14 {
+            Some(dashi_model::train::parse_schedule_line(&parse(13, "schedule-line"))
+                .unwrap_or_else(|e| {
+                    eprintln!("bad schedule-line: {e}");
+                    std::process::exit(2);
+                }))
+        } else {
+            None
+        },
     };
 
     let text = std::fs::read_to_string(&corpus_path)

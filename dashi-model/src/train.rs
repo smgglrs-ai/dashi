@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use dashi_data::fingerprint::fnv1a64;
 use dashi_kernel_api::{GradientCombine, KernelError, Optimizer};
-use dashi_opt::AdamW;
+use dashi_opt::{AdamW, LrSchedule};
 use dashi_train::{dp_step, LocalCombine};
 
 use crate::checkpoint::{
@@ -23,6 +23,13 @@ use crate::manifest::{corpus_hash, ManifestError, RunManifest};
 use crate::tiny::{TinyConfig, TinyModel};
 
 /// AdamW hyperparameters for [`train`].
+///
+/// `schedule` is `None` for the previous fixed-`lr` semantics (exactly:
+/// `LrSchedule::Constant(lr)` — every recorded trajectory replays
+/// byte-identically, and the manifest's train line is unchanged). `Some(s)`
+/// installs a scheduled lr; the schedule is part of the experiment's
+/// identity (the manifest records it, resume passes back the SAME one —
+/// the state's `step_count` restores the schedule point).
 #[derive(Debug, Clone, Copy)]
 pub struct TrainParams {
     pub lr: f32,
@@ -30,6 +37,44 @@ pub struct TrainParams {
     pub beta2: f32,
     pub eps: f32,
     pub weight_decay: f32,
+    pub schedule: Option<LrSchedule>,
+}
+
+impl TrainParams {
+    /// The previous fixed-lr parameter set (schedule `None`).
+    pub fn constant(lr: f32, beta1: f32, beta2: f32, eps: f32, weight_decay: f32) -> Self {
+        TrainParams { lr, beta1, beta2, eps, weight_decay, schedule: None }
+    }
+
+    fn build_opt(&self, param_count: usize) -> AdamW {
+        match &self.schedule {
+            None => AdamW::new(param_count, self.lr, self.beta1, self.beta2, self.eps, self.weight_decay),
+            Some(s) => {
+                AdamW::with_schedule(param_count, *s, self.beta1, self.beta2, self.eps, self.weight_decay)
+            }
+        }
+    }
+
+    fn rebuild_opt(&self, state: dashi_opt::AdamWState) -> AdamW {
+        match &self.schedule {
+            None => AdamW::from_state(
+                state,
+                self.lr,
+                self.beta1,
+                self.beta2,
+                self.eps,
+                self.weight_decay,
+            ),
+            Some(s) => AdamW::from_state_with_schedule(
+                state,
+                *s,
+                self.beta1,
+                self.beta2,
+                self.eps,
+                self.weight_decay,
+            ),
+        }
+    }
 }
 
 /// One training step: forward + backward (one forward pass total), then
@@ -56,14 +101,7 @@ pub fn train_step(
 pub fn train(config: crate::tiny::TinyConfig, corpus: &[Vec<u32>], steps: usize, tp: &TrainParams) -> Vec<f32> {
     assert!(!corpus.is_empty(), "train needs a non-empty corpus");
     let mut model = TinyModel::new(config);
-    let mut opt = AdamW::new(
-        model.params.param_count(),
-        tp.lr,
-        tp.beta1,
-        tp.beta2,
-        tp.eps,
-        tp.weight_decay,
-    );
+    let mut opt = tp.build_opt(model.params.param_count());
     let mut combine = LocalCombine;
     let mut losses = Vec::with_capacity(steps);
     for step in 0..steps {
@@ -142,7 +180,69 @@ fn config_line(config: &TinyConfig) -> String {
 }
 
 fn train_line(tp: &TrainParams) -> String {
-    format!("lr={} beta1={} beta2={} eps={} wd={}", tp.lr, tp.beta1, tp.beta2, tp.eps, tp.weight_decay)
+    let base = format!("lr={} beta1={} beta2={} eps={} wd={}", tp.lr, tp.beta1, tp.beta2, tp.eps, tp.weight_decay);
+    // appended ONLY for non-default (scheduled) runs: the default arm's
+    // line is byte-identical to the pre-schedule recorded manifests, so
+    // their replay gates keep passing unchanged.
+    match &tp.schedule {
+        None => base,
+        Some(s) => format!("{base} lr_schedule={}", schedule_line(s)),
+    }
+}
+
+/// The schedule's one-line identity (the manifest + BOM discipline: the
+/// schedule changes the trajectory, so it MUST be recorded).
+pub fn schedule_line(s: &LrSchedule) -> String {
+    match s {
+        LrSchedule::Constant(lr) => format!("constant:lr={lr}"),
+        LrSchedule::Cosine { lr0, lr_min, warmup_steps, total_steps } => {
+            format!("cosine:lr0={lr0} lr_min={lr_min} warmup={warmup_steps} total={total_steps}")
+        }
+        LrSchedule::Halving { lr0, lr_min, halve_every } => {
+            format!("halving:lr0={lr0} lr_min={lr_min} halve_every={halve_every}")
+        }
+    }
+}
+
+/// Parse [`schedule_line`]'s format (the resume CLI passes the recorded
+/// schedule through this — one writer, one reader, no drift). Malformed
+/// input is an error, never a panic.
+pub fn parse_schedule_line(text: &str) -> Result<LrSchedule, String> {
+    let text = text.trim();
+    let (kind, rest) = text.split_once(':').ok_or("schedule needs 'kind:fields' form")?;
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for part in rest.split_whitespace() {
+        let (k, v) = part.split_once('=').ok_or_else(|| format!("bad schedule field {part:?}"))?;
+        fields.push((k.to_string(), v.to_string()));
+    }
+    let get = |name: &str| -> Result<String, String> {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .ok_or_else(|| format!("schedule {kind:?} missing field {name:?}"))
+    };
+    let f32_of = |name: &str| -> Result<f32, String> {
+        get(name)?.parse::<f32>().map_err(|_| format!("bad f32 for schedule field {name:?}"))
+    };
+    let u64_of = |name: &str| -> Result<u64, String> {
+        get(name)?.parse::<u64>().map_err(|_| format!("bad u64 for schedule field {name:?}"))
+    };
+    match kind {
+        "constant" => Ok(LrSchedule::Constant(f32_of("lr")?)),
+        "cosine" => Ok(LrSchedule::Cosine {
+            lr0: f32_of("lr0")?,
+            lr_min: f32_of("lr_min")?,
+            warmup_steps: u64_of("warmup")?,
+            total_steps: u64_of("total")?,
+        }),
+        "halving" => Ok(LrSchedule::Halving {
+            lr0: f32_of("lr0")?,
+            lr_min: f32_of("lr_min")?,
+            halve_every: u64_of("halve_every")?,
+        }),
+        _ => Err(format!("unknown schedule kind {kind:?}")),
+    }
 }
 
 fn capture_manifest(
@@ -255,14 +355,7 @@ pub fn train_with_capture(
     let mut batcher = dashi_data::corpus::CorpusBatcher::new(corpus, seq_len)
         .map_err(CaptureError::Corpus)?;
     let mut model = TinyModel::new(config.clone());
-    let mut opt = AdamW::new(
-        model.params.param_count(),
-        tp.lr,
-        tp.beta1,
-        tp.beta2,
-        tp.eps,
-        tp.weight_decay,
-    );
+    let mut opt = tp.build_opt(model.params.param_count());
 
     let log_path = schedule.chronology_log_path(config.seed);
     let mut log = ChronologyLog::create(&log_path)?;
@@ -316,7 +409,7 @@ pub fn resume_with_capture(
         .map_err(CaptureError::Corpus)?;
     batcher.seek(rp.step as usize);
     let mut model = rp.model;
-    let mut opt = AdamW::from_state(rp.opt_state, tp.lr, tp.beta1, tp.beta2, tp.eps, tp.weight_decay);
+    let mut opt = tp.rebuild_opt(rp.opt_state);
 
     let log_path = schedule.chronology_log_path(rp.config.seed);
     let existing = crate::checkpoint::log_record_count(&log_path)?;
@@ -378,7 +471,7 @@ mod tests {
     }
 
     fn smoke_params() -> TrainParams {
-        TrainParams { lr: 1e-2, beta1: 0.9, beta2: 0.999, eps: 1e-8, weight_decay: 0.0 }
+        TrainParams { lr: 1e-2, beta1: 0.9, beta2: 0.999, eps: 1e-8, weight_decay: 0.0, schedule: None }
     }
 
     #[test]
@@ -391,6 +484,23 @@ mod tests {
         assert!(first.is_finite() && last.is_finite());
         assert!(last < 0.6 * first, "initial {first}, final {last}");
         println!("smoke: initial {first}, final {last}");
+    }
+
+    /// Backward-compat pin: the default (constant-lr) trajectory's loss
+    /// BITS at the first and last steps, recorded before the LR-schedule
+    /// round. Any change to the lr path — a different op sequence, an
+    /// altered bias-correction order — flips these bits. The schedule
+    /// round must leave them untouched (Constant is the identity arm).
+    #[test]
+    fn constant_lr_smoke_loss_bits_are_pinned() {
+        let losses = train(smoke_config(), &smoke_corpus(), 100, &smoke_params());
+        println!(
+            "pinned bits: first={:#010x} final={:#010x}",
+            losses[0].to_bits(),
+            losses[99].to_bits()
+        );
+        assert_eq!(losses[0].to_bits(), 0x4032_be95, "first loss bits drifted");
+        assert_eq!(losses[99].to_bits(), 0x3ad3_3d32, "final loss bits drifted");
     }
 
     /// The determinism gate: the FULL training run twice from the same
@@ -703,6 +813,156 @@ mod tests {
             "resumed-after-crash sidecar differs from the uninterrupted run"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The scheduled headline gate, in-process arm: same as above but the
+    /// TrainParams carry a non-constant schedule — the resume path must
+    /// rebuild the optimizer under `from_state_with_schedule` and land on
+    /// the same schedule point (step_count restored, lr recomputed) so the
+    /// segment is bit-identical to the uninterrupted scheduled run. The
+    /// fresh-process arm lives in tests/resume_gate.rs.
+    #[test]
+    fn in_process_scheduled_resume_is_bit_identical_to_uninterrupted() {
+        let corpus = dashi_data::corpus::TokenCorpus::from_docs_with_sep(
+            vec![
+                (0..20).map(|i| ((i * 7 + 3) % 16) as u32).collect::<Vec<u32>>(),
+                (0..12).map(|i| ((i * 5 + 1) % 16) as u32).collect::<Vec<u32>>(),
+            ],
+            3,
+        );
+        let dir = scratch_dir("resume-sched-inproc");
+        let mk = |tag: &str| {
+            CheckpointSchedule::every(10)
+                .with_resume_every(20)
+                .with_run_root(dir.join(tag))
+        };
+        // a schedule that is ACTIVELY decaying across both segments (the
+        // resume point 20 sits mid-curve, so a mis-restored schedule point
+        // cannot hide behind a clamp)
+        let tp = TrainParams {
+            lr: 1e-2,
+            beta1: 0.9,
+            beta2: 0.999,
+            eps: 1e-8,
+            weight_decay: 0.01,
+            schedule: Some(LrSchedule::Cosine {
+                lr0: 1e-2,
+                lr_min: 1e-4,
+                warmup_steps: 5,
+                total_steps: 40,
+            }),
+        };
+
+        let sched_a = mk("a");
+        let run_a = train_with_capture(smoke_config(), &corpus, 11, 40, &tp, &sched_a).unwrap();
+
+        let sched_b = mk("b");
+        train_with_capture(smoke_config(), &corpus, 11, 20, &tp, &sched_b).unwrap();
+        let resume_path = sched_b.resume_path(smoke_config().seed, 20);
+        let run_b2 = resume_with_capture(&resume_path, &corpus, 11, 20, &tp, &sched_b).unwrap();
+
+        assert_eq!(run_b2.chronology.records().len(), 20);
+        for (a, b) in run_a.chronology.records()[20..].iter().zip(run_b2.chronology.records()) {
+            assert_eq!(a.step, b.step);
+            assert_eq!(a.loss.to_bits(), b.loss.to_bits(), "scheduled step {}", a.step);
+            assert_eq!(a.per_position.len(), b.per_position.len());
+            for (x, y) in a.per_position.iter().zip(&b.per_position) {
+                assert_eq!(x.to_bits(), y.to_bits(), "scheduled step {} per-position", a.step);
+            }
+        }
+
+        let seed = smoke_config().seed;
+        assert_eq!(
+            std::fs::read(sched_a.chronology_log_path(seed)).unwrap(),
+            std::fs::read(sched_b.chronology_log_path(seed)).unwrap()
+        );
+        assert_eq!(
+            std::fs::read(sched_a.checkpoint_path(seed, 40)).unwrap(),
+            std::fs::read(sched_b.checkpoint_path(seed, 40)).unwrap()
+        );
+        assert_eq!(
+            std::fs::read(sched_a.resume_path(seed, 40)).unwrap(),
+            std::fs::read(sched_b.resume_path(seed, 40)).unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A scheduled trajectory is NOT the constant-lr one (the gate is not
+    /// vacuous) — and the manifest records the schedule (BOM discipline).
+    #[test]
+    fn scheduled_capture_differs_from_constant_and_records_the_schedule() {
+        let corpus = dashi_data::corpus::TokenCorpus::from_docs_with_sep(
+            vec![
+                (0..20).map(|i| ((i * 7 + 3) % 16) as u32).collect::<Vec<u32>>(),
+                (0..12).map(|i| ((i * 5 + 1) % 16) as u32).collect::<Vec<u32>>(),
+            ],
+            3,
+        );
+        let dir = scratch_dir("sched-bom");
+        let tp_const = smoke_params();
+        let tp_sched = TrainParams {
+            schedule: Some(LrSchedule::Cosine {
+                lr0: 1e-2,
+                lr_min: 1e-5,
+                warmup_steps: 3,
+                total_steps: 30,
+            }),
+            ..tp_const
+        };
+
+        let sched = CheckpointSchedule::every(10).with_run_root(&dir);
+        let run_const =
+            train_with_capture(smoke_config(), &corpus, 11, 30, &tp_const, &sched).unwrap();
+        let seed = smoke_config().seed;
+        let dir2 = scratch_dir("sched-bom2");
+        let sched2 = CheckpointSchedule::every(10).with_run_root(&dir2);
+        let run_sched =
+            train_with_capture(smoke_config(), &corpus, 11, 30, &tp_sched, &sched2).unwrap();
+
+        let mut differs = false;
+        for (a, b) in run_const.chronology.records().iter().zip(run_sched.chronology.records()) {
+            if a.loss.to_bits() != b.loss.to_bits() {
+                differs = true;
+                break;
+            }
+        }
+        assert!(differs, "scheduled and constant trajectories are identical (gate vacuous)");
+
+        // the default manifest line carries NO schedule field...
+        let m_const = std::fs::read_to_string(sched.run_dir(seed).join("manifest.txt")).unwrap();
+        assert!(!m_const.contains("lr_schedule="), "default manifest grew a schedule line");
+        // ...and the scheduled one records it
+        let m_sched = std::fs::read_to_string(sched2.run_dir(seed).join("manifest.txt")).unwrap();
+        let expected = format!("lr_schedule={}", schedule_line(&LrSchedule::Cosine {
+            lr0: 1e-2,
+            lr_min: 1e-5,
+            warmup_steps: 3,
+            total_steps: 30,
+        }));
+        assert!(m_sched.contains(&expected), "manifest lacks the schedule line: {m_sched}");
+        // the shared prefix is unchanged: same base train line, one appended field
+        let base = format!("lr={} beta1={} beta2={} eps={} wd={}", tp_const.lr, tp_const.beta1, tp_const.beta2, tp_const.eps, tp_const.weight_decay);
+        assert!(m_sched.contains(&format!("train: {base} lr_schedule=")));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn schedule_line_roundtrips_all_kinds() {
+        for s in [
+            LrSchedule::Constant(1e-3),
+            LrSchedule::Cosine { lr0: 4e-3, lr_min: 1e-5, warmup_steps: 100, total_steps: 30_000 },
+            LrSchedule::Halving { lr0: 4e-3, lr_min: 1e-8, halve_every: 5_000 },
+        ] {
+            let line = schedule_line(&s);
+            let back = parse_schedule_line(&line).unwrap();
+            assert_eq!(back, s, "roundtrip broke for {line}");
+            // parse errors fail closed, never panic
+            assert!(parse_schedule_line("bogus").is_err());
+            assert!(parse_schedule_line("cosine:lr0=0.1").is_err());
+            assert!(parse_schedule_line("cosine:lr0=x lr_min=0 warmup=1 total=2").is_err());
+            assert!(parse_schedule_line("cosine:lr0=0.1 lr_min=0 warmup=x total=2").is_err());
+        }
     }
 
     /// A sidecar SHORTER than the resume point cannot back the checkpoint:

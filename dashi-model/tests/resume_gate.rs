@@ -45,7 +45,7 @@ fn gate_config() -> TinyConfig {
 }
 
 fn gate_params() -> TrainParams {
-    TrainParams { lr: 1e-2, beta1: 0.9, beta2: 0.999, eps: 1e-8, weight_decay: 0.0 }
+    TrainParams { lr: 1e-2, beta1: 0.9, beta2: 0.999, eps: 1e-8, weight_decay: 0.0, schedule: None }
 }
 
 fn gate_corpus(dir: &PathBuf) -> TokenCorpus {
@@ -173,6 +173,114 @@ fn fresh_process_resume_is_bit_identical_to_uninterrupted() {
     let la = model_a.forward(&probe);
     let lb = model_b.forward(&probe);
     for (x, y) in la.iter().zip(&lb) {
+        assert_eq!(x.to_bits(), y.to_bits());
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The scheduled headline gate, fresh-process arm: identical shape to the
+/// constant-lr gate above, but the `TrainParams` carry a cosine schedule
+/// actively decaying across the resume point (step 20 of a 40-step curve).
+/// The child process must rebuild the optimizer under the SAME schedule —
+/// its `step_count` restores the schedule point — for the segment to land
+/// bit-identically. This is where a schedule-as-state mistake (storing the
+/// CURRENT lr instead of the step count) would silently fork.
+#[test]
+fn fresh_process_scheduled_resume_is_bit_identical_to_uninterrupted() {
+    let dir = scratch_dir("sched");
+    let corpus = gate_corpus(&dir);
+    let config = gate_config();
+    let tp = TrainParams {
+        lr: 1e-2,
+        beta1: 0.9,
+        beta2: 0.999,
+        eps: 1e-8,
+        weight_decay: 0.0,
+        schedule: Some(dashi_opt::LrSchedule::Cosine {
+            lr0: 1e-2,
+            lr_min: 1e-4,
+            warmup_steps: 5,
+            total_steps: TOTAL,
+        }),
+    };
+    let seed = config.seed;
+
+    let sched_a = CheckpointSchedule::every(DENSE_EVERY)
+        .with_resume_every(RESUME_EVERY)
+        .with_run_root(dir.join("a"));
+    let run_a = train_with_capture(config.clone(), &corpus, SEQ_LEN, TOTAL as usize, &tp, &sched_a)
+        .unwrap();
+
+    let sched_b = CheckpointSchedule::every(DENSE_EVERY)
+        .with_resume_every(RESUME_EVERY)
+        .with_run_root(dir.join("b"));
+    train_with_capture(config.clone(), &corpus, SEQ_LEN, N as usize, &tp, &sched_b).unwrap();
+    let resume_path = sched_b.resume_path(seed, N);
+    assert!(resume_path.exists(), "resume-grade checkpoint missing: {resume_path:?}");
+
+    let schedule_arg = dashi_model::train::schedule_line(tp.schedule.as_ref().unwrap());
+    let out = Command::new(env!("CARGO_BIN_EXE_resume-child"))
+        .arg(&resume_path)
+        .arg(dir.join("b"))
+        .arg(dir.join("corpus.txt"))
+        .arg(SEQ_LEN.to_string())
+        .arg((TOTAL - N).to_string())
+        .arg(DENSE_EVERY.to_string())
+        .arg(RESUME_EVERY.to_string())
+        .arg(tp.lr.to_string())
+        .arg(tp.beta1.to_string())
+        .arg(tp.beta2.to_string())
+        .arg(tp.eps.to_string())
+        .arg(tp.weight_decay.to_string())
+        .arg(&schedule_arg)
+        .output()
+        .expect("spawn resume-child");
+    assert!(
+        out.status.success(),
+        "scheduled resume-child failed: {}",
+        String::from_utf8_lossy(&out.stderr),
+    );
+
+    // the scheduled segment matches the uninterrupted scheduled tail, bits included
+    let tail = read_range(&sched_b.chronology_log_path(seed), N, TOTAL - N).unwrap();
+    for (a, b) in run_a.chronology.records()[N as usize..].iter().zip(tail.records()) {
+        assert_eq!(a.step, b.step);
+        assert_eq!(a.loss.to_bits(), b.loss.to_bits(), "scheduled step {}", a.step);
+        for (x, y) in a.per_position.iter().zip(&b.per_position) {
+            assert_eq!(x.to_bits(), y.to_bits(), "scheduled step {} per-position", a.step);
+        }
+    }
+    assert_eq!(
+        fs::read(sched_a.chronology_log_path(seed)).unwrap(),
+        fs::read(sched_b.chronology_log_path(seed)).unwrap(),
+        "scheduled resumed sidecar differs from the uninterrupted run's"
+    );
+    assert_eq!(
+        fs::read(sched_a.checkpoint_path(seed, TOTAL)).unwrap(),
+        fs::read(sched_b.checkpoint_path(seed, TOTAL)).unwrap(),
+        "scheduled dense step-{TOTAL} checkpoint bytes differ"
+    );
+    assert_eq!(
+        fs::read(sched_a.resume_path(seed, TOTAL)).unwrap(),
+        fs::read(sched_b.resume_path(seed, TOTAL)).unwrap(),
+        "scheduled resume-grade step-{TOTAL} checkpoint bytes differ"
+    );
+    // the resumed segment's seam manifest carries the same schedule line
+    let seam = sched_b.run_dir(seed).join(format!("manifest-resume-{N}.txt"));
+    let seam_text = fs::read_to_string(&seam).unwrap();
+    assert!(
+        seam_text.contains(&format!("lr_schedule={schedule_arg}")),
+        "seam manifest lacks the schedule: {seam_text}"
+    );
+    // and the model at 2N is identical
+    let probe: Vec<u32> = corpus.flat()[..SEQ_LEN + 1].to_vec();
+    let model_a = dashi_model::checkpoint::Checkpoint::load_resume(&sched_a.resume_path(seed, TOTAL))
+        .unwrap()
+        .model;
+    let model_b = dashi_model::checkpoint::Checkpoint::load_resume(&sched_b.resume_path(seed, TOTAL))
+        .unwrap()
+        .model;
+    for (x, y) in model_a.forward(&probe).iter().zip(model_b.forward(&probe)) {
         assert_eq!(x.to_bits(), y.to_bits());
     }
     let _ = fs::remove_dir_all(&dir);

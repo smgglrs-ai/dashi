@@ -33,5 +33,6 @@ pub mod adamw;
 pub mod backward_shapes;
 pub mod batcher;
 pub mod param_store;
+pub mod schedule;
 pub mod splitmix64;
 pub mod view_by_name;

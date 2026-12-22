@@ -100,9 +100,11 @@ check_struct_fields() {
     local verus_file="$4"
     local allowed="${5:-}"
 
-    local src_fields=$(sed -n "/struct ${src_struct}/,/^}/p" "$source_file" \
+    # (struct|enum): the LrSchedule pair is enum-vs-enum (feat/lrsched);
+    # every earlier pair is struct-vs-struct and matches the same pattern.
+    local src_fields=$(sed -nE "/(struct|enum) ${src_struct}\b/,/^}/p" "$source_file" \
         | grep -oP '^\s*(pub )?\w+(\??):' | sed 's/^\s*//;s/^pub //;s/?:$//;s/:$//' | sort -u)
-    local verus_fields=$(sed -n "/struct ${verus_struct}/,/^}/p" "$verus_file" \
+    local verus_fields=$(sed -nE "/(struct|enum) ${verus_struct}\b/,/^}/p" "$verus_file" \
         | grep -oP '^\s*(pub )?\w+(\??):' | sed 's/^\s*//;s/^pub //;s/?:$//;s/:$//' | sort -u)
 
     if [ -z "$src_fields" ] || [ -z "$verus_fields" ]; then
@@ -125,7 +127,7 @@ check_struct_fields() {
     src_int_fields=$(echo "$src_fields" \
         | while IFS= read -r f; do
             [ -z "$f" ] && continue
-            t=$(sed -n "/struct ${src_struct}/,/^}/p" "$source_file" \
+            t=$(sed -nE "/(struct|enum) ${src_struct}\b/,/^}/p" "$source_file" \
                 | grep -P "^\s*(pub )?${f}(\??):" | grep -oP ':\s*\S+' | head -1)
             case "$t" in
                 *u8*|*u16*|*u32*|*u64*|*usize*|*i8*|*i16*|*i32*|*i64*|*isize*|*bool*|*"Vec<us"*)
@@ -180,6 +182,13 @@ check_struct_fields "Linear" "Linear" \
 check_struct_fields "ParamStore" "NamedStore" \
     "$PROJECT_ROOT/dashi-model/src/param_store.rs" \
     "$VERUS_CRATE/src/view_by_name.rs"
+
+# feat/lrsched: the LR schedule. Source is an ENUM (tuple-variant Constant
+# carries the float payload -- no named fields; the named-variant fields
+# are checked, floats dropped per the tier rule like AdamW's lr/betas).
+check_struct_fields "LrSchedule" "LrSchedule" \
+    "$PROJECT_ROOT/dashi-opt/src/schedule.rs" \
+    "$VERUS_CRATE/src/schedule.rs"
 
 # ---- Function-name drift ----------------------------------------------------
 echo ""
@@ -237,6 +246,15 @@ check_fn_exists "offset_of" "$VERUS_CRATE/src/view_by_name.rs"
 check_fn_exists "view_mut" "$VERUS_CRATE/src/view_by_name.rs"
 check_fn_exists "keys_distinct" "$VERUS_CRATE/src/view_by_name.rs"
 
+# feat/lrsched: the schedule's dispatch + integer core (the float-tier `lr`
+# arithmetic is proptest/unit-pinned; which_branch/cosine_progress_nums/
+# halving_k/halving_factor_bits are the modeled load-bearing names, and
+# halving_factor is the source fn the bit-level spec mirrors).
+check_fn_exists "which_branch" "$VERUS_CRATE/src/schedule.rs"
+check_fn_exists "cosine_progress_nums" "$VERUS_CRATE/src/schedule.rs"
+check_fn_exists "halving_k" "$VERUS_CRATE/src/schedule.rs"
+check_fn_exists "halving_factor" "$VERUS_CRATE/src/schedule.rs"
+
 if [ "$DRIFT_ERRORS" -gt 0 ]; then
     echo ""
     echo "DRIFT DETECTED: $DRIFT_ERRORS issue(s) -- fix the Verus model or re-sync with the source."
@@ -256,6 +274,7 @@ MODULES=(
     param_store
     backward_shapes
     view_by_name
+    schedule
 )
 
 TOTAL_VERIFIED=0

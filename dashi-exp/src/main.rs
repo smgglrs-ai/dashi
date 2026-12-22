@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use dashi_exp::grokking::{
-    self, parse_records_csv, records_csv, GrokConfig, ModelKind, RunOutput,
+    self, parse_records_csv, records_csv, GrokConfig, ModelKind, RunOutput, SchedKind,
 };
 
 fn main() {
@@ -31,7 +31,8 @@ fn main() {
         _ => {
             eprintln!(
                 "usage: dashi-exp <smoke|det-gate|run|analyze|inspect|fingerprint> [--steps N] \
-                 [--wd F] [--frac F] [--lr F] [--batch-size N] [--eval-every N] \
+                 [--wd F] [--frac F] [--lr F] [--lr-schedule constant|cosine|halving] \
+                 [--lr-min F] [--warmup N] [--halve-every N] [--batch-size N] [--eval-every N] \
                  [--model tiny|tinymlm] [--tag NAME]  \
                  (det-gate defaults to 500 steps; analyze takes a CSV path; inspect takes \
                  --ckpt-dir/--out-dir/--recorded-csv/--replay-csv/--allow-host-mismatch)"
@@ -81,6 +82,16 @@ fn parse_flags(flags: &[String], cfg: &mut GrokConfig, stem: &mut PathBuf) {
             "--wd" => cfg.weight_decay = parse_flag_value(key, val()),
             "--frac" => cfg.train_frac = parse_flag_value(key, val()),
             "--lr" => cfg.lr = parse_flag_value(key, val()),
+            "--lr-schedule" => {
+                let s = val();
+                cfg.lr_schedule = SchedKind::parse(&s).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                });
+            }
+            "--lr-min" => cfg.lr_min = parse_flag_value(key, val()),
+            "--warmup" => cfg.warmup_steps = parse_flag_value(key, val()),
+            "--halve-every" => cfg.halve_every = parse_flag_value(key, val()),
             "--batch-size" => cfg.batch = parse_flag_value(key, val()),
             "--eval-every" => cfg.eval_every = parse_flag_value(key, val()),
             "--model" => {

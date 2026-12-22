@@ -24,7 +24,7 @@ use dashi_data::SplitMix64;
 use dashi_model::lm::Lm;
 use dashi_model::tiny::{TinyConfig, TinyModel};
 use dashi_model::tinymlm::{TinyMLM, TinyMLMConfig};
-use dashi_opt::AdamW;
+use dashi_opt::{AdamW, LrSchedule};
 use dashi_train::{dp_step, LocalCombine};
 
 /// The standard prime (Power et al. 2022).
@@ -76,6 +76,44 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// Which LR schedule the experiment drives. `Constant` (the default)
+/// keeps every recorded trajectory's identity byte-for-byte; `Cosine`
+/// (the paper §6.4 recipe: linear warmup then cosine decay to `lr_min`)
+/// and `Halving` (the §6.4 fallback: `lr0 · 0.5^(step/halve_every)`,
+/// floored at `lr_min`) grow the config line only when selected — the
+/// model-flag round's trick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedKind {
+    Constant,
+    Cosine,
+    Halving,
+}
+
+impl Default for SchedKind {
+    fn default() -> Self {
+        SchedKind::Constant
+    }
+}
+
+impl SchedKind {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "constant" => Ok(SchedKind::Constant),
+            "cosine" => Ok(SchedKind::Cosine),
+            "halving" => Ok(SchedKind::Halving),
+            _ => Err(format!("unknown lr schedule {s:?} (expected constant|cosine|halving)")),
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SchedKind::Constant => "constant",
+            SchedKind::Cosine => "cosine",
+            SchedKind::Halving => "halving",
+        }
+    }
+}
+
 /// One experiment's complete identity — every knob that can change a bit
 /// of the trajectory, recorded with the run.
 #[derive(Debug, Clone)]
@@ -97,6 +135,10 @@ pub struct GrokConfig {
     pub n_layers: usize,
     pub d_ff: usize,
     pub lr: f32,
+    pub lr_schedule: SchedKind,
+    pub lr_min: f32,
+    pub warmup_steps: u64,
+    pub halve_every: u64,
     pub beta1: f32,
     pub beta2: f32,
     pub eps: f32,
@@ -123,6 +165,10 @@ impl Default for GrokConfig {
             n_layers: 2,
             d_ff: 512,
             lr: 1e-3,
+            lr_schedule: SchedKind::Constant,
+            lr_min: 1e-8,
+            warmup_steps: 0,
+            halve_every: 1000,
             beta1: 0.9,
             beta2: 0.999,
             eps: 1e-8,
@@ -164,6 +210,23 @@ impl GrokConfig {
         }
     }
 
+    /// The [`dashi_opt::LrSchedule`] this run trains under. `lr` is the
+    /// peak; the cosine's horizon is the run's own `steps`.
+    pub fn lr_schedule(&self) -> LrSchedule {
+        match self.lr_schedule {
+            SchedKind::Constant => LrSchedule::Constant(self.lr),
+            SchedKind::Cosine => LrSchedule::Cosine {
+                lr0: self.lr,
+                lr_min: self.lr_min,
+                warmup_steps: self.warmup_steps,
+                total_steps: self.steps as u64,
+            },
+            SchedKind::Halving => {
+                LrSchedule::Halving { lr0: self.lr, lr_min: self.lr_min, halve_every: self.halve_every }
+            }
+        }
+    }
+
     pub fn one_line(&self) -> String {
         let mut s = format!(
             "p={} train_frac={} split_seed={:#x} batch_seed={:#x} model_seed={:#x} \
@@ -196,6 +259,19 @@ impl GrokConfig {
         // replay gates keep passing unchanged.
         if self.model != ModelKind::Tiny {
             s.push_str(&format!(" model={}", self.model.as_str()));
+        }
+        // appended ONLY for non-default schedules: the default arm's line
+        // is byte-identical to the pre-schedule recorded configs (the same
+        // trick) — the BOM carries the schedule exactly when it changes
+        // the trajectory.
+        if self.lr_schedule != SchedKind::Constant {
+            s.push_str(&format!(" lr_schedule={}", self.lr_schedule.as_str()));
+            s.push_str(&format!(" lr_min={}", self.lr_min));
+            match self.lr_schedule {
+                SchedKind::Cosine => s.push_str(&format!(" warmup={}", self.warmup_steps)),
+                SchedKind::Halving => s.push_str(&format!(" halve_every={}", self.halve_every)),
+                SchedKind::Constant => {}
+            }
         }
         s
     }
@@ -378,7 +454,14 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
     );
     let mut model = cfg.build_model();
     let n_params = model.param_count();
-    let mut opt = AdamW::new(n_params, cfg.lr, cfg.beta1, cfg.beta2, cfg.eps, cfg.weight_decay);
+    let mut opt = AdamW::with_schedule(
+        n_params,
+        cfg.lr_schedule(),
+        cfg.beta1,
+        cfg.beta2,
+        cfg.eps,
+        cfg.weight_decay,
+    );
     let mut combine = LocalCombine;
     let mut grad_acc = vec![0.0f32; n_params];
     let train_sample = subsample(&data.train_pairs, cfg.eval_train_pairs);
@@ -597,6 +680,10 @@ mod tests {
             n_layers: 1,
             d_ff: 32,
             lr: 1e-2,
+            lr_schedule: SchedKind::Constant,
+            lr_min: 1e-8,
+            warmup_steps: 0,
+            halve_every: 10,
             beta1: 0.9,
             beta2: 0.999,
             eps: 1e-8,
@@ -774,6 +861,23 @@ mod tests {
         assert!(r1.step_losses.iter().all(|l| l.is_finite()));
     }
 
+    /// Backward-compat pin: the default (constant-lr) small-task
+    /// trajectory's first and last batch-loss BITS, recorded before the
+    /// LR-schedule round — the exp-side twin of dashi-model's pinned
+    /// smoke bits. The schedule round must leave them untouched.
+    #[test]
+    fn constant_lr_small_task_loss_bits_are_pinned() {
+        let cfg = small_cfg();
+        let r = run(&cfg, &mut None);
+        println!(
+            "pinned bits: first={:#010x} final={:#010x}",
+            r.step_losses[0].to_bits(),
+            r.step_losses[cfg.steps - 1].to_bits()
+        );
+        assert_eq!(r.step_losses[0].to_bits(), 0x4033_4c62, "first loss bits drifted");
+        assert_eq!(r.step_losses[cfg.steps - 1].to_bits(), 0x4008_b79e, "final loss bits drifted");
+    }
+
     #[test]
     fn tinymlm_learns_small_task_and_is_bit_deterministic() {
         let mut cfg = small_cfg();
@@ -813,6 +917,79 @@ mod tests {
         let mut mlm = cfg.clone();
         mlm.model = ModelKind::TinyMLM;
         assert!(mlm.one_line().ends_with("model=tinymlm"));
+    }
+
+    /// Same pin for the schedule round: the default (constant) one_line
+    /// carries NO schedule fields — the recorded CSVs' config comments and
+    /// the manifests keep matching — while scheduled arms record theirs.
+    #[test]
+    fn default_schedule_one_line_is_unchanged_and_scheduled_arms_record_theirs() {
+        let cfg = GrokConfig::default();
+        let line = cfg.one_line();
+        assert!(!line.contains("lr_schedule="), "default one_line grew a schedule field: {line}");
+        assert!(!line.contains("lr_min="), "default one_line grew lr_min: {line}");
+
+        let mut cos = cfg.clone();
+        cos.lr_schedule = SchedKind::Cosine;
+        cos.lr_min = 1e-5;
+        cos.warmup_steps = 750;
+        let l = cos.one_line();
+        assert!(l.contains(" lr_schedule=cosine lr_min=0.00001 warmup=750"), "{l}");
+        assert!(l.ends_with("warmup=750"));
+
+        let mut hlv = cfg.clone();
+        hlv.lr_schedule = SchedKind::Halving;
+        hlv.halve_every = 10_000;
+        let l = hlv.one_line();
+        assert!(l.contains(" lr_schedule=halving lr_min=0.00000001 halve_every=10000"), "{l}");
+        assert!(l.ends_with("halve_every=10000"));
+
+        // lr_schedule() builds the dashi-opt schedule from the fields
+        assert_eq!(cos.lr_schedule(), LrSchedule::Cosine {
+            lr0: cos.lr,
+            lr_min: 1e-5,
+            warmup_steps: 750,
+            total_steps: cos.steps as u64,
+        });
+        assert_eq!(hlv.lr_schedule(), LrSchedule::Halving {
+            lr0: hlv.lr,
+            lr_min: 1e-8,
+            halve_every: 10_000,
+        });
+        assert_eq!(cfg.lr_schedule(), LrSchedule::Constant(cfg.lr));
+    }
+
+    /// A scheduled arm is bit-deterministic like the constant arm, AND it
+    /// differs from the constant arm (the schedule changes the trajectory,
+    /// so the determinism gate is not vacuous).
+    #[test]
+    fn scheduled_run_is_bit_deterministic_and_differs_from_constant() {
+        let base = small_cfg();
+        let mut cos = base.clone();
+        cos.lr_schedule = SchedKind::Cosine;
+        cos.lr_min = 1e-5;
+        cos.warmup_steps = 5;
+        let r1 = run(&cos, &mut None);
+        let r2 = run(&cos, &mut None);
+        assert_eq!(r1.records.len(), r2.records.len());
+        for (a, b) in r1.step_losses.iter().zip(&r2.step_losses) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        for (a, b) in r1.records.iter().zip(&r2.records) {
+            assert_eq!(a.train_loss.to_bits(), b.train_loss.to_bits());
+            assert_eq!(a.val_acc.to_bits(), b.val_acc.to_bits());
+        }
+        assert!(r1.step_losses.iter().all(|l| l.is_finite()));
+
+        let const_r = run(&base, &mut None);
+        let mut differs = false;
+        for (a, b) in const_r.step_losses.iter().zip(&r1.step_losses) {
+            if a.to_bits() != b.to_bits() {
+                differs = true;
+                break;
+            }
+        }
+        assert!(differs, "cosine arm identical to the constant arm (gate vacuous)");
     }
 
     #[test]
