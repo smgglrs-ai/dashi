@@ -6,6 +6,7 @@
 //! produces the same training sequence, bit-for-bit, on every host.
 
 pub mod corpus;
+pub mod fingerprint;
 
 /// SplitMix64 — the deterministic RNG for all of dashi's seeded draws.
 /// No `rand` dependency; the generator IS the spec.

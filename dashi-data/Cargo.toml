@@ -7,6 +7,7 @@ repository.workspace = true
 description = "Deterministic corpus pipeline: seeded PRNG, order-stable sharding, tokenized batches"
 
 [dependencies]
+dashi-kernels.workspace = true
 
 [lints.rust]
 # cfg(kani) gates the staged harnesses (inert under cargo build/test);

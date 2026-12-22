@@ -140,7 +140,7 @@ recorded seeds is a complete recipe; tempura's replay machinery can load
 it, trace it, and diff it against a twin trained under a one-variable
 perturbation.
 
-## Checkpoints: `run-<seed>/step-<n>.dshk`
+## Checkpoints: `run-<seed>/` (DSHK v2)
 
 `train_with_capture(config, corpus, seq_len, steps, params, schedule)`
 runs the same per-step op sequence as `train` — gated bit-identical on a
@@ -148,11 +148,24 @@ corpus that is exactly one window — but every batch comes from
 `dashi-data`'s `CorpusBatcher` (batch *i* is a pure function of
 `(corpus, seq_len, i)`, wrapping at epoch boundaries by modular
 arithmetic), and per `CheckpointSchedule::every(n)` it writes a `DSHK`
-file: versioned header, the config, the raw parameter bits, and the full
-loss chronology up to that step. Identical runs write byte-identical
-files (that gate is the file-level form of the run-determinism gate), and
+v2 checkpoint. The v1 format stored the whole chronology prefix inside
+every file — O(K²) duplication across a run; v2 keeps each file
+model-only (config + raw parameter bits + a *range reference*) and moves
+the fossil record to one append-only sidecar log per run,
+`run-<seed>/chronology.dshl`, that every checkpoint references by
+`(first_step, count)`. A sparse resume schedule
+(`with_resume_every(m)`) additionally writes `resume-<n>.dshk` files
+carrying the AdamW moments as raw f32 bits plus the step count — the
+state `resume_with_capture` reloads to continue a run
+**bit-identically** (the format's headline gate: an uninterrupted 0→2N
+run and a stop-at-N, reload-in-a-fresh-process, continue-to-2N run agree
+in every loss bit, every parameter bit, and the next checkpoint's
+bytes). Identical runs write byte-identical files, logs, and manifests;
 a truncated or corrupt file is rejected with an error — a half-written
-checkpoint is a filesystem fact the rig reports, never a panic.
+checkpoint is a filesystem fact the rig reports, never a panic. At
+launch — before step 1 — the driver writes the run's BOM manifest
+(`manifest.txt`, atomically): config identity, dataset hash, host facts,
+and the host-class fingerprint the replay gate tests.
 
 ## What is deliberately missing
 

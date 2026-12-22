@@ -430,6 +430,29 @@ impl RunOutput {
         }
         let ckpt_dir = PathBuf::from(format!("{}-checkpoints", stem.to_string_lossy()));
         fs::create_dir_all(&ckpt_dir)?;
+        // The BOM manifest, written AT LAUNCH (atomically, before step 1) —
+        // the run's provenance record: config identity, dataset hash (the
+        // split is a pure function of the config, so the hash pins both),
+        // host facts, and the host-class fingerprint the replay gate
+        // tests against.
+        let data = GrokData::new(cfg);
+        let mut dbuf = Vec::with_capacity((cfg.p as usize) * (cfg.p as usize) * 8);
+        for &(a, b) in data.train_pairs.iter().chain(&data.val_pairs) {
+            dbuf.extend_from_slice(&a.to_le_bytes());
+            dbuf.extend_from_slice(&b.to_le_bytes());
+        }
+        let one_line = cfg.one_line();
+        let manifest = dashi_model::manifest::RunManifest::new(
+            stem.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "run".into()),
+            None,
+        )
+        .payload("kind", "grok")
+        .payload("config", one_line.clone())
+        .payload("dataset_hash", format!("{:#018x}", dashi_data::fingerprint::fnv1a64(&dbuf)))
+        .payload("config_hash", format!("{:#018x}", dashi_data::fingerprint::fnv1a64(one_line.as_bytes())));
+        manifest
+            .save_atomic(&stem.with_extension("manifest"))
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
         let mut csv = BufWriter::new(fs::File::create(stem.with_extension("csv"))?);
         let log = BufWriter::new(fs::File::create(stem.with_extension("log"))?);
         writeln!(csv, "# dashi grokking pilot chronology")?;

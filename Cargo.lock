@@ -104,6 +104,9 @@ dependencies = [
 [[package]]
 name = "dashi-data"
 version = "0.1.0"
+dependencies = [
+ "dashi-kernels",
+]
 
 [[package]]
 name = "dashi-exp"

@@ -47,10 +47,18 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     RmsNormBlock) + attention_row_probs (the attention
                     row-softmax made public so the inspection path reads
                     the exact probabilities the kernel computes)
-dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules
+dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules;
+                    AdamWState (m/v as exact bits + step_count) with
+                    state()/from_state() — the resume-grade optimizer
+                    contract (continuation is bit-identical, gated)
 dashi-data/         deterministic corpus pipeline: SplitMix64, seeded
                     order-stable doc sharding, tokenized corpus + the
-                    pure-function sliding-window batcher
+                    pure-function sliding-window batcher (seek() is the
+                    resume path's cursor); fingerprint.rs — the
+                    HOST-CLASS FINGERPRINT canary (fixed libm+kernel
+                    battery over SplitMix64-pinned inputs, FNV-1a 64;
+                    host_class_fingerprint() + the fnv1a64 helper the
+                    manifests reuse)
 dashi-train/        the rig: dp_step over the ring collective, RingCombine
                     bridge
 dashi-model/        the first end-to-end model: flat ParamStore (one
@@ -60,8 +68,25 @@ dashi-model/        the first end-to-end model: flat ParamStore (one
                     train loop over dp_step + the experiment-capture layer
                     (chronology/checkpoint): per-step per-position
                     LossChronology, DSHK checkpoints under
-                    run-<seed>/step-<n>.dshk, train_with_capture; the
-                    INSPECTION surface: forward_probe (the same forward
+                    run-<seed>/step-<n>.dshk, train_with_capture; DSHK v2
+                    (feat/store, 2026-12-22): the chronology lives in the
+                    append-only run-<seed>/chronology.dshl SIDECAR (DSHL)
+                    with checkpoints holding RANGE REFERENCES, dense
+                    checkpoints are MODEL-ONLY, and the sparse
+                    resume-<n>.dshk schedule stores the AdamW moments as
+                    raw f32 bits + step_count — load_resume +
+                    resume_with_capture continue a run BIT-IDENTICALLY
+                    (the headline gate: fresh-process 0→N + resume→2N ==
+                    uninterrupted 0→2N, every loss bit + sidecar byte +
+                    next checkpoint byte; tests/resume_gate.rs + the
+                    resume-child binary); v1 files decode unchanged;
+                    manifest.rs — the DRIVER-EMITTED BOM written at launch
+                    (atomic tmp+rename, before step 1): config/train
+                    identity, dataset+config hashes, host facts (uname -m,
+                    ldd --version, rustc --version; soft-fail), and the
+                    host-class fingerprint; resume segments write their own
+                    manifest-resume-<from>.txt (the recorded class seam);
+                    the INSPECTION surface: forward_probe (the same forward
                     with per-sublayer residuals x_in/x_attn/x_out + q/k/v
                     + FFN intermediates surfaced — bit-identical to
                     forward, gated), from_params (checkpoint → model;
@@ -70,10 +95,12 @@ dashi-model/        the first end-to-end model: flat ParamStore (one
                     row-softmax on the cached q/k); gates: smoke
                     (2.79 → 0.0016), bit-determinism every step,
                     end-to-end FD wiring check, capture-vs-train bit
-                    identity, byte-identical checkpoints across runs,
-                    corrupt-file rejection; 2 staged Kani harnesses
-                    (manifest slicing) + 1 in dashi-data (batcher index
-                    arithmetic)
+                    identity, byte-identical checkpoints + sidecars +
+                    manifests across runs, corrupt-file/log/manifest
+                    rejection, v1-compat fixture, resume gates
+                    (fresh-process + in-process + crashed-tail); 2 staged
+                    Kani harnesses (manifest slicing) + 1 in dashi-data
+                    (batcher index arithmetic)
 dashi-exp/          the science experiments (binary + lib): grokking on
                     modular arithmetic (Power et al. 2022 class) —
                     deterministic dataset/split/batch (pure functions of
@@ -83,15 +110,25 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     the same flags as run, defaults 2x500 steps; flags:
                     --steps --wd --frac --lr --batch-size --eval-every
                     --tag; analyze re-runs the signature analyzer on a
-                    recorded CSV — the deadline-truncation path); inspect: the
+                    recorded CSV — the deadline-truncation path);
+                    fingerprint subcommand prints the host-class
+                    fingerprint + host facts; run writes the BOM manifest
+                    (<stem>.manifest, atomic, at launch — dataset hash
+                    over the derived split, config hash, fingerprint,
+                    host facts); inspect: the
                     TRANSITION-INSPECTION harness (2026-12-22, feat/loop)
                     — carry vs no-carry probe accuracy across the
                     transition window, per-sublayer residual-stream
                     deltas between consecutive checkpoints, response-
                     position attention probabilities per layer/head,
                     plus the REPLAY GATE (byte-compare of a regenerated
-                    chronology against the recorded one, fail-closed);
-                    loads the run's step-NNNNNN.bin stream via
+                    chronology against the recorded one, fail-closed)
+                    NOW BEHIND THE HOST-CLASS GATE (feat/store): the
+                    recorded run's manifest fingerprint must match the
+                    current host or the gate refuses; missing/corrupt
+                    manifests fail closed the same way;
+                    --allow-host-mismatch is the recorded band-class
+                    override; loads the run's step-NNNNNN.bin stream via
                     StreamCheckpoint, rebuilds models via
                     TinyModel::from_params; every output is a pure
                     function of (recorded seeds, checkpoint bytes) —

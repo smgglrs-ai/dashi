@@ -13,6 +13,7 @@ fn main() {
     match args.get(1).map(String::as_str) {
         Some("smoke") => smoke(),
         Some("det-gate") => det_gate(&args[2..]),
+        Some("fingerprint") => fingerprint_cmd(),
         Some("analyze") => {
             let path = args.get(2).map(PathBuf::from).unwrap_or_else(|| {
                 eprintln!("usage: dashi-exp analyze <chronology.csv>");
@@ -29,14 +30,28 @@ fn main() {
         Some("inspect") => inspect_cmd(&args[2..]),
         _ => {
             eprintln!(
-                "usage: dashi-exp <smoke|det-gate|run|analyze|inspect> [--steps N] [--wd F] \
-                 [--frac F] [--lr F] [--batch-size N] [--eval-every N] [--tag NAME]  \
+                "usage: dashi-exp <smoke|det-gate|run|analyze|inspect|fingerprint> [--steps N] \
+                 [--wd F] [--frac F] [--lr F] [--batch-size N] [--eval-every N] [--tag NAME]  \
                  (det-gate defaults to 500 steps; analyze takes a CSV path; inspect takes \
-                 --ckpt-dir/--out-dir/--recorded-csv/--replay-csv)"
+                 --ckpt-dir/--out-dir/--recorded-csv/--replay-csv/--allow-host-mismatch)"
             );
             std::process::exit(2);
         }
     }
+}
+
+/// The host-class canary: print this host's fingerprint + host facts. Two
+/// invocations on the same host must agree — the empirical test that a
+/// replay host matches the recording host class (the manifest is the
+/// debuggable claim, this is the test).
+fn fingerprint_cmd() {
+    let fp = dashi_data::fingerprint::host_class_fingerprint();
+    let facts = dashi_model::manifest::HostFacts::gather();
+    println!("host_class_fingerprint: {fp:#018x}");
+    println!("host_arch: {}", facts.arch);
+    println!("host_uname_m: {}", facts.uname_m);
+    println!("host_glibc: {}", facts.glibc);
+    println!("host_rustc: {}", facts.rustc);
 }
 
 fn parse_flag_value<T: std::str::FromStr>(key: &str, val: &str) -> T {
@@ -211,6 +226,7 @@ fn inspect_cmd(flags: &[String]) {
     let mut out_dir = PathBuf::from("results");
     let mut recorded = PathBuf::from("results/grok-long.csv");
     let mut replay: Option<PathBuf> = None;
+    let mut allow_host_mismatch = false;
     let mut i = 0;
     while i < flags.len() {
         let key = flags[i].as_str();
@@ -226,6 +242,7 @@ fn inspect_cmd(flags: &[String]) {
             "--out-dir" => out_dir = PathBuf::from(val()),
             "--recorded-csv" => recorded = PathBuf::from(val()),
             "--replay-csv" => replay = Some(PathBuf::from(val())),
+            "--allow-host-mismatch" => allow_host_mismatch = true,
             _ => {
                 eprintln!("unknown inspect flag {key}");
                 std::process::exit(2);
@@ -241,6 +258,7 @@ fn inspect_cmd(flags: &[String]) {
         &out_dir,
         Some(&recorded),
         replay.as_deref(),
+        allow_host_mismatch,
     ) {
         Ok(()) => {
             for name in [

@@ -7,12 +7,17 @@
 //! reduction order fixed and documented. [`train`] drives the loop through
 //! the same `dp_step` code path the cluster will use; [`chronology`] and
 //! [`checkpoint`] add the experiment-capture layer — the per-step
-//! per-position fossil record and the dense `run-<seed>/step-<n>.dshk`
-//! checkpoint schedule — with `train_with_capture` as the instrumented
-//! driver.
+//! per-position fossil record and the `run-<seed>/` checkpoint layout:
+//! DSHK v2 (dense model-only `step-<n>.dshk`, sparse resume-grade
+//! `resume-<n>.dshk` with the AdamW moments, and the append-only
+//! `chronology.dshl` sidecar the checkpoints reference by range) — with
+//! `train_with_capture` as the instrumented driver and
+//! `resume_with_capture` for bit-identical continuation; [`manifest`] is
+//! the driver-emitted BOM written at launch.
 
 pub mod checkpoint;
 pub mod chronology;
+pub mod manifest;
 pub mod param_store;
 pub mod tiny;
 pub mod train;

@@ -179,6 +179,13 @@ impl<'a> CorpusBatcher<'a> {
         }
     }
 
+    /// Move the cursor to `index` — a pure cursor jump. `batch_at` is a
+    /// pure function of the index, so seeking is the resume path's only
+    /// data dependency; every index is valid (the epoch wraps).
+    pub fn seek(&mut self, index: usize) {
+        self.index = index;
+    }
+
     /// Serve batch `index`, then advance. The epoch wraps, so a valid batcher
     /// always yields `Some` — the `Option` keeps the stream shape honest about
     /// the batcher being an iterator-like cursor, not an unbounded producer.
@@ -285,6 +292,21 @@ mod tests {
         for (i, &s) in starts.iter().enumerate() {
             assert_eq!(batcher.batch_at(i).tokens(), &c.flat()[s..s + 4]);
         }
+    }
+
+    #[test]
+    fn seek_moves_the_cursor_purely() {
+        let c = demo_corpus();
+        let mut batcher = CorpusBatcher::new(&c, 3).unwrap();
+        assert_eq!(batcher.index(), 0);
+        batcher.seek(7);
+        assert_eq!(batcher.index(), 7);
+        assert_eq!(batcher.next().unwrap(), batcher.batch_at(7));
+        assert_eq!(batcher.index(), 8);
+        // seeking past an epoch boundary is legal — batch_at wraps
+        batcher.seek(10_000);
+        let b = batcher.next().unwrap();
+        assert_eq!(b, batcher.batch_at(10_000));
     }
 
     #[test]

@@ -681,26 +681,67 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
     })
 }
 
-/// The `inspect` subcommand: the replay gate first (bit-equality of the
+/// The `inspect` subcommand: the host-class gate first (the recorded run's
+/// manifest must license a bit-class replay on THIS host — a fingerprint
+/// mismatch or a missing/corrupt manifest fails closed unless the
+/// band-class override is set), then the replay gate (bit-equality of the
 /// regenerated chronology against the recorded one — a mismatch is a
-/// determinism BUG and aborts loudly), then the plan, then the output files.
+/// determinism BUG and aborts loudly), then the plan, then the output
+/// files.
 pub fn write_outputs(
     plan: &InspectPlan,
     out_dir: &Path,
     recorded_csv: Option<&Path>,
     replay_csv: Option<&Path>,
+    allow_host_mismatch: bool,
 ) -> Result<(), String> {
     let mut gate = String::from("REPLAY GATE: SKIPPED (no replay CSV supplied).\n\n");
     if let (Some(recorded), Some(replay)) = (recorded_csv, replay_csv) {
+        // host-class gate: the manifest sits next to the recorded CSV
+        // (the driver writes <stem>.manifest beside <stem>.csv at launch)
+        let manifest_path = recorded.with_extension("manifest");
+        let mut band_note = String::new();
+        match dashi_model::manifest::RunManifest::load(&manifest_path) {
+            Ok(m) => {
+                if let Err(e) = dashi_model::manifest::RunManifest::check_host_class(&m, allow_host_mismatch) {
+                    return Err(format!("HOST-CLASS GATE: FAIL — {e}"));
+                }
+                if allow_host_mismatch && m.fingerprint != dashi_data::fingerprint::host_class_fingerprint() {
+                    band_note = format!(
+                        " BAND-CLASS OVERRIDE: the recorded fingerprint {:#018x} does not match \
+                         this host — this comparison is a band-class fact, not a bit-class fact.\n",
+                        m.fingerprint
+                    );
+                }
+            }
+            Err(e) => {
+                if allow_host_mismatch {
+                    band_note = format!(
+                        " BAND-CLASS OVERRIDE: the recorded run manifest could not be read \
+                         ({e}) — provenance is incomplete, the comparison is band-class.\n"
+                    );
+                } else {
+                    return Err(format!(
+                        "HOST-CLASS GATE: FAIL — cannot read the recorded run manifest at {}: \
+                         {e}. An incomplete manifest fails the replay gate by design (the BOM is \
+                         functional, not documentary); re-run with --allow-host-mismatch to \
+                         record this replay as band-class.",
+                        manifest_path.display()
+                    ));
+                }
+            }
+        }
+
         let a = fs::read(recorded).map_err(|e| format!("read {}: {e}", recorded.display()))?;
         let b = fs::read(replay).map_err(|e| format!("read {}: {e}", replay.display()))?;
         if a == b {
             gate = format!(
                 "REPLAY GATE: PASS — {} and {} are byte-identical ({} bytes); the recorded \
-                 trajectory is proven replayable at full scale from its config line.\n\n",
+                 trajectory is proven replayable at full scale from its config line.\n{}\n",
                 recorded.display(),
                 replay.display(),
-                a.len()
+                a.len(),
+                band_note.trim_end(),
             );
         } else {
             return Err(format!(
@@ -952,24 +993,55 @@ mod tests {
 
         // write_outputs lands the files (and the replay-gate skip line)
         let out_dir = dir.join("results");
-        write_outputs(&plan, &out_dir, None, None).unwrap();
+        write_outputs(&plan, &out_dir, None, None, false).unwrap();
         let summary = fs::read_to_string(out_dir.join("inspection-summary.md")).unwrap();
         assert!(summary.contains("REPLAY GATE: SKIPPED"));
         assert!(fs::read_to_string(out_dir.join("inspection-carry.csv")).unwrap() == a.carry);
 
         // the replay gate: identical files PASS (summary says so), differing
-        // files FAIL loudly and write nothing
+        // files FAIL loudly and write nothing. A valid manifest (same host)
+        // sits beside the recorded CSV — the driver's launch-time BOM.
         fs::write(dir.join("recorded.csv"), "chronology").unwrap();
         fs::write(dir.join("same.csv"), "chronology").unwrap();
         fs::write(dir.join("diff.csv"), "chronologz").unwrap();
+        dashi_model::manifest::RunManifest::new("synthetic", None)
+            .payload("kind", "grok")
+            .save_atomic(&dir.join("recorded.manifest"))
+            .unwrap();
         let out2 = dir.join("results2");
-        write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv"))).unwrap();
+        write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), false)
+            .unwrap();
         assert!(fs::read_to_string(out2.join("inspection-summary.md"))
             .unwrap()
             .contains("REPLAY GATE: PASS"));
-        let err = write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("diff.csv")))
+        let err = write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("diff.csv")), false)
             .unwrap_err();
         assert!(err.contains("REPLAY GATE: FAIL"), "{err}");
+
+        // the host-class gate fails closed on a fingerprint mismatch and on
+        // missing provenance; the override downgrades to band-class and
+        // SAYS SO in the summary
+        let mut foreign = dashi_model::manifest::RunManifest::new("synthetic", None);
+        foreign.fingerprint ^= 1;
+        foreign.save_atomic(&dir.join("recorded.manifest")).unwrap();
+        let err = write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), false)
+            .unwrap_err();
+        assert!(err.contains("HOST-CLASS GATE: FAIL"), "{err}");
+        write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), true)
+            .unwrap();
+        let summary = fs::read_to_string(out2.join("inspection-summary.md")).unwrap();
+        assert!(summary.contains("BAND-CLASS OVERRIDE"), "{summary}");
+        assert!(summary.contains("REPLAY GATE: PASS"), "{summary}");
+
+        fs::remove_file(dir.join("recorded.manifest")).unwrap();
+        let err = write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), false)
+            .unwrap_err();
+        assert!(err.contains("HOST-CLASS GATE: FAIL"), "{err}");
+        assert!(err.contains("incomplete manifest fails the replay gate"), "{err}");
+        write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), true)
+            .unwrap();
+        let summary = fs::read_to_string(out2.join("inspection-summary.md")).unwrap();
+        assert!(summary.contains("BAND-CLASS OVERRIDE"), "{summary}");
 
         // a missing checkpoint fails loudly, never silently
         plan.carry_steps.push(999);
