@@ -85,8 +85,9 @@ tla/                TLC models: DpStep.tla — the DP training step as a
                     broken companions prove the gates are non-vacuous
                     (tla/README.md has the results + protocol observations)
 verus-verified/     standalone Verus crate (own rust-toolchain.toml 1.96.0,
-                    NOT a workspace member — tempura's discipline): 4
-                    modules, 76 proof obligations all verified, unbounded
+                    NOT a workspace member — tempura's discipline): 6
+                    modules, 139 proof obligations all verified (round 1:
+                    76; round 2, feat/verus2: +63), unbounded
                     over the integer/bit tier. splitmix64 (next_u64
                     totality/determinism, doc_rank < world for every world,
                     the shard partition, and the STRETCH CLOSED: mix is a
@@ -104,16 +105,27 @@ verus-verified/     standalone Verus crate (own rust-toolchain.toml 1.96.0,
                     manifest bounds by induction, manifest len == spec
                     count, data len == sum of lens, last entry ends at
                     data.len(), contiguity for every spec list, view_at
-                    bounds for every index). Floats are Seq<u32> bit
+                    bounds for every index), backward_shapes (round 2: the
+                    backward-pass SHAPE ALGEBRA for every kernel — bounds
+                    of every index expression for ALL m,k,n,t,d,vocab >= 1,
+                    row-major coverage + injectivity via vstd div/mod
+                    lemmas, extents-determined theorems, the attention
+                    strided-core extent discipline + single/multi-head
+                    composition), view_by_name (round 2: index_of scan
+                    bounds/first-match/uniqueness under keys_distinct +
+                    the view_by_name == view_at composition, for ALL
+                    manifests; string CONTENT stays a ghost-key
+                    abstraction — the honest gap). Floats are Seq<u32> bit
                     patterns; documented abstractions (ParamEntry.shape →
-                    its product, name lookup) are an explicit allowlist.
+                    its product, the name↔key correspondence) are explicit
+                    in the module headers + script allowlist.
                     Gate: scripts/run-verus.sh (drift detection fails on
                     any struct-field/function-name drift between source and
-                    model, then verifies all modules capped under
-                    systemd-run MemoryMax=16G; ~3 s total on the laptop —
-                    VERUS IS LAPTOP-LEGAL, unlike Kani). Recorded follow-up:
-                    the backward-pass shape algebra (matmul/attention
-                    adjoint extents) is still Kani-only.
+                    model — round 2 covers every modeled kernel name + the
+                    Linear/NamedStore struct pairs — then verifies all
+                    modules capped under
+                    systemd-run MemoryMax=16G; ~9 s total on the laptop —
+                    VERUS IS LAPTOP-LEGAL, unlike Kani).
 docs/               Zola site (adidoks theme, git submodule) with the full
                     teaching curriculum — deployed by
                     .github/workflows/pages.yml to
@@ -203,7 +215,7 @@ curriculum in the same commit that adds a capability an article covers.
 ```sh
 cargo test        # unit + proptest + in-process ring gates (no NIXL needed)
 ./scripts/run-verus.sh   # drift detection + all Verus modules (laptop-legal,
-                         # capped; ~3 s)
+                         # capped; ~9 s)
 cargo build -p dashi-train --features ???   # (no features yet; the nixl arm
                                            # arrives with cross-node DP)
 ```

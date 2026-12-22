@@ -1,6 +1,6 @@
 +++
 title = "Verus proofs"
-description = "Unbounded deductive proofs for the deterministic core — the integer tier, the mix bijection, and the drift contract."
+description = "Unbounded deductive proofs for the deterministic core — the integer tier, the mix bijection, the backward-pass shape algebra, and the drift contract."
 weight = 30
 template = "docs/page.html"
 
@@ -27,7 +27,8 @@ of the update math, gradient correctness) stays with
 
 The crate lives at `verus-verified/` (standalone — its own
 `rust-toolchain.toml`, not a workspace member, exactly like tempura's).
-Four modules, **76 proof obligations, all verified**:
+Six modules, **139 proof obligations, all verified** — round 1's four
+modules (76 obligations) plus round 2's two (63):
 
 ### `splitmix64.rs` — the RNG and the shard partition
 
@@ -116,8 +117,89 @@ The batcher's only OOB surface is the window slice
 
 Two abstractions are documented rather than modeled: the manifest
 `shape` (its product *is* the modeled `len`; no bounds proof reads it)
-and the name-lookup path (string-indexed — Kani-only). Both are visible
-in the drift contract below.
+and the name-lookup *string content* (the index arithmetic is now
+modeled — see `view_by_name.rs` below; what stays abstract is the
+name↔key correspondence itself). Both are visible in the drift
+contract below.
+
+## Round 2 — the backward-pass shape algebra
+
+Round 1's recorded gap — "the shape algebra of the backward passes is
+still Kani-only" — closed in `backward_shapes.rs` (50 obligations).
+Kani proves the kernels panic-free at *fixed shapes* (M=3, K=4, N=2…);
+Verus proves the **extent and index arithmetic for every shape at
+once**, and adds three facts Kani's no-panic harnesses cannot even
+state:
+
+- **Bounds**: every index expression the forward *and* backward loops
+  compute lands inside its buffer, for all m,k,n,t,d,vocab ≥ 1 —
+  matmul's `d_out[i*n+j]`/`b[l*n+j]`/`d_a[i*k+l]`/`d_b[l*n+j]`,
+  linear's reduction reads, embedding's scatter
+  `ids[t]*d + e < vocab*d` (given `ids[t] < vocab` — the u32→usize
+  cast subtlety is modeled honestly), rmsnorm/softmax/glu's
+  elementwise accesses, and attention's strided-core algebra.
+- **Coverage**: every element of each adjoint extent is *written* —
+  the row-major map `(i,l) ↦ i*k+l` is **surjective** onto `[0, m*k)`
+  (witnesses `i = idx/k`, `l = idx%k` via vstd's div/mod lemmas).
+- **Injectivity**: distinct `(i,l)` pairs write distinct elements —
+  no cell is accumulated twice. Together with coverage: **the write
+  set is exactly the extent**, i.e. the adjoint extents are
+  *determined* by the forward shapes (`d_a` takes `a`'s `[m,k]`,
+  `d_b` takes `b`'s `[k,n]`, `d_x` the input width, `d_table`
+  `vocab*d`, `dq/dk/dv` the `[t,d]` they overwrite).
+
+The attention section is the meaty one: the source's generic **strided
+core** (`row_stride`, `offset` — the `[t][n_heads][hd]` multi-head
+layout) gets an `attention_extent` spec modeling the source's
+`assert_extent` helper, and one row-bound lemma
+(`i*row_stride + offset + e` stays inside the extent for `i < t`,
+`e < d`) powers *every* access in the forward and backward cores: the
+causal score dots at rows `j ≤ i < t`, the `probs/dp/ds` row slots
+(exactly `t` needed — the causal `j ≤ i` keeps `j < t`), the dQ/dK/dV
+scatter-accumulations. Two composition theorems pin the layout: the
+single-head instantiation (`row_stride = d, offset = 0` ⇒ extent
+*is* `t*d`, the source's `assert_eq!`) and the multi-head fit (every
+head `h < n_heads`'s extent fits the flat `t·n_heads·hd` buffer, and
+heads partition each row into disjoint slices).
+
+One engineering note that cost a probe round: variable×variable
+inequalities (`i*k + l < m*k`) do **not** close under Verus's default
+arithmetic — each gets an explicit `by (nonlinear_arith)` assert
+(real-valid for monotone products) or a vstd
+`mul`/`div_mod` lemma chain; multiplication commutativity itself must
+be supplied to lemmas whose precondition spells `b*c` when the goal
+says `c*b`. These lessons are documented in the module header for the
+next round.
+
+## Round 2 — `view_by_name.rs`
+
+The second recorded gap — "string-indexed lookup is Kani-only" —
+closed for the part that is *index arithmetic* (13 obligations).
+Names are modeled as ghost keys (`nat` per manifest entry), and the
+theorems are about the scan `position()` performs, for **every**
+manifest (Kani's mirror is a fixed 3-entry manifest):
+
+- present key ⇒ `index_of` returns an **in-bounds** index whose entry
+  carries that key, and it is the **first** match (`position()`
+  semantics);
+- under `keys_distinct` (the model of `from_specs`'s duplicate-name
+  assert) the returned index is the **unique** match — the name→slot
+  correspondence is injective;
+- absent key ⇒ exactly −1 (the source's panic arm is never a stale
+  index);
+- the composition `view(name)` = `view_at(index_of(name))` is in
+  bounds on every well-formed store, yields exactly the entry's
+  length, and addresses the *same bytes* as the index path;
+  `offset_of` lands strictly inside the flat vector (from_specs's
+  `len > 0` assert is what keeps a full-vector entry's head in
+  bounds).
+
+**The honest gap**: *string content* reasoning — "these two names are
+equal iff their keys are" — is the abstraction boundary and stays
+outside the proof (Verus string reasoning is not integer-tier). The
+from_specs guarantees (distinct names, non-empty entries) enter as
+documented preconditions; their enforcement remains Kani-tested
+(`duplicate_names_panic`, `view_by_name_never_oob`).
 
 ## The drift contract
 
@@ -140,10 +222,29 @@ script (`ParamEntry::shape` today). Editing the allowlist is a deliberate
 act; it cannot rot silently. The check fires on demand: inject a bogus
 field into the model and the script exits 1 naming the struct.
 
+Round 2 widened the contract to the kernels: the `Linear` layer's
+integer shape fields (`m`, `k`) are checked against the model's
+re-declaration, and `NamedStore` (the `view_by_name` face of
+`ParamStore`) pairs with the source struct by its structural fields
+(`data`, `manifest`). The check is two-directional and demonstrated:
+an injected model field *and* an injected source integer field each
+fail the run with exit 1 before verification starts.
+
 Function-name drift is checked the same way: every load-bearing source
 function (`next_u64`, `doc_rank`, `window_start`, `batch_at`, `well_formed`,
 `step`, `from_specs`, `view_at`, …) must have a counterpart in the model
-file, or the run fails before verification starts.
+file, or the run fails before verification starts. Round 2 adds every
+modeled kernel (`matmul_f32`, `matmul_backward_f32`, `linear_forward`,
+`linear_backward`, `embedding_forward`, `embedding_backward`,
+`rmsnorm_forward_f32`, `rmsnorm_backward_f32`, `softmax_ce_forward`,
+`softmax_ce_backward`, `silu_glu_forward`, `silu_glu_backward`,
+`attention_head_forward`…`attention_core_backward`, `causal_row_probs`,
+`assert_extent`) plus the lookup path (`index_of`, `view_by_name`,
+`offset_of`, `keys_distinct`) — proof functions are *named after* their
+source functions, so a renamed kernel breaks the run until the model
+follows. The Kani-harness INFO scan now covers `dashi-kernels` too: a
+new `#[kani::proof]` without a named Verus/Kani-mirror mention is
+reported (informational — float-tier harnesses stay proptest-gated).
 
 ## Running it
 
@@ -156,7 +257,7 @@ Unlike Kani, **Verus is allowed on the laptop** (the cbmc ban doesn't
 apply) — but the box has an OOM history, so each module verifies under a
 cap: `systemd-run --user -p MemoryMax=16G -p MemorySwapMax=0` with a
 10-minute timeout, wrapped by the script automatically. The whole suite
-runs in ~3 seconds at well under a gigabyte — the cap is guardrail, not
+runs in ~9 seconds at well under a gigabyte — the cap is guardrail, not
 load-bearing. The Verus binary lives at
 `~/.local/verus/verus-x86-linux/verus` (0.2026.07.12, toolchain 1.96.0,
 matching tempura's).
@@ -173,11 +274,17 @@ state machine, it goes to TLA+.** dashi's mapping today:
 | Epoch-wrap modular arithmetic, slice bounds | Verus | `verus-verified/src/batcher.rs` |
 | Optimizer shape invariants, step monotonicity | Verus | `verus-verified/src/adamw.rs` |
 | Manifest bounds, contiguity, view slicing | Verus | `verus-verified/src/param_store.rs` |
-| Index arithmetic at fixed shapes | Kani | `#[cfg(kani)] mod kani_proofs` |
+| Backward extents, index bounds, coverage/injectivity, attention strided-core algebra | Verus | `verus-verified/src/backward_shapes.rs` |
+| Name-lookup scan bounds, first-match, uniqueness | Verus | `verus-verified/src/view_by_name.rs` |
+| Index arithmetic at fixed shapes (NaN/panic edges) | Kani | `#[cfg(kani)] mod kani_proofs` |
 | Float update math, gradient correctness | proptest | the [gradient gates](../gradient-gates/) |
 | DP step protocol (conservation, liveness) | TLA+ | `tla/DpStep.tla` |
 
-One gap is recorded honestly: the *shape algebra of the backward passes*
-(matmul adjoint extents, the attention backward's index maps) is still
-Kani-only — those proofs are queued as the next Verus round, mirroring
-tempura's `matmul.rs`/`attention.rs` modules.
+Round 1's honest gaps are closed; what remains honestly outside this
+crate: **string content** reasoning (names are ghost keys — the
+name↔key correspondence is the documented abstraction boundary,
+Kani-tested where it bites), the **float values** of every kernel
+(finite-difference proptest gates), and **multi-head bit-consistency**
+(the strided-core layout theorem proves extents fit; the *bit-equality*
+of strided vs gathered execution is proptest-pinned
+(`multi_head_matches_per_head_bits`)).

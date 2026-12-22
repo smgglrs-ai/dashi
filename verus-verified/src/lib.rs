@@ -16,12 +16,22 @@
 //!     the mix bijection), batcher (epoch-wrap modular arithmetic)
 //!   - Struct invariants: adamw (shape preservation across step),
 //!     param_store (manifest bounds built by from_specs)
+//!   - Backward-pass shape algebra (round 2): backward_shapes --
+//!     adjoint extents determined by forward shapes for every kernel
+//!     (matmul/linear/embedding/rmsnorm/softmax_ce/silu_glu/attention),
+//!     index bounds, coverage and injectivity of the row-major index
+//!     maps, the attention strided-core extent discipline
+//!   - Name-lookup index arithmetic (round 2): view_by_name --
+//!     index_of scan bounds/first-match/uniqueness + the
+//!     view_by_name/view_at composition
 
 #![no_std]
 
 use vstd::prelude::*;
 
 pub mod adamw;
+pub mod backward_shapes;
 pub mod batcher;
 pub mod param_store;
 pub mod splitmix64;
+pub mod view_by_name;
