@@ -462,6 +462,19 @@ TLC-clean at N=2/3 with non-vacuity gates)
   fleets by default. A recorded seam doubles as a deliberate
   perturbation-robustness experiment (a ULP kick at step N). GPU
   classes carry their own fingerprint (GPU model + JIT versions).
+  FLEET DISCIPLINE (2026-12-22): heterogeneity ACROSS roles and
+  independent experiment families is a win (mutual verification — the
+  cross-arch check-count parity caught the 0.67 instrumentation
+  drift); homogeneity WITHIN a trajectory and within bit-compared
+  arms. Speed asymmetry inside one DP world: unequal but FIXED data
+  partitions (gradient buffers stay equal-sized, tp-ring symmetric;
+  the partition is a recorded recipe parameter) — ADAPTIVE
+  repartitioning imports wall-clock timing into the trajectory and is
+  banned (calibrate once, pin, record). Precision is a config axis
+  (recorded dtype policy, quality-gated arms — tempura's fp8-sim
+  negative result is the standing caution), never a silent host
+  property. The capacity planner's per-class calibration makes host
+  assignment rational.
 
 ## Environment notes
 
