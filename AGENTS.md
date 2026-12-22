@@ -208,8 +208,9 @@ cargo build -p dashi-train --features ???   # (no features yet; the nixl arm
                                            # arrives with cross-node DP)
 ```
 
-The GB10 target: aarch64 + CUDA 13.5, sm_121. The tempura aarch64 port is
-MERGED on tempura main (33875ca) — tempura-kernels builds and tests green on
-both architectures. Do NOT assume tempura's hand-written sm_120a PTX kernels
-load on sm_121: probe first (the cutile JIT path compiles for the local arch
-at runtime and is the expected GPU route).
+The GB10 target: aarch64 + CUDA 13.5, sm_121. The cutile JIT path is
+PROVEN on sm_121 (2026-12-22 probe: cold-cache compile+launch PASS;
+tempura's tp-gpu2 effort already runs it there). tempura's
+`sm_120a`-suffixed PTX modules are REJECTED on sm_121; plain
+`.target sm_120` PTX loads+executes via driver JIT (compatibility path,
+untuned, numerically unvalidated). Avoid the oxide-gemv backend.

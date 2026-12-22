@@ -321,9 +321,27 @@ TLC-clean at N=2/3 with non-vacuity gates)
   (2026-12-22) — see the Verified state entry. STILL OPEN as the next
   round: the backward-pass shape algebra (matmul/attention adjoint
   extents) — currently Kani-only.
-- GPU path on the GB10s: cutile JIT probe on sm_121 FIRST (tempura's
-  hand-written sm_120a PTX must not be assumed to load on sm_121); then
-  forward GEMMs via cutile, backward via hand-written kernels.
+- GPU path on the GB10s: **cutile JIT probe COMPLETE — GO (2026-12-22,
+  gx10-a772, all isolated)**. Evidence chain: nvcc 13.5 sm_121 device smoke
+  PASS (GB10 reports sm=12.1; tileiras ships in the toolkit); cold-cache
+  cutile JIT compile+launch PASS (`fused_mul_add` compiled via tileiras
+  for the local device, checksum verified, 1.97 s); corroborating
+  production evidence — tempura's tp-gpu2/ROUND-33 effort ALREADY
+  compiles cutile for sm_121 on a772 (27 CUTILECUBIN entries, same
+  morning). Contrast refined: `sm_120a`-suffixed PTX is REJECTED on
+  sm_121 (as predicted), but tempura's plain `.target sm_120` PTX
+  (q4k/q6k GEMV, mma128, mmq, streamk — the majority) LOADS and
+  EXECUTES via driver JIT — a compatibility path only: trivial-data
+  proof, no numeric validation, nothing tuned for GB10. Avoid the
+  oxide-gemv/rustc-codegen-cuda backend (not probed, heavyweight).
+  NEXT (recorded, greenfield): the training path needs backward passes
+  in the cutile DSL (fwd+bwd kernels compile-at-runtime for sm_121 —
+  proven), plus gradient accumulation and optimizer plumbing;
+  sm_121-vs-5090 throughput unmeasured. Probe artifacts: ~/cutile-probe
+  on a772 (1.7 GB, isolated). NOTE: tempura's AGENTS.md still carries
+  two stale claims the probe tripped over — "origin/main does not build
+  on aarch64" (the port IS merged, 33875ca) and an unnuanced sm_120a
+  warning; its owner session should refresh them.
 - Cross-node DP: tp-ring `nixl` feature arm (NIXL 1.5.2 + UCX verbs stack at
   ~/.local/{nixl152,ucx123ib} on 9b99/a772) and/or the pure-Rust uverbs
   transport (tempura: 11.95 GB/s proven) — the real 3-node experiment arms.
