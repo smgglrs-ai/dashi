@@ -81,6 +81,35 @@ pub struct TinyModel {
     lm_head: usize,
 }
 
+/// One layer's forward intermediates, the public inspection view of
+/// [`LayerCache`]: the residual stream at every sublayer boundary
+/// (`x_in` → `x_attn` → `x_out`) plus the sublayer inputs/outputs.
+#[derive(Debug, Clone)]
+pub struct LayerProbe {
+    pub x_in: Vec<f32>,
+    pub normed1: Vec<f32>,
+    pub q: Vec<f32>,
+    pub k: Vec<f32>,
+    pub v: Vec<f32>,
+    pub attn_raw: Vec<f32>,
+    pub x_attn: Vec<f32>,
+    pub normed2: Vec<f32>,
+    pub g: Vec<f32>,
+    pub u: Vec<f32>,
+    pub h: Vec<f32>,
+    pub x_out: Vec<f32>,
+}
+
+/// The full forward fossil (see [`TinyModel::forward_probe`]).
+#[derive(Debug, Clone)]
+pub struct ProbeCache {
+    pub layers: Vec<LayerProbe>,
+    pub x_final: Vec<f32>,
+    pub normed_f: Vec<f32>,
+    pub logits: Vec<f32>,
+    pub t_len: usize,
+}
+
 /// Forward intermediates, kept for the backward pass (see the module docs for
 /// the cache-vs-recompute decision).
 struct LayerCache {
@@ -95,6 +124,7 @@ struct LayerCache {
     g: Vec<f32>,
     u: Vec<f32>,
     h: Vec<f32>,
+    x_out: Vec<f32>,
 }
 
 struct ForwardCache {
@@ -178,6 +208,87 @@ impl TinyModel {
     /// empty sequence or one longer than `max_seq`.
     pub fn forward(&self, tokens: &[u32]) -> Vec<f32> {
         self.forward_cached(tokens).logits
+    }
+
+    /// Build the model from `config` with parameters taken verbatim from
+    /// `params` (flat ParamStore order) — the checkpoint-loading path: the
+    /// manifest is a pure function of `config`, so a recorded parameter
+    /// vector plus the config rebuilds the exact trained model. Panics on a
+    /// length mismatch.
+    pub fn from_params(config: TinyConfig, params: Vec<f32>) -> Self {
+        let mut model = TinyModel::new(config);
+        assert_eq!(
+            model.params.param_count(),
+            params.len(),
+            "parameter vector is {} long, the config's manifest wants {}",
+            params.len(),
+            model.params.param_count()
+        );
+        model.params.data_mut().copy_from_slice(&params);
+        model
+    }
+
+    /// The full forward fossil: per-layer sublayer activations alongside
+    /// the logits. Bit-identical to [`TinyModel::forward`] by construction —
+    /// it IS the same forward pass, with the intermediates surfaced instead
+    /// of dropped (the inspection path; no kernel is reimplemented).
+    pub fn forward_probe(&self, tokens: &[u32]) -> ProbeCache {
+        let c = self.forward_cached(tokens);
+        let t_len = tokens.len();
+        ProbeCache {
+            layers: c
+                .layers
+                .iter()
+                .map(|lc| LayerProbe {
+                    x_in: lc.x_in.clone(),
+                    normed1: lc.normed1.clone(),
+                    q: lc.q.clone(),
+                    k: lc.k.clone(),
+                    v: lc.v.clone(),
+                    attn_raw: lc.attn_raw.clone(),
+                    x_attn: lc.x_attn.clone(),
+                    normed2: lc.normed2.clone(),
+                    g: lc.g.clone(),
+                    u: lc.u.clone(),
+                    h: lc.h.clone(),
+                    x_out: lc.x_out.clone(),
+                })
+                .collect(),
+            x_final: c.x_final,
+            normed_f: c.normed_f,
+            logits: c.logits,
+            t_len,
+        }
+    }
+
+    /// Attention probabilities for every query row of `layer`, `head`:
+    /// `out[i][j] = p_ij` for `j = 0..=i`, computed by the attention
+    /// kernel's own row-softmax (`attention_row_probs`) on the probe's
+    /// cached q/k — the same op sequence the forward ran, not a
+    /// reimplementation. `probs.len()` is `t_len` rows.
+    pub fn attention_probs(&self, probe: &ProbeCache, layer: usize, head: usize) -> Vec<Vec<f32>> {
+        let c = &self.config;
+        let hd = c.d_model / c.n_heads;
+        let row_stride = c.n_heads * hd;
+        let offset = head * hd;
+        let scale = 1.0f32 / (hd as f32).sqrt();
+        let lp = &probe.layers[layer];
+        (0..probe.t_len)
+            .map(|i| {
+                let mut row = vec![0.0f32; probe.t_len];
+                dashi_kernels::attention::attention_row_probs(
+                    hd,
+                    row_stride,
+                    offset,
+                    &lp.q,
+                    &lp.k,
+                    i,
+                    scale,
+                    &mut row[..=i],
+                );
+                row
+            })
+            .collect()
     }
 
     /// Mean next-token cross-entropy: position `t` predicts `tokens[t+1]`,
@@ -313,7 +424,7 @@ impl TinyModel {
                 }
             }
 
-            layers.push(LayerCache { x_in, normed1, q, k, v, attn_raw, x_attn, normed2, g, u, h });
+            layers.push(LayerCache { x_in, normed1, q, k, v, attn_raw, x_attn, normed2, g, u, h, x_out: x_out.clone() });
             x = x_out;
         }
 
@@ -748,5 +859,85 @@ mod tests {
         for (a, b) in grads_a.iter().zip(&grads_b) {
             assert_eq!(a.to_bits(), b.to_bits());
         }
+    }
+
+    #[test]
+    fn forward_probe_logits_bit_identical_to_forward() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(0xCE, 9, 16);
+        let plain = model.forward(&tokens);
+        let probe = model.forward_probe(&tokens);
+        assert_eq!(probe.t_len, tokens.len());
+        assert_eq!(plain.len(), probe.logits.len());
+        for (a, b) in plain.iter().zip(&probe.logits) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        assert_eq!(probe.layers.len(), tiny_config().n_layers);
+    }
+
+    #[test]
+    fn probe_residual_chain_is_consistent() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(0xCE, 9, 16);
+        let probe = model.forward_probe(&tokens);
+        for l in 0..probe.layers.len() {
+            let lp = &probe.layers[l];
+            assert_eq!(lp.x_attn.len(), lp.x_in.len());
+            assert_eq!(lp.x_out.len(), lp.x_in.len());
+            if l + 1 < probe.layers.len() {
+                assert_eq!(lp.x_out, probe.layers[l + 1].x_in, "layer {l} output != next input");
+            } else {
+                assert_eq!(lp.x_out, probe.x_final, "last layer output != x_final");
+            }
+        }
+    }
+
+    #[test]
+    fn attention_probs_rows_are_causal_and_sum_to_one() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(0xCE, 9, 16);
+        let probe = model.forward_probe(&tokens);
+        let (n_heads, hd) = (tiny_config().n_heads, tiny_config().d_model / tiny_config().n_heads);
+        for layer in 0..tiny_config().n_layers {
+            for head in 0..n_heads {
+                let probs = model.attention_probs(&probe, layer, head);
+                assert_eq!(probs.len(), tokens.len());
+                let a = model.attention_probs(&probe, layer, head);
+                assert_eq!(probs, a, "probs not deterministic");
+                for (i, row) in probs.iter().enumerate() {
+                    let sum: f32 = row[..=i].iter().sum();
+                    assert!((sum - 1.0).abs() < 1e-5, "row {i} sums to {sum}");
+                    assert!(row[i + 1..].iter().all(|&x| x == 0.0), "row {i} has mass past the diagonal");
+                    assert!(row[..=i].iter().all(|x| x.is_finite()));
+                }
+                // the probs must reproduce the attention output: attn_row_i =
+                // sum_j p_ij * v_j (tolerance: the kernel accumulates in e-major
+                // order, this check in j-major — same math, different rounding)
+                for i in 0..tokens.len() {
+                    for e in 0..hd {
+                        let mut acc = 0.0f32;
+                        for j in 0..=i {
+                            acc += probs[i][j] * probe.layers[layer].v[j * n_heads * hd + head * hd + e];
+                        }
+                        let want = probe.layers[layer].attn_raw[i * n_heads * hd + head * hd + e];
+                        assert!(
+                            (acc - want).abs() <= 1e-5 * (1.0 + want.abs()),
+                            "layer {layer} head {head} row {i} elem {e}: {acc} vs {want}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn from_params_rebuilds_the_model_bit_exactly() {
+        let model = TinyModel::new(tiny_config());
+        let tokens = tiny_tokens(0xCE, 9, 16);
+        let rebuilt = TinyModel::from_params(tiny_config(), model.params.data().to_vec());
+        assert_eq!(model.forward(&tokens), rebuilt.forward(&tokens));
+        let short = vec![0.0f32; model.params.param_count() - 1];
+        let result = std::panic::catch_unwind(move || TinyModel::from_params(tiny_config(), short));
+        assert!(result.is_err());
     }
 }

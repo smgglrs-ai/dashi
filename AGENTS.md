@@ -44,7 +44,9 @@ dashi-kernel-api/   traits only, zero impls (Optimizer, GradientCombine,
 dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     backward, FD-gated (matmul, rmsnorm, linear, embedding,
                     SiLU-GLU, softmax-CE) + TrainableLayer impls (Linear,
-                    RmsNormBlock)
+                    RmsNormBlock) + attention_row_probs (the attention
+                    row-softmax made public so the inspection path reads
+                    the exact probabilities the kernel computes)
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules
 dashi-data/         deterministic corpus pipeline: SplitMix64, seeded
                     order-stable doc sharding, tokenized corpus + the
@@ -58,8 +60,15 @@ dashi-model/        the first end-to-end model: flat ParamStore (one
                     train loop over dp_step + the experiment-capture layer
                     (chronology/checkpoint): per-step per-position
                     LossChronology, DSHK checkpoints under
-                    run-<seed>/step-<n>.dshk, train_with_capture; gates:
-                    smoke (2.79 → 0.0016), bit-determinism every step,
+                    run-<seed>/step-<n>.dshk, train_with_capture; the
+                    INSPECTION surface: forward_probe (the same forward
+                    with per-sublayer residuals x_in/x_attn/x_out + q/k/v
+                    + FFN intermediates surfaced — bit-identical to
+                    forward, gated), from_params (checkpoint → model;
+                    manifest is a pure function of config),
+                    attention_probs (the attention kernel's own
+                    row-softmax on the cached q/k); gates: smoke
+                    (2.79 → 0.0016), bit-determinism every step,
                     end-to-end FD wiring check, capture-vs-train bit
                     identity, byte-identical checkpoints across runs,
                     corrupt-file rejection; 2 staged Kani harnesses
@@ -73,8 +82,21 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     det-gate / run / analyze subcommands (det-gate takes
                     the same flags as run, defaults 2x500 steps; analyze
                     re-runs the signature analyzer on a recorded CSV —
-                    the deadline-truncation path); results/ holds the
-                    recorded pilots (checkpoints git-ignored)
+                    the deadline-truncation path); inspect: the
+                    TRANSITION-INSPECTION harness (2026-12-22, feat/loop)
+                    — carry vs no-carry probe accuracy across the
+                    transition window, per-sublayer residual-stream
+                    deltas between consecutive checkpoints, response-
+                    position attention probabilities per layer/head,
+                    plus the REPLAY GATE (byte-compare of a regenerated
+                    chronology against the recorded one, fail-closed);
+                    loads the run's step-NNNNNN.bin stream via
+                    StreamCheckpoint, rebuilds models via
+                    TinyModel::from_params; every output is a pure
+                    function of (recorded seeds, checkpoint bytes) —
+                    two runs write identical files (unit-gated);
+                    results/ holds the recorded pilots (checkpoints
+                    git-ignored)
 tla/                TLC models: DpStep.tla — the DP training step as a
                     state machine (ring reduce-scatter/allgather at chunk
                     level, nondeterministic interleavings + one-step

@@ -141,6 +141,14 @@ stream means none of these arms needs a fresh instrument: each is one
 flag away, and each can be diffed against the recorded twins parameter
 by parameter.
 
+*(Correction recorded after the inspection round: the plateau reading in
+this section — "consistent with the known no-carry partial solution" —
+was refuted by the carry/no-carry dissection of the regenerated
+grok-long stream: both classes sit at the plateau together. The
+frac-0.3 arm's plateau was not dissected (its stream is gone);
+determinism makes re-running it for inspection a pure cost decision.
+See [Inspecting the transition](transition-inspection/).)*
+
 ## Round 2 — the two follow-up arms (2026-12-22)
 
 The two recorded follow-ups ran as a second round, same rig, same

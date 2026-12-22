@@ -129,7 +129,9 @@ fn assert_extent(len: usize, t: usize, d: usize, row_stride: usize, offset: usiz
 /// Stable row-softmax for query row `i`: fills `probs[j] = p_ij` for
 /// `j = 0..=i`. THE single op sequence for the softmax — forward and
 /// backward both call this, so the exp values cannot drift between passes.
-fn causal_row_probs(
+/// Public so a probe consumer (dashi-model's inspection path) reads the
+/// exact probabilities the kernel computed, never a reimplementation.
+pub fn attention_row_probs(
     d: usize,
     row_stride: usize,
     offset: usize,
@@ -181,7 +183,7 @@ fn attention_core_forward(
     let scale = 1.0f32 / (d as f32).sqrt();
     let mut probs = vec![0.0f32; t];
     for i in 0..t {
-        causal_row_probs(d, row_stride, offset, q, k, i, scale, &mut probs);
+        attention_row_probs(d, row_stride, offset, q, k, i, scale, &mut probs);
         let ob = i * row_stride + offset;
         for e in 0..d {
             out[ob + e] = 0.0;
@@ -231,7 +233,7 @@ fn attention_core_backward(
         }
     }
     for i in 0..t {
-        causal_row_probs(d, row_stride, offset, q, k, i, scale, &mut probs);
+        attention_row_probs(d, row_stride, offset, q, k, i, scale, &mut probs);
         let qb = i * row_stride + offset;
         let mut rowdot = 0.0f32;
         for j in 0..=i {
