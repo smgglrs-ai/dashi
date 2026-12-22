@@ -80,9 +80,10 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     recorded seeds), mini-batch training through dp_step,
                     eval chronology as CSV + checkpoint stream, smoke /
                     det-gate / run / analyze subcommands (det-gate takes
-                    the same flags as run, defaults 2x500 steps; analyze
-                    re-runs the signature analyzer on a recorded CSV —
-                    the deadline-truncation path); inspect: the
+                    the same flags as run, defaults 2x500 steps; flags:
+                    --steps --wd --frac --lr --batch-size --eval-every
+                    --tag; analyze re-runs the signature analyzer on a
+                    recorded CSV — the deadline-truncation path); inspect: the
                     TRANSITION-INSPECTION harness (2026-12-22, feat/loop)
                     — carry vs no-carry probe accuracy across the
                     transition window, per-sublayer residual-stream

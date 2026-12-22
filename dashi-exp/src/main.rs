@@ -30,8 +30,8 @@ fn main() {
         _ => {
             eprintln!(
                 "usage: dashi-exp <smoke|det-gate|run|analyze|inspect> [--steps N] [--wd F] \
-                 [--frac F] [--lr F] [--eval-every N] [--tag NAME]  (det-gate \
-                 defaults to 500 steps; analyze takes a CSV path; inspect takes \
+                 [--frac F] [--lr F] [--batch-size N] [--eval-every N] [--tag NAME]  \
+                 (det-gate defaults to 500 steps; analyze takes a CSV path; inspect takes \
                  --ckpt-dir/--out-dir/--recorded-csv/--replay-csv)"
             );
             std::process::exit(2);
@@ -65,6 +65,7 @@ fn parse_flags(flags: &[String], cfg: &mut GrokConfig, stem: &mut PathBuf) {
             "--wd" => cfg.weight_decay = parse_flag_value(key, val()),
             "--frac" => cfg.train_frac = parse_flag_value(key, val()),
             "--lr" => cfg.lr = parse_flag_value(key, val()),
+            "--batch-size" => cfg.batch = parse_flag_value(key, val()),
             "--eval-every" => cfg.eval_every = parse_flag_value(key, val()),
             "--tag" => {
                 let tag = val().to_string();
