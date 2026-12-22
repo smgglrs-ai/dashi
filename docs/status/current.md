@@ -383,6 +383,27 @@ TLC-clean at N=2/3 with non-vacuity gates)
 - Cross-node DP: tp-ring `nixl` feature arm (NIXL 1.5.2 + UCX verbs stack at
   ~/.local/{nixl152,ucx123ib} on 9b99/a772) and/or the pure-Rust uverbs
   transport (tempura: 11.95 GB/s proven) — the real 3-node experiment arms.
+- **Provable capacity planner (backlog, 2026-12-22)**: config in →
+  (a) a VERIFIED cost envelope — per-step FLOPs, peak-memory bounds and
+  collective byte volumes proven (Kani/Verus) against the actual op
+  sequence, not estimated (building blocks landed: the Verus round-2
+  shape algebra determines backward buffer extents; tp-ring's
+  2(N−1)/N×params byte theorem; fixed-shape batches make per-step cost
+  workload-exact); (b) calibrated wall-time — per-BOM efficiency factors
+  from a bench suite (tempura's bench discipline is the template), error
+  bars from systems variance only; (c) cached steps-to-target from the
+  deterministic experiment archive — Layer-3 facts are exact-per-config,
+  reusable forever, never re-measured. Turns the verification stack into
+  an operational deliverable (fleet packing with provable memory
+  envelopes, replay-based infra regression gates, retry economics).
+  Depends on the item below.
+- **DSHK optimizer-state gap (backlog, 2026-12-22)**: the checkpoint
+  format stores params + config + chronology but NOT AdamW moments
+  (m/v) and step_count — a checkpoint reconstructs the model exactly
+  but cannot RESUME training bit-identically (a resumed run diverges
+  from a continuous run without the optimizer state). Needed for the
+  capacity planner's retry economics and for long arms on preemptible
+  hosts. Fix: DSHK version 2 with a backwards-compatible v1 decode.
 
 ## Environment notes
 
