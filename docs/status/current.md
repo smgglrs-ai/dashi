@@ -375,7 +375,8 @@ TLC-clean at N=2/3 with non-vacuity gates)
   in the cutile DSL (fwd+bwd kernels compile-at-runtime for sm_121 —
   proven), plus gradient accumulation and optimizer plumbing;
   sm_121-vs-5090 throughput unmeasured. Probe artifacts: ~/cutile-probe
-  on a772 (1.7 GB, isolated). NOTE: tempura's AGENTS.md still carries
+  on a772 (pruned to source-only ~236 KB per the storage budget — the
+  cutile-smoke seed crate, nvcc smoke, and the 5 PTX variants kept). NOTE: tempura's AGENTS.md still carries
   two stale claims the probe tripped over — "origin/main does not build
   on aarch64" (the port IS merged, 33875ca) and an unnuanced sm_120a
   warning; its owner session should refresh them.
