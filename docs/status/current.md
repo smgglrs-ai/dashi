@@ -420,6 +420,23 @@ TLC-clean at N=2/3 with non-vacuity gates)
   ablations exist. Needed for the capacity planner's retry economics,
   long arms on preemptible hosts, and the transition-branching
   experiments the inspection round will motivate.
+  REFINEMENT (2026-12-22, git-for-trajectories design): content-addressed
+  CHUNKS (hash-named; re-runs dedup free — verified by the grok-wd01/
+  grok-long prefix identity; corrupted chunks fail their own hash —
+  the record self-verifies); the RECIPE LEDGER (parent hash, config,
+  seed, step range, HOST CLASS — libm makes rebuild host-class-critical
+  or the graph silently forks) is the durable record and fits IN GIT
+  (committed, bytes per chunk); the chunk BYTES ARE A CACHE — prunable/
+  offloadable at will because chunks are pure functions of their
+  recipes. Prune-with-rebuild is LOSSLESS (unlike git, where objects
+  are irreducible authorship): pruning by current interpretation risks
+  only compute, never truth — even a wrongly-pruned contradiction is
+  rebuildable. The DATASET is content-addressed too (an input of the
+  deterministic function, pinned in the recipe). No merges (trees
+  only); diffs computed on demand, never stored. Prior art (DVC/MLflow/
+  W&B) offloads but never prunes-and-rebuilds — regenerability is the
+  dashi-specific mechanism. Rebuild economics come from the capacity
+  planner's calibrated numbers (which chunks are cheap to prune).
 
 ## Environment notes
 
