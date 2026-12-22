@@ -26,9 +26,21 @@ are load-bearing, both learned the hard way on the first fishtank run:
    bit patterns, and Kani 0.67's float checks flag the NaN arithmetic they
    produce — even though the no-panic/no-OOB property the harness exists
    for holds everywhere. Every float draw goes through a per-module
-   `any_bounded_f32()` helper: `kani::assume(v.abs() <= 1.0e10)` (which
-   also excludes NaN and ±Inf). Kernels evaluating `exp` use a tighter
-   bound (80 — `exp(1e10)` overflows to Inf).
+   `any_bounded_f32()` helper: `kani::assume(v.abs() <= B)`, which also
+   excludes NaN and ±Inf. The bound B has TWO constraint classes, both
+   pinned empirically on fishtank (2026-12-22):
+   - **True-float overflow**: kernels evaluating `exp` overflow to Inf
+     for arguments beyond ~88.7 — silu_glu uses B = 80.
+   - **The CBMC `expf` model limit**: for arguments below ≈ **−87.34**
+     (126·ln2 — where true `exp` goes subnormal), the model returns
+     Inf-class garbage instead of underflowing to 0. Kernels that are
+     *correct* then trip NaN checks: a max-subtracted softmax's
+     denominator becomes Inf and `Inf/Inf = NaN`. So any kernel whose
+     exp arguments reach −(spread) needs spread < 87.3: softmax-CE uses
+     B = 40 (logit spread 2B, limit B ≤ 43.6), attention uses B = 5
+     (score spread 2B²√D, limit B ≤ 5.56 at D = 2).
+   When probing the model, assert `is_finite()`, not ranges — the model
+   carries ~1-ulp approximation error near 0 and false-fails range asserts.
 
 The current set:
 

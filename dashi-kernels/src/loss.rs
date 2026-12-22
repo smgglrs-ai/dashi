@@ -175,13 +175,14 @@ mod proptests {
 mod kani_proofs {
     use super::*;
 
-    // Kani 0.67 checks NaN generation: a raw kani::any::<f32>() yields NaN/Inf
-    // bit patterns, so every float draw is bounded to a finite magnitude
-    // (tempura's finite-f32 harness pattern). 1e10 keeps every intermediate
-    // here finite (worst products <= ~1e20, far under f32::MAX).
+    // Bounded to 40.0 (fishtank-verified, 0/509): CBMC 6.10's expf model
+    // returns Inf-class garbage for args below ~-87.34 (126·ln2, where true
+    // exp goes subnormal) instead of underflowing to 0 — so the logit
+    // spread 2B must keep every exp(l−m) argument >= -87.3: B <= 43.6.
+    // Raw kani::any::<f32>() also yields NaN/Inf patterns, excluded here.
     fn any_bounded_f32() -> f32 {
         let v: f32 = kani::any();
-        kani::assume(v.abs() <= 1.0e10);
+        kani::assume(v.abs() <= 40.0);
         v
     }
 

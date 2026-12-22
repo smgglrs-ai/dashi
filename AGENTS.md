@@ -113,8 +113,16 @@ curriculum in the same commit that adds a capability an article covers.
   under `cargo kani`; found on the first fishtank run, 2026-12-21). Float
   draws must be bounded: `kani::any::<f32>()` yields NaN/Inf bit patterns
   that trip Kani 0.67's NaN checks — use a per-module
-  `any_bounded_f32()` helper with `kani::assume(v.abs() <= 1.0e10)`
-  (80.0 for kernels evaluating exp: silu overflows to Inf beyond ~88.7).
+  `any_bounded_f32()` helper with a `kani::assume(v.abs() <= B)`. Two
+  constraint classes for B (fishtank-pinned 2026-12-22): (1) TRUE-float
+  overflow — kernels evaluating exp overflow at args > ~88.7 (glu: B=80);
+  (2) the CBMC 6.10 expf MODEL breaks below ~-87.34 (where true exp goes
+  subnormal, the model returns Inf-class garbage → softmax denominators
+  become Inf → NaN checks trip on kernels that are CORRECT) — so any
+  kernel whose exp arguments reach -(spread) needs the spread < 87.3
+  (loss: B=40 for logit spread 2B; attention: B=5 for score spread
+  2B²√D). Probe the model with is_finite() asserts, not range asserts
+  (the model carries ~1-ulp approximation error near 0).
 - **Kani NEVER runs on the laptop** — the standing user directive from
   tempura (it OOMs the box; "NO FUCKING CBMC LOCALLY"). Local verification =
   `cargo test` + proptest ONLY. Kani runs on fishtank or the GB10s ONLY,

@@ -221,19 +221,28 @@ TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Open items (do not assume done)
 
-- Kani run — FIRST FISHTANK ROUND COMPLETE (2026-12-21): the four v0
-  harnesses (matmul fwd/bwd, rmsnorm, adamw) VERIFIED 4/4 after two
-  harness-pattern fixes (module named `kani` collides with the extern
-  crate → renamed `kani_proofs` repo-wide; raw `kani::any::<f32>()`
-  yields NaN/Inf bit patterns tripping Kani 0.67's NaN checks →
-  per-module `any_bounded_f32()` bounded draws, 1e10 / 80 for exp
-  kernels). The kernels' no-panic/no-OOB properties held on the FIRST
-  unpatched attempt — every failure was NaN-class, zero OOB. Fixes
-  applied to all 12 staged harnesses (kernels 10, opt 1, model 1); peak
-  RSS 2.14 GB under the 32G cap; rmsnorm is the expensive one (~49 min
-  under full IEEE float modeling). Full 13-harness re-run on fishtank
-  PENDING (verifies the blocks/attention/param_store harnesses and the
-  new feat/corpus batcher-index harness for the first time).
+- Kani run — FISHTANK ROUND CLOSED (2026-12-22, ~16 h capped CPU on
+  fishtank, Kani 0.67/CBMC 6.10/MiniSAT 2.2.1 — cadical unavailable in
+  the bundled CBMC, which is why float-heavy harnesses cost hours):
+  **11 of 12 harnesses have on-record PASSes** at the canonical bounds;
+  the kernels' no-panic/no-OOB properties held everywhere — every
+  failure ever seen was NaN-class and NONE was a kernel bug. The three
+  1e10-bound failures (softmax_ce, attention ×2) share one root cause:
+  CBMC's expf model returns Inf-class garbage for args below ~-87.34
+  (where true exp goes subnormal) — a max-subtracted softmax's
+  denominator becomes Inf, Inf/Inf trips the NaN check on CORRECT
+  kernels. Fixes verified on fishtank and applied: loss B=40 (limit
+  43.6), attention B=5 (limit 5.56 at D=2; multi-head PASSED 0/777),
+  glu B=80 confirmed correct (positive-side true overflow at 88.7).
+  REMAINING: attention_head at B=5 has NO on-record PASS — timed out at
+  both 3 h and 6 h (MiniSAT erratic on the T=3 causal structure;
+  multi-head, a larger instance, solved in 86 min; the mechanism is
+  covered but the record is not). Options recorded: (a) install a
+  cadical-enabled CBMC — the real fix, likely collapses runtimes to
+  minutes; (b) 12-24 h budget run; (c) shrink the harness T 3→2. Plus
+  the feat/corpus batcher-index harness (13th) and the feat/model
+  harnesses run at 0fbb11c — the newer additions need the next window.
+  Full logs: ~/dashi-kani-logs on fishtank.
 - ~~`TrainableLayer` impls for the remaining blocks + first model assembly
   (tiny transformer).~~ CLOSED across feat/blocks (Linear, RmsNormBlock,
   embedding / SiLU-GLU / softmax-CE free kernels) and feat/model (the
