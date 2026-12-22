@@ -233,7 +233,11 @@ TLC-clean at N=2/3 with non-vacuity gates)
   1e10-bound failures were the CBMC expf-model subnormal-range limit
   (breaks below ~-87.34), NOT kernel bugs; canonical bounds loss=40 /
   attention=5 / glu=80 verified and applied; every failure ever observed
-  was NaN-class, zero OOB, zero kernel bugs. Full logs:
+  was NaN-class, zero OOB, zero kernel bugs. Solver-path history on the
+  attention harness: MiniSAT (0.67 compiled-in) timed out at 3 h AND 6 h;
+  kissat (0.67 external-DIMACS `bin=`) timed out at 30 min — only the
+  0.68 bundle's compiled-in incremental CaDiCaL solved it (9 min); do
+  not treat "external solver on PATH" as an equivalent fix. Full logs:
   ~/dashi-kani-logs on fishtank (incl. kani068-controls.log).
 - ~~`TrainableLayer` impls for the remaining blocks + first model assembly
   (tiny transformer).~~ CLOSED across feat/blocks (Linear, RmsNormBlock,
