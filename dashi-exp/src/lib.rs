@@ -6,3 +6,4 @@
 //! pure function of the recorded seeds.
 
 pub mod grokking;
+pub mod inspect;
