@@ -1,0 +1,5 @@
+[eval      0] train_loss=4.632486 train_acc=0.0080 val_loss=4.644090 val_acc=0.0120 (+7.6s)
+[eval     50] train_loss=4.588396 train_acc=0.0125 val_loss=4.626987 val_acc=0.0087 (+22.7s)
+[eval    100] train_loss=4.586402 train_acc=0.0135 val_loss=4.610566 val_acc=0.0093 (+22.3s)
+[eval    150] train_loss=4.579608 train_acc=0.0135 val_loss=4.608443 val_acc=0.0073 (+20.7s)
+[eval    200] train_loss=4.569283 train_acc=0.0135 val_loss=4.613905 val_acc=0.0057 (+18.5s)

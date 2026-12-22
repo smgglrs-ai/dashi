@@ -1,8 +1,9 @@
 # dashi status — current
 
-Last updated: 2026-12-21 (feat/corpus: experiment-capture layer — corpus/
-batcher, loss chronology, dense checkpoints; feat/tla: DpStep TLA+ model,
-safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
+Last updated: 2026-12-22 (feat/grok: the grokking pilot — first science
+experiment, two recorded arms; feat/corpus: experiment-capture layer;
+feat/tla: DpStep TLA+ model, safety + liveness TLC-clean at N=2/3 with
+non-vacuity gates)
 
 ## Verified state
 
@@ -135,8 +136,45 @@ safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
   folded=all (each alone deadlocks or corrupts); cross-rank skew is
   structurally bounded to one training step; folds need no ordering
   constraint (distinct chunks per step).
+- **dashi-exp** (feat/grok, 2026-12-22): the first science experiment —
+  grokking on modular arithmetic (Power et al. 2022 class). `grokking.rs`:
+  the deterministic dataset (all `(a,b) ∈ [0,97)²`, label `(a+b) mod 97`,
+  4-token sequences `[a, b, '=', s]`, vocab 98), the split a pure
+  function of `(pair, split_seed)` at train fraction 0.4 (3763 train /
+  5646 val, disjoint+complete unit-gated), batches a pure function of
+  `(step, batch_seed)` (B=64, SplitMix64 draws, with replacement — the
+  draw order is the spec), training = mini-batch gradient accumulation
+  (element-ascending adds, `d_loss=1/B`) into ONE `dp_step` +
+  `LocalCombine` + AdamW per step, eval every 250 steps on fixed stride
+  subsamples (2000 train / 3000 val, response-position CE + argmax),
+  CSV chronology + checkpoint stream (LE f32 bits, every 500 steps).
+  Gates: 8 unit tests (split partition/purity, batch purity, encoding
+  roundtrip, init-at-chance eval, small-task learning + bit-determinism,
+  signature analyzer, subsample determinism); binary subcommands
+  `smoke` (PASS: 200 steps, mean batch loss 3.80 → 3.06),
+  `det-gate` (PASS: 2×500 steps, per-step losses + eval records
+  bit-identical, CSV text equal), `run`.
+- **PILOT RESULT (honest negative, recorded)**: two arms, 30,000 steps
+  each, d128/h4/l2/ff512 (~550k params), lr 1e-3, B=64, capped
+  (MemoryMax=4G) and niced, 3.8-4.1 steps/s (~2h wall each). Arm 1
+  (wd=1e-2, the spec config): memorization at step 1500 (train acc
+  100% by 1750, train loss 0.002), val plateaus at ~41-42% for the
+  remaining 28k steps — NO grokking. Arm 2 (wd=0.1, the standard
+  remedy): same memorization point, val loss falls monotonically
+  4.58 → 2.28 and val acc creeps 41.8% → 45.2% (still climbing at 30k)
+  — generalization is HAPPENING but the ≥90% transition is out of
+  30k-minibatch-step reach. The canonical signature (train ≥99% while
+  val <20%, then val ≥90%) fired in neither arm: val crossed 20-40%
+  DURING memorization (inside one 250-step eval interval). The ~42%
+  plateau matches the known no-carry partial solution (a+b correct
+  only when a+b < 97, ~50% of pairs). Recorded follow-ups (all
+  one-flag counterfactual arms): more steps (wd=0.1 arm's val loss was
+  still falling), train fraction 0.3, full-batch steps (Power et al.
+  train the whole split per step — 30k×64 is only ~510 epochs, low end
+  of the reported grokking regime). Artifacts: results/grok-pilot.{csv,log},
+  results/grok-wd01.{csv,log} + checkpoint streams (git-ignored, 253 MB).
 - **docs site**: Zola + adidoks (theme submodule, same as tempura),
-  10 pages / 7 sections of teaching curriculum; `zola build` green locally,
+  11 pages / 7 sections of teaching curriculum; `zola build` green locally,
   pages.yml deploys on docs/** pushes.
 
 ## Open items (do not assume done)
@@ -165,6 +203,14 @@ safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
   `LossChronology`/`StepRecord`, `TinyModel::loss_per_position`, `DSHK`
   checkpoints with `CheckpointSchedule`, and `train_with_capture` — all
   gated, see the Verified state entries.
+- ~~First science target: grokking on modular arithmetic at ~1-10M params,
+  full trajectory capture, analyzed through tempura's trace machinery.~~
+  PILOT LANDED 2026-12-22 (feat/grok, dashi-exp): the rig-side half is
+  done (deterministic dataset/training/chronology/checkpoints, all
+  gated); the grokking TRANSITION itself was not reached in 30k
+  minibatch steps in either arm (see the pilot entry above) — the
+  recorded follow-ups are more steps, train_frac 0.3, full-batch steps,
+  then tempura-side inspection of the no-carry plateau's checkpoints.
 - ~~TLA+ model of the DP step protocol (conservation: each gradient batch
   combined and applied exactly once per step; no double-apply; the
   tempura KvTransfer pattern).~~ CLOSED on feat/tla (2026-12-21):
@@ -178,8 +224,6 @@ safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
 - Cross-node DP: tp-ring `nixl` feature arm (NIXL 1.5.2 + UCX verbs stack at
   ~/.local/{nixl152,ucx123ib} on 9b99/a772) and/or the pure-Rust uverbs
   transport (tempura: 11.95 GB/s proven) — the real 3-node experiment arms.
-- First science target: grokking on modular arithmetic at ~1-10M params,
-  full trajectory capture, analyzed through tempura's trace machinery.
 
 ## Environment notes
 

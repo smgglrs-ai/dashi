@@ -20,3 +20,6 @@ at a scale where every hypothesis is affordable.
   first experiments worth running on it.
 - [The first deterministic training run](first-run/) — the tiny LM, the
   flat ParamStore, and the three gates that make a run a fact.
+- [The grokking pilot](grokking-pilot/) — the first science experiment:
+  the canonical phase transition on modular arithmetic, recorded as a
+  bit-replayable trajectory.

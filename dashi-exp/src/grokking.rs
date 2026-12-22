@@ -1,0 +1,637 @@
+//! The grokking pilot: modular arithmetic (Power et al. 2022 class).
+//!
+//! Task: all pairs `(a, b) ∈ [0, p)²`, label `(a + b) mod p`, encoded as
+//! the token sequence `[a, b, '=', s]` where `'='` is token id `p` (vocab
+//! = `p + 1`). The position of interest is index 2 (`'='`), whose
+//! next-token target is `s`.
+//!
+//! Determinism contract: the train/val split is a pure function of
+//! `(a, b, split_seed)`; the batch at step `s` is a pure function of
+//! `(s, batch_seed)`; the model init is a pure function of `model_seed`.
+//! Two runs with the same config produce bit-identical chronologies —
+//! gated by the `det-gate` subcommand and a unit test.
+//!
+//! The mix function re-declares dashi-data's (private there) SplitMix64
+//! finalizer so the split can be a pure integer function of the pair id
+//! without growing dashi-data's public surface for one experiment.
+
+use std::fs;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use dashi_data::SplitMix64;
+use dashi_model::tiny::{TinyConfig, TinyModel};
+use dashi_opt::AdamW;
+use dashi_train::{dp_step, LocalCombine};
+
+/// The standard prime (Power et al. 2022).
+pub const P: u32 = 97;
+pub const SEQ_LEN: usize = 4;
+/// The position whose next-token prediction is the answer.
+pub const RESPONSE_POS: usize = 2;
+
+const MEMORIZE_TRAIN_ACC: f32 = 0.99;
+const MEMORIZE_VAL_ACC_BELOW: f32 = 0.20;
+const GROK_VAL_ACC: f32 = 0.90;
+
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// One experiment's complete identity — every knob that can change a bit
+/// of the trajectory, recorded with the run.
+#[derive(Debug, Clone)]
+pub struct GrokConfig {
+    pub p: u32,
+    pub train_frac: f64,
+    pub split_seed: u64,
+    pub batch_seed: u64,
+    pub model_seed: u64,
+    pub batch: usize,
+    pub steps: usize,
+    pub eval_every: usize,
+    pub checkpoint_every: usize,
+    pub eval_train_pairs: usize,
+    pub eval_val_pairs: usize,
+    pub d_model: usize,
+    pub n_heads: usize,
+    pub n_layers: usize,
+    pub d_ff: usize,
+    pub lr: f32,
+    pub beta1: f32,
+    pub beta2: f32,
+    pub eps: f32,
+    pub weight_decay: f32,
+}
+
+impl Default for GrokConfig {
+    fn default() -> Self {
+        GrokConfig {
+            p: P,
+            train_frac: 0.4,
+            split_seed: 0x5EED_5411,
+            batch_seed: 0xBA7C_E5,
+            model_seed: 0x900D_5EED,
+            batch: 64,
+            steps: 30_000,
+            eval_every: 250,
+            checkpoint_every: 500,
+            eval_train_pairs: 2000,
+            eval_val_pairs: 3000,
+            d_model: 128,
+            n_heads: 4,
+            n_layers: 2,
+            d_ff: 512,
+            lr: 1e-3,
+            beta1: 0.9,
+            beta2: 0.999,
+            eps: 1e-8,
+            weight_decay: 1e-2,
+        }
+    }
+}
+
+impl GrokConfig {
+    pub fn tiny_config(&self) -> TinyConfig {
+        TinyConfig {
+            vocab: (self.p + 1) as usize,
+            d_model: self.d_model,
+            n_heads: self.n_heads,
+            n_layers: self.n_layers,
+            d_ff: self.d_ff,
+            max_seq: 8,
+            seed: self.model_seed,
+        }
+    }
+
+    pub fn one_line(&self) -> String {
+        format!(
+            "p={} train_frac={} split_seed={:#x} batch_seed={:#x} model_seed={:#x} \
+             B={} steps={} eval_every={} ckpt_every={} eval_train={} eval_val={} \
+             d_model={} n_heads={} n_layers={} d_ff={} lr={} beta1={} beta2={} \
+             eps={} wd={}",
+            self.p,
+            self.train_frac,
+            self.split_seed,
+            self.batch_seed,
+            self.model_seed,
+            self.batch,
+            self.steps,
+            self.eval_every,
+            self.checkpoint_every,
+            self.eval_train_pairs,
+            self.eval_val_pairs,
+            self.d_model,
+            self.n_heads,
+            self.n_layers,
+            self.d_ff,
+            self.lr,
+            self.beta1,
+            self.beta2,
+            self.eps,
+            self.weight_decay,
+        )
+    }
+}
+
+/// The sequence `[a, b, '=', s]` with `'='` = token id `p`.
+pub fn encode(a: u32, b: u32, p: u32) -> [u32; SEQ_LEN] {
+    [a, b, p, (a + b) % p]
+}
+
+/// A pair's split membership: a pure function of `(a, b, split_seed)` —
+/// the dashi-data doc_rank mixing pattern, thresholded on the top 53 bits.
+pub fn pair_is_train(a: u32, b: u32, cfg: &GrokConfig) -> bool {
+    let pair = a as u64 * cfg.p as u64 + b as u64;
+    let h = mix(pair ^ mix(cfg.split_seed));
+    ((h >> 11) as f64) / ((1u64 << 53) as f64) < cfg.train_frac}
+
+/// The full deterministic dataset: train and val pair lists, both in
+/// ascending `(a, b)` order (a-major).
+pub struct GrokData {
+    pub train_pairs: Vec<(u32, u32)>,
+    pub val_pairs: Vec<(u32, u32)>,
+    cfg: GrokConfig,
+}
+
+impl GrokData {
+    pub fn new(cfg: &GrokConfig) -> Self {
+        let mut train_pairs = Vec::new();
+        let mut val_pairs = Vec::new();
+        for a in 0..cfg.p {
+            for b in 0..cfg.p {
+                if pair_is_train(a, b, cfg) {
+                    train_pairs.push((a, b));
+                } else {
+                    val_pairs.push((a, b));
+                }
+            }
+        }
+        assert!(!train_pairs.is_empty() && !val_pairs.is_empty());
+        assert_eq!(train_pairs.len() + val_pairs.len(), (cfg.p * cfg.p) as usize);
+        GrokData { train_pairs, val_pairs, cfg: cfg.clone() }
+    }
+
+    /// The batch at `step`: B train pairs drawn in SplitMix64 order from a
+    /// stream seeded by `(batch_seed, step)` — a pure function of the step
+    /// index, in a fixed (draw) order. Sampling is with replacement; the
+    /// draw order IS the accumulation order spec.
+    pub fn train_batch(&self, step: usize) -> Vec<(u32, u32)> {
+        let mut rng = SplitMix64::new(self.cfg.batch_seed ^ mix(step as u64));
+        let n = self.train_pairs.len() as u64;
+        (0..self.cfg.batch)
+            .map(|_| {
+                let i = (rng.next_u64() % n) as usize;
+                self.train_pairs[i]
+            })
+            .collect()
+    }
+}
+
+/// Deterministic even subsample: the first `n` elements of a stride walk.
+pub fn subsample(pairs: &[(u32, u32)], n: usize) -> Vec<(u32, u32)> {
+    if n >= pairs.len() {
+        return pairs.to_vec();
+    }
+    let stride = pairs.len() / n;
+    pairs.iter().step_by(stride).take(n).copied().collect()
+}
+
+/// One evaluation point of the chronology. Accuracies and losses are at
+/// the response position (index 2) only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EvalRecord {
+    pub step: usize,
+    pub train_loss: f32,
+    pub train_acc: f32,
+    pub val_loss: f32,
+    pub val_acc: f32,
+}
+
+impl EvalRecord {
+    pub fn csv_line(&self) -> String {
+        format!(
+            "{},{:.6},{:.6},{:.6},{:.6}",
+            self.step, self.train_loss, self.train_acc, self.val_loss, self.val_acc
+        )
+    }
+}
+
+pub fn csv_header() -> &'static str {
+    "step,train_loss,train_acc,val_loss,val_acc"
+}
+
+/// Mean response-position cross-entropy and argmax accuracy over `pairs`.
+/// Fixed op order: max, ascending-index exp sum, `m + ln(sum) - logit`;
+/// argmax keeps the LOWEST index on ties.
+pub fn eval_subset(model: &TinyModel, pairs: &[(u32, u32)], p: u32) -> (f32, f32) {
+    let v = (p + 1) as usize;
+    let mut total_loss = 0.0f32;
+    let mut correct = 0usize;
+    for &(a, b) in pairs {
+        let tokens = encode(a, b, p);
+        let logits = model.forward(&tokens);
+        let row = &logits[RESPONSE_POS * v..(RESPONSE_POS + 1) * v];
+        let target = tokens[RESPONSE_POS + 1] as usize;
+        let m = row.iter().fold(f32::NEG_INFINITY, |acc, &x| acc.max(x));
+        let mut sum = 0.0f32;
+        for &x in row {
+            sum += (x - m).exp();
+        }
+        total_loss += (m + sum.ln()) - row[target];
+        let mut best = 0usize;
+        let mut best_v = row[0];
+        for (i, &x) in row.iter().enumerate().skip(1) {
+            if x > best_v {
+                best = i;
+                best_v = x;
+            }
+        }
+        if best == target {
+            correct += 1;
+        }
+    }
+    (total_loss / pairs.len() as f32, correct as f32 / pairs.len() as f32)
+}
+
+/// The grokking signature analysis: memorization = first eval step with
+/// train acc ≥ 99%; generalization = first eval step with val acc ≥ 90%.
+/// The canonical signature is memorization occurring while val acc < 20%,
+/// followed by generalization.
+#[derive(Debug, Clone, Default)]
+pub struct GrokVerdict {
+    pub memorization_step: Option<usize>,
+    pub val_acc_at_memorization: Option<f32>,
+    pub generalization_step: Option<usize>,
+    pub signature_observed: bool,
+}
+
+pub fn analyze(records: &[EvalRecord]) -> GrokVerdict {
+    let mut verdict = GrokVerdict::default();
+    let mem = records.iter().find(|r| r.train_acc >= MEMORIZE_TRAIN_ACC);
+    if let Some(m) = mem {
+        verdict.memorization_step = Some(m.step);
+        verdict.val_acc_at_memorization = Some(m.val_acc);
+        if m.val_acc < MEMORIZE_VAL_ACC_BELOW {
+            if let Some(g) = records.iter().skip_while(|r| r.step < m.step).find(|r| r.val_acc >= GROK_VAL_ACC) {
+                verdict.generalization_step = Some(g.step);
+                verdict.signature_observed = true;
+            }
+        } else if let Some(g) = records.iter().find(|r| r.val_acc >= GROK_VAL_ACC) {
+            verdict.generalization_step = Some(g.step);
+        }
+    } else if let Some(g) = records.iter().find(|r| r.val_acc >= GROK_VAL_ACC) {
+        verdict.generalization_step = Some(g.step);
+    }
+    verdict
+}
+
+pub struct RunResult {
+    pub records: Vec<EvalRecord>,
+    /// Mean batch loss measured before each update (the training-loss
+    /// chronology, distinct from the eval-subset losses).
+    pub step_losses: Vec<f32>,
+    pub verdict: GrokVerdict,
+}
+
+/// The training loop: mini-batch gradient accumulation (fixed draw order,
+/// element-ascending adds, `d_loss = 1/B` per pair) into ONE `dp_step`
+/// per step. Evaluation every `eval_every` steps on fixed deterministic
+/// subsamples; checkpoints every `checkpoint_every` steps when a sink is
+/// attached. `out = None` is the silent mode used by the determinism gate.
+pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
+    let data = GrokData::new(cfg);
+    assert!(
+        data.train_pairs.len() >= cfg.batch,
+        "train split {} smaller than batch {}",
+        data.train_pairs.len(),
+        cfg.batch
+    );
+    let mut model = TinyModel::new(cfg.tiny_config());
+    let n_params = model.params.param_count();
+    let mut opt = AdamW::new(n_params, cfg.lr, cfg.beta1, cfg.beta2, cfg.eps, cfg.weight_decay);
+    let mut combine = LocalCombine;
+    let mut grad_acc = vec![0.0f32; n_params];
+    let train_sample = subsample(&data.train_pairs, cfg.eval_train_pairs);
+    let val_sample = subsample(&data.val_pairs, cfg.eval_val_pairs);
+
+    let mut records = Vec::new();
+    let mut step_losses = Vec::with_capacity(cfg.steps);
+    for step in 0..=cfg.steps {
+        if step % cfg.eval_every == 0 || step == cfg.steps {
+            let (tl, ta) = eval_subset(&model, &train_sample, cfg.p);
+            let (vl, va) = eval_subset(&model, &val_sample, cfg.p);
+            let rec = EvalRecord {
+                step,
+                train_loss: tl,
+                train_acc: ta,
+                val_loss: vl,
+                val_acc: va,
+            };
+            if let Some(o) = out.as_mut() {
+                o.eval(&rec);
+            }
+            records.push(rec);
+        }
+        if step == cfg.steps {
+            break;
+        }
+        let batch = data.train_batch(step);
+        let d_loss = 1.0 / cfg.batch as f32;
+        let mut batch_loss_sum = 0.0f32;
+        for &(a, b) in &batch {
+            let tokens = encode(a, b, cfg.p);
+            let (loss, grads) = model.loss_and_backward(&tokens, d_loss);
+            batch_loss_sum += loss;
+            for (acc, g) in grad_acc.iter_mut().zip(&grads) {
+                *acc += *g;
+            }
+        }
+        {
+            let mut params = model.params.data_mut();
+            dp_step(&mut params, &mut grad_acc, &mut combine, &mut opt).expect("dp_step failed");
+        }
+        for g in grad_acc.iter_mut() {
+            *g = 0.0;
+        }
+        step_losses.push(batch_loss_sum / cfg.batch as f32);
+        if (step + 1) % cfg.checkpoint_every == 0 {
+            if let Some(o) = out.as_mut() {
+                o.checkpoint(step + 1, model.params.data());
+            }
+        }
+    }
+    let verdict = analyze(&records);
+    RunResult { records, step_losses, verdict }
+}
+
+/// Re-run helper for the determinism gate: the pure CSV text of a record
+/// list (header included, no config comment — the caller writes that).
+pub fn records_csv(records: &[EvalRecord]) -> String {
+    let mut s = String::new();
+    s.push_str(csv_header());
+    s.push('\n');
+    for r in records {
+        s.push_str(&r.csv_line());
+        s.push('\n');
+    }
+    s
+}
+
+/// The on-disk record: chronology CSV + human-readable run log + a
+/// checkpoint stream (raw LE f32 bits with a step/len header — minimal
+/// local saver; the dashi-train checkpoint module does not exist yet).
+pub struct RunOutput {
+    stem: PathBuf,
+    csv: BufWriter<fs::File>,
+    log: BufWriter<fs::File>,
+    ckpt_dir: PathBuf,
+    last_flush: std::time::Instant,
+}
+
+impl RunOutput {
+    pub fn create(stem: &Path, cfg: &GrokConfig) -> io::Result<Self> {
+        if let Some(parent) = stem.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let ckpt_dir = PathBuf::from(format!("{}-checkpoints", stem.to_string_lossy()));
+        fs::create_dir_all(&ckpt_dir)?;
+        let mut csv = BufWriter::new(fs::File::create(stem.with_extension("csv"))?);
+        let log = BufWriter::new(fs::File::create(stem.with_extension("log"))?);
+        writeln!(csv, "# dashi grokking pilot chronology")?;
+        writeln!(csv, "# config: {}", cfg.one_line())?;
+        writeln!(csv, "{}", csv_header())?;
+        csv.flush()?;
+        Ok(RunOutput { stem: stem.to_path_buf(), csv, log, ckpt_dir, last_flush: std::time::Instant::now() })
+    }
+
+    fn eval(&mut self, rec: &EvalRecord) {
+        writeln!(self.csv, "{}", rec.csv_line()).expect("csv write");
+        self.csv.flush().expect("csv flush");
+        let elapsed = self.last_flush.elapsed();
+        writeln!(
+            self.log,
+            "[eval {:>6}] train_loss={:.6} train_acc={:.4} val_loss={:.6} val_acc={:.4} (+{:.1}s)",
+            rec.step, rec.train_loss, rec.train_acc, rec.val_loss, rec.val_acc, elapsed.as_secs_f32()
+        )
+        .expect("log write");
+        self.log.flush().expect("log flush");
+        self.last_flush = std::time::Instant::now();
+    }
+
+    fn checkpoint(&mut self, step: usize, params: &[f32]) {
+        let mut buf = Vec::with_capacity(16 + params.len() * 4);
+        buf.extend_from_slice(&(step as u64).to_le_bytes());
+        buf.extend_from_slice(&(params.len() as u64).to_le_bytes());
+        for p in params {
+            buf.extend_from_slice(&p.to_bits().to_le_bytes());
+        }
+        let path = self.ckpt_dir.join(format!("step-{step:06}.bin"));
+        fs::write(&path, &buf).expect("checkpoint write");
+        writeln!(self.log, "[checkpoint {:>6}] {}", step, path.display()).expect("log write");
+        self.log.flush().expect("log flush");
+    }
+
+    pub fn log_line(&mut self, line: &str) {
+        writeln!(self.log, "{line}").expect("log write");
+        self.log.flush().expect("log flush");
+    }
+
+    pub fn finish(&mut self) -> io::Result<()> {
+        self.csv.flush()?;
+        self.log.flush()?;
+        Ok(())
+    }
+
+    pub fn stem(&self) -> &Path {
+        &self.stem
+    }
+}
+
+pub fn format_duration(d: Duration) -> String {
+    let s = d.as_secs();
+    format!("{}h{:02}m{:02}s", s / 3600, (s % 3600) / 60, s % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn small_cfg() -> GrokConfig {
+        GrokConfig {
+            p: 13,
+            train_frac: 0.4,
+            split_seed: 0x5EED_5411,
+            batch_seed: 0xBA7C_E5,
+            model_seed: 0x900D,
+            batch: 8,
+            steps: 30,
+            eval_every: 10,
+            checkpoint_every: 15,
+            eval_train_pairs: 20,
+            eval_val_pairs: 20,
+            d_model: 16,
+            n_heads: 2,
+            n_layers: 1,
+            d_ff: 32,
+            lr: 1e-2,
+            beta1: 0.9,
+            beta2: 0.999,
+            eps: 1e-8,
+            weight_decay: 0.0,
+        }
+    }
+
+    #[test]
+    fn split_partitions_all_pairs_disjoint_and_complete() {
+        for cfg in [GrokConfig::default(), small_cfg()] {
+            let data = GrokData::new(&cfg);
+            let mut seen = vec![false; (cfg.p * cfg.p) as usize];
+            for &(a, b) in data.train_pairs.iter().chain(data.val_pairs.iter()) {
+                let idx = (a * cfg.p + b) as usize;
+                assert!(!seen[idx], "pair ({a},{b}) in both splits");
+                seen[idx] = true;
+            }
+            assert!(seen.iter().all(|&s| s), "some pair in neither split");
+            let frac = data.train_pairs.len() as f64 / (cfg.p * cfg.p) as f64;
+            assert!((frac - cfg.train_frac).abs() < 0.05, "train fraction {frac}");
+        }
+    }
+
+    #[test]
+    fn split_membership_is_a_pure_function_of_pair_and_seed() {
+        let cfg = GrokConfig::default();
+        for a in 0..cfg.p {
+            for b in 0..cfg.p {
+                assert_eq!(pair_is_train(a, b, &cfg), pair_is_train(a, b, &cfg));
+            }
+        }
+        let mut other = cfg.clone();
+        other.split_seed += 1;
+        let mut flips = 0;
+        for a in 0..cfg.p {
+            for b in 0..cfg.p {
+                if pair_is_train(a, b, &cfg) != pair_is_train(a, b, &other) {
+                    flips += 1;
+                }
+            }
+        }
+        assert!(flips > 0, "split_seed change flipped nothing");
+    }
+
+    #[test]
+    fn batches_are_train_only_deterministic_and_step_pure() {
+        let cfg = GrokConfig::default();
+        let data = GrokData::new(&cfg);
+        let train: std::collections::HashSet<(u32, u32)> = data.train_pairs.iter().copied().collect();
+        for step in [0usize, 1, 12345] {
+            let b1 = data.train_batch(step);
+            let b2 = data.train_batch(step);
+            assert_eq!(b1, b2, "batch at step {step} not pure");
+            assert_eq!(b1.len(), cfg.batch);
+            assert!(b1.iter().all(|p| train.contains(p)), "non-train pair in batch");
+        }
+        assert_ne!(data.train_batch(0), data.train_batch(1));
+    }
+
+    #[test]
+    fn encoding_roundtrip() {
+        let cfg = GrokConfig::default();
+        let vocab = (cfg.p + 1) as u32;
+        let mut seen = std::collections::HashSet::new();
+        for a in 0..cfg.p {
+            for b in 0..cfg.p {
+                let t = encode(a, b, cfg.p);
+                assert!(t.iter().all(|&x| x < vocab), "token out of vocab");
+                assert_eq!(t[0], a);
+                assert_eq!(t[1], b);
+                assert_eq!(t[2], cfg.p);
+                assert_eq!(t[3], (a + b) % cfg.p);
+                assert!(seen.insert(t), "duplicate encoding for ({a},{b})");
+            }
+        }
+    }
+
+    #[test]
+    fn eval_at_init_is_chance_level() {
+        let cfg = small_cfg();
+        let data = GrokData::new(&cfg);
+        let model = TinyModel::new(cfg.tiny_config());
+        let (loss, acc) = eval_subset(&model, &data.val_pairs, cfg.p);
+        let ln_vocab = ((cfg.p + 1) as f32).ln();
+        assert!((loss - ln_vocab).abs() < 0.5, "init loss {loss} vs ln(vocab) {ln_vocab}");
+        assert!(acc < 0.5, "init accuracy {acc} far above chance");
+    }
+
+    #[test]
+    fn run_learns_small_task_and_is_bit_deterministic() {
+        let cfg = small_cfg();
+        let r1 = run(&cfg, &mut None);
+        let r2 = run(&cfg, &mut None);
+        assert_eq!(r1.records.len(), r2.records.len());
+        for (a, b) in r1.records.iter().zip(&r2.records) {
+            assert_eq!(a.step, b.step);
+            assert_eq!(a.train_loss.to_bits(), b.train_loss.to_bits());
+            assert_eq!(a.train_acc.to_bits(), b.train_acc.to_bits());
+            assert_eq!(a.val_loss.to_bits(), b.val_loss.to_bits());
+            assert_eq!(a.val_acc.to_bits(), b.val_acc.to_bits());
+        }
+        assert_eq!(r1.step_losses.len(), cfg.steps);
+        for (a, b) in r1.step_losses.iter().zip(&r2.step_losses) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        assert_eq!(records_csv(&r1.records), records_csv(&r2.records));
+        let first = r1.step_losses.iter().take(5).sum::<f32>() / 5.0;
+        let last = r1.step_losses.iter().rev().take(5).sum::<f32>() / 5.0;
+        assert!(last < first, "no loss decrease: first {first}, last {last}");
+        assert!(r1.step_losses.iter().all(|l| l.is_finite()));
+    }
+
+    #[test]
+    fn analyze_detects_the_signature_and_its_absence() {
+        let rec = |step, train_acc, val_acc| EvalRecord {
+            step,
+            train_loss: 0.0,
+            train_acc,
+            val_loss: 0.0,
+            val_acc,
+        };
+        let grokked = vec![
+            rec(0, 0.01, 0.01),
+            rec(250, 0.5, 0.02),
+            rec(500, 1.0, 0.05),
+            rec(750, 1.0, 0.3),
+            rec(1000, 1.0, 0.95),
+        ];
+        let v = analyze(&grokked);
+        assert_eq!(v.memorization_step, Some(500));
+        assert_eq!(v.generalization_step, Some(1000));
+        assert!(v.signature_observed);
+
+        let memorized_only = vec![rec(0, 0.01, 0.01), rec(250, 1.0, 0.05), rec(500, 1.0, 0.06)];
+        let v = analyze(&memorized_only);
+        assert_eq!(v.memorization_step, Some(250));
+        assert_eq!(v.generalization_step, None);
+        assert!(!v.signature_observed);
+
+        let never_memorized = vec![rec(0, 0.01, 0.01), rec(250, 0.6, 0.02)];
+        let v = analyze(&never_memorized);
+        assert_eq!(v.memorization_step, None);
+        assert!(!v.signature_observed);
+    }
+
+    #[test]
+    fn subsample_is_deterministic_and_within_bounds() {
+        let cfg = GrokConfig::default();
+        let data = GrokData::new(&cfg);
+        let s1 = subsample(&data.val_pairs, 100);
+        let s2 = subsample(&data.val_pairs, 100);
+        assert_eq!(s1, s2);
+        assert_eq!(s1.len(), 100);
+        let full = subsample(&data.val_pairs, usize::MAX);
+        assert_eq!(full.len(), data.val_pairs.len());
+    }
+}

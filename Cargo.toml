@@ -7,6 +7,7 @@ members = [
     "dashi-data",
     "dashi-train",
     "dashi-model",
+    "dashi-exp",
 ]
 
 [workspace.package]
@@ -21,5 +22,7 @@ dashi-kernels = { path = "dashi-kernels" }
 dashi-data = { path = "dashi-data" }
 dashi-opt = { path = "dashi-opt" }
 dashi-train = { path = "dashi-train" }
+dashi-model = { path = "dashi-model" }
+dashi-exp = { path = "dashi-exp" }
 tp-ring = { path = "../tempura/crates/tp-ring" }
 proptest = "1"

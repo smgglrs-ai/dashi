@@ -1,0 +1,183 @@
+[start] p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=30000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01
+[eval      0] train_loss=4.632486 train_acc=0.0080 val_loss=4.644090 val_acc=0.0120 (+6.2s)
+[eval    250] train_loss=4.572506 train_acc=0.0165 val_loss=4.636564 val_acc=0.0073 (+66.6s)
+[checkpoint    500] results/grok-pilot-checkpoints/step-000500.bin
+[eval    500] train_loss=4.238436 train_acc=0.0920 val_loss=4.814824 val_acc=0.0117 (+66.9s)
+[eval    750] train_loss=2.934086 train_acc=0.4095 val_loss=4.726512 val_acc=0.0783 (+57.5s)
+[checkpoint   1000] results/grok-pilot-checkpoints/step-001000.bin
+[eval   1000] train_loss=1.025046 train_acc=0.8220 val_loss=4.346242 val_acc=0.2580 (+64.9s)
+[eval   1250] train_loss=0.192455 train_acc=0.9850 val_loss=4.137459 val_acc=0.3777 (+63.2s)
+[checkpoint   1500] results/grok-pilot-checkpoints/step-001500.bin
+[eval   1500] train_loss=0.061182 train_acc=0.9975 val_loss=4.181210 val_acc=0.4000 (+62.9s)
+[eval   1750] train_loss=0.030380 train_acc=1.0000 val_loss=4.221306 val_acc=0.4047 (+69.0s)
+[checkpoint   2000] results/grok-pilot-checkpoints/step-002000.bin
+[eval   2000] train_loss=0.023257 train_acc=1.0000 val_loss=4.276247 val_acc=0.4043 (+66.7s)
+[eval   2250] train_loss=0.190741 train_acc=0.9690 val_loss=4.549372 val_acc=0.3680 (+62.5s)
+[checkpoint   2500] results/grok-pilot-checkpoints/step-002500.bin
+[eval   2500] train_loss=0.026703 train_acc=0.9990 val_loss=4.485807 val_acc=0.4010 (+63.7s)
+[eval   2750] train_loss=0.027337 train_acc=0.9975 val_loss=4.534165 val_acc=0.4020 (+72.0s)
+[checkpoint   3000] results/grok-pilot-checkpoints/step-003000.bin
+[eval   3000] train_loss=0.019168 train_acc=0.9985 val_loss=4.622981 val_acc=0.4040 (+65.0s)
+[eval   3250] train_loss=0.041124 train_acc=0.9960 val_loss=4.687626 val_acc=0.3977 (+70.2s)
+[checkpoint   3500] results/grok-pilot-checkpoints/step-003500.bin
+[eval   3500] train_loss=0.019460 train_acc=0.9990 val_loss=4.599064 val_acc=0.4047 (+62.5s)
+[eval   3750] train_loss=0.007223 train_acc=1.0000 val_loss=4.652475 val_acc=0.4067 (+63.0s)
+[checkpoint   4000] results/grok-pilot-checkpoints/step-004000.bin
+[eval   4000] train_loss=0.103755 train_acc=0.9800 val_loss=4.829819 val_acc=0.3800 (+75.9s)
+[eval   4250] train_loss=0.056903 train_acc=0.9935 val_loss=4.857008 val_acc=0.3960 (+64.9s)
+[checkpoint   4500] results/grok-pilot-checkpoints/step-004500.bin
+[eval   4500] train_loss=0.014727 train_acc=0.9980 val_loss=4.858984 val_acc=0.4080 (+67.6s)
+[eval   4750] train_loss=0.004135 train_acc=1.0000 val_loss=4.827837 val_acc=0.4097 (+60.6s)
+[checkpoint   5000] results/grok-pilot-checkpoints/step-005000.bin
+[eval   5000] train_loss=0.003287 train_acc=1.0000 val_loss=4.839173 val_acc=0.4100 (+60.2s)
+[eval   5250] train_loss=0.003276 train_acc=1.0000 val_loss=4.804114 val_acc=0.4107 (+64.0s)
+[checkpoint   5500] results/grok-pilot-checkpoints/step-005500.bin
+[eval   5500] train_loss=0.003505 train_acc=1.0000 val_loss=4.791605 val_acc=0.4110 (+63.2s)
+[eval   5750] train_loss=0.003397 train_acc=1.0000 val_loss=4.755222 val_acc=0.4110 (+62.4s)
+[checkpoint   6000] results/grok-pilot-checkpoints/step-006000.bin
+[eval   6000] train_loss=0.003415 train_acc=1.0000 val_loss=4.766481 val_acc=0.4107 (+61.5s)
+[eval   6250] train_loss=0.588919 train_acc=0.8435 val_loss=5.211465 val_acc=0.3083 (+64.4s)
+[checkpoint   6500] results/grok-pilot-checkpoints/step-006500.bin
+[eval   6500] train_loss=0.012587 train_acc=0.9990 val_loss=4.874269 val_acc=0.4083 (+66.0s)
+[eval   6750] train_loss=0.003407 train_acc=1.0000 val_loss=4.859653 val_acc=0.4123 (+61.4s)
+[checkpoint   7000] results/grok-pilot-checkpoints/step-007000.bin
+[eval   7000] train_loss=0.002877 train_acc=1.0000 val_loss=4.868155 val_acc=0.4133 (+61.8s)
+[eval   7250] train_loss=0.002675 train_acc=1.0000 val_loss=4.849082 val_acc=0.4110 (+62.5s)
+[checkpoint   7500] results/grok-pilot-checkpoints/step-007500.bin
+[eval   7500] train_loss=0.002438 train_acc=1.0000 val_loss=4.868760 val_acc=0.4123 (+63.5s)
+[eval   7750] train_loss=0.002389 train_acc=1.0000 val_loss=4.875707 val_acc=0.4133 (+62.9s)
+[checkpoint   8000] results/grok-pilot-checkpoints/step-008000.bin
+[eval   8000] train_loss=0.003531 train_acc=1.0000 val_loss=4.862403 val_acc=0.4117 (+64.8s)
+[eval   8250] train_loss=0.003055 train_acc=1.0000 val_loss=4.849175 val_acc=0.4127 (+63.8s)
+[checkpoint   8500] results/grok-pilot-checkpoints/step-008500.bin
+[eval   8500] train_loss=0.096354 train_acc=0.9800 val_loss=5.023596 val_acc=0.3893 (+65.7s)
+[eval   8750] train_loss=0.005649 train_acc=0.9990 val_loss=4.977750 val_acc=0.4123 (+64.9s)
+[checkpoint   9000] results/grok-pilot-checkpoints/step-009000.bin
+[eval   9000] train_loss=0.003178 train_acc=1.0000 val_loss=4.965093 val_acc=0.4140 (+85.6s)
+[eval   9250] train_loss=0.001980 train_acc=1.0000 val_loss=4.966626 val_acc=0.4133 (+70.0s)
+[checkpoint   9500] results/grok-pilot-checkpoints/step-009500.bin
+[eval   9500] train_loss=0.001856 train_acc=1.0000 val_loss=4.949626 val_acc=0.4130 (+62.7s)
+[eval   9750] train_loss=0.001682 train_acc=1.0000 val_loss=4.950141 val_acc=0.4127 (+79.5s)
+[checkpoint  10000] results/grok-pilot-checkpoints/step-010000.bin
+[eval  10000] train_loss=0.001729 train_acc=1.0000 val_loss=4.971501 val_acc=0.4130 (+83.4s)
+[eval  10250] train_loss=0.020964 train_acc=0.9980 val_loss=4.980722 val_acc=0.4090 (+74.3s)
+[checkpoint  10500] results/grok-pilot-checkpoints/step-010500.bin
+[eval  10500] train_loss=0.018939 train_acc=0.9980 val_loss=5.008541 val_acc=0.4090 (+85.3s)
+[eval  10750] train_loss=0.024013 train_acc=0.9965 val_loss=5.011907 val_acc=0.4087 (+78.4s)
+[checkpoint  11000] results/grok-pilot-checkpoints/step-011000.bin
+[eval  11000] train_loss=0.012329 train_acc=0.9985 val_loss=4.992040 val_acc=0.4110 (+86.1s)
+[eval  11250] train_loss=0.001761 train_acc=1.0000 val_loss=4.971639 val_acc=0.4120 (+70.8s)
+[checkpoint  11500] results/grok-pilot-checkpoints/step-011500.bin
+[eval  11500] train_loss=0.001594 train_acc=1.0000 val_loss=4.968987 val_acc=0.4140 (+63.8s)
+[eval  11750] train_loss=0.001305 train_acc=1.0000 val_loss=4.919439 val_acc=0.4133 (+62.8s)
+[checkpoint  12000] results/grok-pilot-checkpoints/step-012000.bin
+[eval  12000] train_loss=0.001320 train_acc=1.0000 val_loss=4.955734 val_acc=0.4130 (+63.2s)
+[eval  12250] train_loss=0.001270 train_acc=1.0000 val_loss=4.931310 val_acc=0.4133 (+64.0s)
+[checkpoint  12500] results/grok-pilot-checkpoints/step-012500.bin
+[eval  12500] train_loss=0.405134 train_acc=0.8920 val_loss=5.208731 val_acc=0.3417 (+62.9s)
+[eval  12750] train_loss=0.013200 train_acc=0.9980 val_loss=4.936558 val_acc=0.4110 (+64.3s)
+[checkpoint  13000] results/grok-pilot-checkpoints/step-013000.bin
+[eval  13000] train_loss=0.002068 train_acc=1.0000 val_loss=4.931304 val_acc=0.4133 (+62.5s)
+[eval  13250] train_loss=0.001514 train_acc=1.0000 val_loss=4.913273 val_acc=0.4147 (+62.9s)
+[checkpoint  13500] results/grok-pilot-checkpoints/step-013500.bin
+[eval  13500] train_loss=0.001189 train_acc=1.0000 val_loss=4.929035 val_acc=0.4150 (+63.4s)
+[eval  13750] train_loss=0.001178 train_acc=1.0000 val_loss=4.955496 val_acc=0.4140 (+62.8s)
+[checkpoint  14000] results/grok-pilot-checkpoints/step-014000.bin
+[eval  14000] train_loss=0.001123 train_acc=1.0000 val_loss=4.909626 val_acc=0.4150 (+62.9s)
+[eval  14250] train_loss=0.001142 train_acc=1.0000 val_loss=4.931253 val_acc=0.4140 (+62.3s)
+[checkpoint  14500] results/grok-pilot-checkpoints/step-014500.bin
+[eval  14500] train_loss=0.031852 train_acc=0.9945 val_loss=4.945538 val_acc=0.4083 (+62.1s)
+[eval  14750] train_loss=0.035979 train_acc=0.9955 val_loss=5.078090 val_acc=0.4027 (+60.7s)
+[checkpoint  15000] results/grok-pilot-checkpoints/step-015000.bin
+[eval  15000] train_loss=0.002442 train_acc=1.0000 val_loss=4.960526 val_acc=0.4133 (+61.5s)
+[eval  15250] train_loss=0.001267 train_acc=1.0000 val_loss=4.940650 val_acc=0.4150 (+60.5s)
+[checkpoint  15500] results/grok-pilot-checkpoints/step-015500.bin
+[eval  15500] train_loss=0.001258 train_acc=1.0000 val_loss=4.951311 val_acc=0.4130 (+60.3s)
+[eval  15750] train_loss=0.000964 train_acc=1.0000 val_loss=4.934576 val_acc=0.4137 (+61.3s)
+[checkpoint  16000] results/grok-pilot-checkpoints/step-016000.bin
+[eval  16000] train_loss=0.000978 train_acc=1.0000 val_loss=4.910231 val_acc=0.4140 (+62.7s)
+[eval  16250] train_loss=0.000880 train_acc=1.0000 val_loss=4.888454 val_acc=0.4137 (+61.0s)
+[checkpoint  16500] results/grok-pilot-checkpoints/step-016500.bin
+[eval  16500] train_loss=0.000867 train_acc=1.0000 val_loss=4.886193 val_acc=0.4140 (+60.2s)
+[eval  16750] train_loss=0.001107 train_acc=1.0000 val_loss=4.859337 val_acc=0.4160 (+60.3s)
+[checkpoint  17000] results/grok-pilot-checkpoints/step-017000.bin
+[eval  17000] train_loss=0.202060 train_acc=0.9565 val_loss=5.173214 val_acc=0.3753 (+60.3s)
+[eval  17250] train_loss=0.019772 train_acc=0.9965 val_loss=4.903920 val_acc=0.4083 (+60.2s)
+[checkpoint  17500] results/grok-pilot-checkpoints/step-017500.bin
+[eval  17500] train_loss=0.001908 train_acc=1.0000 val_loss=4.918859 val_acc=0.4150 (+60.7s)
+[eval  17750] train_loss=0.001317 train_acc=1.0000 val_loss=4.920551 val_acc=0.4150 (+62.3s)
+[checkpoint  18000] results/grok-pilot-checkpoints/step-018000.bin
+[eval  18000] train_loss=0.001146 train_acc=1.0000 val_loss=4.917806 val_acc=0.4163 (+67.6s)
+[eval  18250] train_loss=0.000953 train_acc=1.0000 val_loss=4.914723 val_acc=0.4140 (+60.4s)
+[checkpoint  18500] results/grok-pilot-checkpoints/step-018500.bin
+[eval  18500] train_loss=0.000887 train_acc=1.0000 val_loss=4.884668 val_acc=0.4157 (+61.1s)
+[eval  18750] train_loss=0.000800 train_acc=1.0000 val_loss=4.881389 val_acc=0.4160 (+60.6s)
+[checkpoint  19000] results/grok-pilot-checkpoints/step-019000.bin
+[eval  19000] train_loss=0.000789 train_acc=1.0000 val_loss=4.882866 val_acc=0.4157 (+64.3s)
+[eval  19250] train_loss=0.000734 train_acc=1.0000 val_loss=4.862020 val_acc=0.4150 (+68.8s)
+[checkpoint  19500] results/grok-pilot-checkpoints/step-019500.bin
+[eval  19500] train_loss=0.000760 train_acc=1.0000 val_loss=4.834973 val_acc=0.4180 (+64.1s)
+[eval  19750] train_loss=0.000735 train_acc=1.0000 val_loss=4.839209 val_acc=0.4137 (+65.9s)
+[checkpoint  20000] results/grok-pilot-checkpoints/step-020000.bin
+[eval  20000] train_loss=0.148475 train_acc=0.9685 val_loss=4.987539 val_acc=0.3833 (+73.6s)
+[eval  20250] train_loss=0.004445 train_acc=1.0000 val_loss=4.849547 val_acc=0.4127 (+71.9s)
+[checkpoint  20500] results/grok-pilot-checkpoints/step-020500.bin
+[eval  20500] train_loss=0.001459 train_acc=1.0000 val_loss=4.814757 val_acc=0.4120 (+64.7s)
+[eval  20750] train_loss=0.001015 train_acc=1.0000 val_loss=4.832577 val_acc=0.4133 (+69.5s)
+[checkpoint  21000] results/grok-pilot-checkpoints/step-021000.bin
+[eval  21000] train_loss=0.000887 train_acc=1.0000 val_loss=4.813815 val_acc=0.4150 (+68.5s)
+[eval  21250] train_loss=0.000788 train_acc=1.0000 val_loss=4.830768 val_acc=0.4157 (+69.0s)
+[checkpoint  21500] results/grok-pilot-checkpoints/step-021500.bin
+[eval  21500] train_loss=0.000766 train_acc=1.0000 val_loss=4.822854 val_acc=0.4150 (+69.2s)
+[eval  21750] train_loss=0.000708 train_acc=1.0000 val_loss=4.814497 val_acc=0.4173 (+68.0s)
+[checkpoint  22000] results/grok-pilot-checkpoints/step-022000.bin
+[eval  22000] train_loss=0.000688 train_acc=1.0000 val_loss=4.768512 val_acc=0.4160 (+68.2s)
+[eval  22250] train_loss=0.000661 train_acc=1.0000 val_loss=4.782693 val_acc=0.4140 (+67.9s)
+[checkpoint  22500] results/grok-pilot-checkpoints/step-022500.bin
+[eval  22500] train_loss=0.000657 train_acc=1.0000 val_loss=4.789194 val_acc=0.4157 (+68.4s)
+[eval  22750] train_loss=0.000650 train_acc=1.0000 val_loss=4.788147 val_acc=0.4147 (+68.0s)
+[checkpoint  23000] results/grok-pilot-checkpoints/step-023000.bin
+[eval  23000] train_loss=0.000597 train_acc=1.0000 val_loss=4.779390 val_acc=0.4153 (+68.8s)
+[eval  23250] train_loss=0.082964 train_acc=0.9795 val_loss=4.799136 val_acc=0.3963 (+72.4s)
+[checkpoint  23500] results/grok-pilot-checkpoints/step-023500.bin
+[eval  23500] train_loss=0.003954 train_acc=0.9995 val_loss=4.741748 val_acc=0.4160 (+70.2s)
+[eval  23750] train_loss=0.001417 train_acc=1.0000 val_loss=4.752232 val_acc=0.4147 (+67.9s)
+[checkpoint  24000] results/grok-pilot-checkpoints/step-024000.bin
+[eval  24000] train_loss=0.001073 train_acc=1.0000 val_loss=4.736018 val_acc=0.4140 (+67.7s)
+[eval  24250] train_loss=0.000952 train_acc=1.0000 val_loss=4.745531 val_acc=0.4150 (+60.9s)
+[checkpoint  24500] results/grok-pilot-checkpoints/step-024500.bin
+[eval  24500] train_loss=0.000804 train_acc=1.0000 val_loss=4.752902 val_acc=0.4153 (+62.2s)
+[eval  24750] train_loss=0.000745 train_acc=1.0000 val_loss=4.752037 val_acc=0.4150 (+68.3s)
+[checkpoint  25000] results/grok-pilot-checkpoints/step-025000.bin
+[eval  25000] train_loss=0.000694 train_acc=1.0000 val_loss=4.738749 val_acc=0.4150 (+68.6s)
+[eval  25250] train_loss=0.000680 train_acc=1.0000 val_loss=4.714555 val_acc=0.4160 (+68.6s)
+[checkpoint  25500] results/grok-pilot-checkpoints/step-025500.bin
+[eval  25500] train_loss=0.125697 train_acc=0.9675 val_loss=4.840106 val_acc=0.3980 (+68.4s)
+[eval  25750] train_loss=0.010553 train_acc=0.9985 val_loss=4.762378 val_acc=0.4143 (+67.8s)
+[checkpoint  26000] results/grok-pilot-checkpoints/step-026000.bin
+[eval  26000] train_loss=0.001423 train_acc=1.0000 val_loss=4.718796 val_acc=0.4150 (+68.5s)
+[eval  26250] train_loss=0.000995 train_acc=1.0000 val_loss=4.742513 val_acc=0.4160 (+70.9s)
+[checkpoint  26500] results/grok-pilot-checkpoints/step-026500.bin
+[eval  26500] train_loss=0.000826 train_acc=1.0000 val_loss=4.712295 val_acc=0.4160 (+69.3s)
+[eval  26750] train_loss=0.000694 train_acc=1.0000 val_loss=4.700121 val_acc=0.4153 (+65.7s)
+[checkpoint  27000] results/grok-pilot-checkpoints/step-027000.bin
+[eval  27000] train_loss=0.000668 train_acc=1.0000 val_loss=4.714037 val_acc=0.4173 (+68.1s)
+[eval  27250] train_loss=0.000580 train_acc=1.0000 val_loss=4.692843 val_acc=0.4183 (+67.7s)
+[checkpoint  27500] results/grok-pilot-checkpoints/step-027500.bin
+[eval  27500] train_loss=0.000559 train_acc=1.0000 val_loss=4.696599 val_acc=0.4167 (+67.3s)
+[eval  27750] train_loss=0.000547 train_acc=1.0000 val_loss=4.682670 val_acc=0.4177 (+68.0s)
+[checkpoint  28000] results/grok-pilot-checkpoints/step-028000.bin
+[eval  28000] train_loss=0.000538 train_acc=1.0000 val_loss=4.674413 val_acc=0.4160 (+68.3s)
+[eval  28250] train_loss=0.000501 train_acc=1.0000 val_loss=4.658203 val_acc=0.4157 (+59.7s)
+[checkpoint  28500] results/grok-pilot-checkpoints/step-028500.bin
+[eval  28500] train_loss=0.000506 train_acc=1.0000 val_loss=4.660785 val_acc=0.4163 (+60.7s)
+[eval  28750] train_loss=0.000493 train_acc=1.0000 val_loss=4.655073 val_acc=0.4173 (+61.0s)
+[checkpoint  29000] results/grok-pilot-checkpoints/step-029000.bin
+[eval  29000] train_loss=0.000454 train_acc=1.0000 val_loss=4.608845 val_acc=0.4183 (+60.6s)
+[eval  29250] train_loss=0.000487 train_acc=1.0000 val_loss=4.633611 val_acc=0.4183 (+60.4s)
+[checkpoint  29500] results/grok-pilot-checkpoints/step-029500.bin
+[eval  29500] train_loss=0.110277 train_acc=0.9785 val_loss=4.628398 val_acc=0.4057 (+61.2s)
+[eval  29750] train_loss=0.012986 train_acc=0.9980 val_loss=4.496443 val_acc=0.4150 (+61.1s)
+[checkpoint  30000] results/grok-pilot-checkpoints/step-030000.bin
+[eval  30000] train_loss=0.002059 train_acc=1.0000 val_loss=4.509049 val_acc=0.4180 (+61.0s)
+[done] wall 2h11m43s

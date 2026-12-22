@@ -64,6 +64,13 @@ dashi-model/        the first end-to-end model: flat ParamStore (one
                     corrupt-file rejection; 2 staged Kani harnesses
                     (manifest slicing) + 1 in dashi-data (batcher index
                     arithmetic)
+dashi-exp/          the science experiments (binary + lib): grokking on
+                    modular arithmetic (Power et al. 2022 class) —
+                    deterministic dataset/split/batch (pure functions of
+                    recorded seeds), mini-batch training through dp_step,
+                    eval chronology as CSV + checkpoint stream, smoke /
+                    det-gate / run subcommands; results/ holds the
+                    recorded pilots (checkpoints git-ignored)
 tla/                TLC models: DpStep.tla — the DP training step as a
                     state machine (ring reduce-scatter/allgather at chunk
                     level, nondeterministic interleavings + one-step

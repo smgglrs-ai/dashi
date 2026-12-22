@@ -1,0 +1,2 @@
+det-gate: 2 x 500 steps in 285.0s
+det-gate: PASS (500 step losses + 3 eval records bit-identical, CSV equal)
