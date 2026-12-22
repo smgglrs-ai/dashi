@@ -128,6 +128,16 @@ curriculum in the same commit that adds a capability an article covers.
   `cargo test` + proptest ONLY. Kani runs on fishtank or the GB10s ONLY,
   always under `systemd-run --user -p MemoryMax=32G -p MemorySwapMax=0` with
   a timeout (ulimit fallback if systemd-run is unavailable).
+- **dashi's fishtank verification toolchain: Kani 0.68.0** at
+  `~/kani-0.68-root/bin/cargo-kani` — the canonical pairing with CBMC
+  6.11.0, CaDiCaL compiled in and the default solver (MiniSAT-class
+  timeouts on float-heavy harnesses collapse ~40x: the attention harness
+  that timed out at 3 h AND 6 h under 0.67's dirty MiniSAT-only CBMC
+  verified in a 9-minute 0.68 run). Installed under a separate root so
+  tempura's pinned 0.67 driver (`~/.cargo/bin/cargo-kani`) is untouched —
+  invoke the 0.68 binary explicitly. After ANY toolchain change, re-run
+  known-PASS harnesses (matmul/adamw) and require identical verdicts
+  before trusting new results (done 2026-12-22: controls reproduced).
 - A SIBLING TEMPURA CHECKOUT is required (`../tempura` relative to this
   repo) for the tp-ring path dependency. Keep that layout on every host:
   laptop, fishtank, and the GB10s.
