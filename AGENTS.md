@@ -225,6 +225,15 @@ curriculum in the same commit that adds a capability an article covers.
 - A SIBLING TEMPURA CHECKOUT is required (`../tempura` relative to this
   repo) for the tp-ring path dependency. Keep that layout on every host:
   laptop, fishtank, and the GB10s.
+- **Checkpoint streams live in the MAIN checkout's git-ignored
+  results/, never inside worktrees** — worktree pruning deletes
+  untracked files (this killed the grok-long stream TWICE; both times
+  the replay gate resurrected it bit-identically, but the gate should
+  not be doing cleanup duty). Agents that generate streams write them
+  to the main repo's results/checkpoints-<tag>/ directly (absolute
+  path) or relocate them before finishing. Replays run on the
+  RECORDING host class — the laptop for the grokking family; that is
+  provenance-mandated, not a policy exception to the host policy.
 - **Experiment-host policy (2026-12-22)**: the laptop is for development
   and smoke gates ONLY — no multi-hour training arms. fishtank is the
   default experiment host (GitHub access, fastest per-core x86, dashi
