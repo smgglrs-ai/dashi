@@ -226,6 +226,29 @@ pub fn csv_header() -> &'static str {
     "step,train_loss,train_acc,val_loss,val_acc"
 }
 
+/// Host+toolchain provenance for the chronology header: machine name+arch,
+/// glibc build, rustc build. The fingerprint canary (a fixed libm+kernel
+/// battery) does not exist yet, so the raw facts are the record —
+/// bit-replay is per host class and the class must be identifiable from
+/// the artifact alone.
+pub fn host_provenance() -> String {
+    let first_line = |cmd: &str, args: &[&str]| {
+        std::process::Command::new(cmd)
+            .args(args)
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+            .unwrap_or_else(|| "unknown".to_string())
+    };
+    format!(
+        "host: {} | glibc: {} | rustc: {}",
+        first_line("uname", &["-n", "-m"]),
+        first_line("ldd", &["--version"]),
+        first_line("rustc", &["--version"])
+    )
+}
+
 /// Mean response-position cross-entropy and argmax accuracy over `pairs`.
 /// Fixed op order: max, ascending-index exp sum, `m + ln(sum) - logit`;
 /// argmax keeps the LOWEST index on ties.
@@ -434,6 +457,7 @@ impl RunOutput {
         let log = BufWriter::new(fs::File::create(stem.with_extension("log"))?);
         writeln!(csv, "# dashi grokking pilot chronology")?;
         writeln!(csv, "# config: {}", cfg.one_line())?;
+        writeln!(csv, "# {}", host_provenance())?;
         writeln!(csv, "{}", csv_header())?;
         csv.flush()?;
         Ok(RunOutput { stem: stem.to_path_buf(), csv, log, ckpt_dir, last_flush: std::time::Instant::now() })
@@ -729,6 +753,20 @@ mod tests {
         assert_eq!(s1.len(), 100);
         let full = subsample(&data.val_pairs, usize::MAX);
         assert_eq!(full.len(), data.val_pairs.len());
+    }
+
+    #[test]
+    fn provenance_line_carries_host_glibc_and_rustc() {
+        let p = host_provenance();
+        assert!(p.starts_with("host: "), "provenance: {p}");
+        assert!(p.contains(" | glibc: "), "provenance: {p}");
+        assert!(p.contains(" | rustc: "), "provenance: {p}");
+        let mut out = RunOutput::create(Path::new("/tmp/opencode/provenance-test/stem"), &small_cfg())
+            .expect("create");
+        out.finish().expect("finish");
+        let text = fs::read_to_string("/tmp/opencode/provenance-test/stem.csv").expect("read");
+        let hdr: Vec<&str> = text.lines().take(4).collect();
+        assert!(hdr[2].starts_with("# host: "), "header: {hdr:?}");
     }
 
     #[test]
