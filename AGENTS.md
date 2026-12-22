@@ -190,6 +190,17 @@ curriculum in the same commit that adds a capability an article covers.
 - A SIBLING TEMPURA CHECKOUT is required (`../tempura` relative to this
   repo) for the tp-ring path dependency. Keep that layout on every host:
   laptop, fishtank, and the GB10s.
+- **Experiment-host policy (2026-12-22)**: the laptop is for development
+  and smoke gates ONLY — no multi-hour training arms. fishtank is the
+  default experiment host (GitHub access, fastest per-core x86, dashi
+  cloned at ~/Code/github.com/smgglrs-ai/dashi). The GB10s are the
+  ablation-arm farm (three nodes = three deterministic arms in parallel;
+  a dashi run is single-threaded, so nodes buy parallelism, not per-run
+  speed; sync via git bundles). **Provenance rule**: every experiment
+  records its host+arch alongside its seed — bit-replay holds per host
+  class (glibc libm differences make cross-host bit-comparisons
+  meaningless); replays run on the recording host class; cross-host
+  comparisons use measured tolerance bands, never bit-equality.
 - The GB10s (gx10-9b99/a772/d33b.local) have no GitHub access — sync via
   git bundles over ssh (the established tempura workflow). NEVER stage
   multi-GB files in `/tmp` (tmpfs = RAM, it OOMs hosts).
