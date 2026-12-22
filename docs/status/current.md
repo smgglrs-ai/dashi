@@ -8,6 +8,55 @@ TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Verified state
 
+- **Verus layer** (feat/verus, 2026-12-22): `verus-verified/` — the
+  unbounded deductive tier, mirroring tempura's discipline (standalone
+  crate, own rust-toolchain 1.96.0, NOT a workspace member). 4 modules,
+  **76 proof obligations, all verified** (`scripts/run-verus.sh`, ~3 s
+  on the laptop, capped under systemd-run MemoryMax=16G — VERUS IS
+  LAPTOP-LEGAL, the Kani/cbmc ban does not apply):
+  - `splitmix64.rs` (41 proofs): `next_u64` totality/determinism (the
+    spec IS the golden-gamma add + mix); `doc_rank < world` for every
+    world ≥ 1 + the world==1 case; THE PARTITION PROPERTY (shard
+    membership pins the rank — exactly one owner per doc); and the
+    STRETCH CLOSED: **mix is a BIJECTION on u64** — each stage inverted
+    explicitly (xor-shift inverses via bit_vector, multiply inverses via
+    the precomputed modular inverses 0x96DE1B173F119089 /
+    0x319642B2D24D8EC3 + nonlinear_arith), round-trip proven BOTH
+    directions, injectivity/surjectivity as corollaries.
+  - `batcher.rs` (10): `window_start < m` for EVERY u64 call index
+    (Kani stops at i<32 — now unbounded); the `wrapping_mul` in the wrap
+    provably never wraps under the 2^32-token corpus bound (the exact
+    Rust expression equals the mathematical modular form); batch_at
+    slice bounds + input/target alignment for every index; epoch
+    periodicity (needed vstd's fundamental div/mod lemma — Verus's `%`
+    encoding does not know mod-of-mod or (x+m)%m==x%m on its own).
+  - `adamw.rs` (10): well_formed preserved across `step` for every
+    param_count (induction over the element loop), step_count +1 per
+    accepted step composing to +n, element-loop indices in bounds, shape
+    mismatch leaves the state bit-identical. The float update is OPAQUE
+    (arbitrary() writes, buffers as Seq<u32> bit patterns) — proptest
+    tier. Honest note: the source's `step_count += 1` panics at
+    u64::MAX in debug; proofs carry step_count < MAX.
+  - `param_store.rs` (15): from_specs manifest bounds by induction
+    (offset + len ≤ total for every entry), manifest len == spec count,
+    data len == sum of lens, last entry ends exactly at data.len(),
+    CONTIGUITY for every spec list (the source test's property,
+    promoted to a theorem), view_at/view_mut_at bounds for every
+    manifest index. The manifest is modeled as Seq::new over a
+    recursive `entry_at` accessor (NOT push/add — the sequence axioms
+    fight back; the Seq::new form needs no axiom chaining).
+  - DRIFT DETECTION in `scripts/run-verus.sh` (tempura's contract):
+    two-directional struct-field check (model field missing from source
+    = drift; source INTEGER field missing from model = drift — floats/
+    strings/references exempt by tier, documented abstractions on an
+    EXPLICIT allowlist: ParamEntry.shape today) + load-bearing
+    function-name check; FAILS the run before verification on any
+    drift (demonstrated: injected field → exit 1 naming the struct).
+  - Recorded gap (honest): the backward-pass SHAPE ALGEBRA (matmul/
+    attention adjoint extents) is still Kani-only — the next Verus
+    round, mirroring tempura's matmul.rs/attention.rs. Also Kani-only:
+    `view_by_name` (string-indexed lookup).
+  - Article: docs/content/docs/verification/verus.md (weight 30).
 - **dashi-kernel-api**: `Optimizer`, `GradientCombine`, `TrainableLayer`,
   `VerifiedOptimizer` contracts (traits only, zero impls — the tempura
   kernel-api discipline).
@@ -266,8 +315,11 @@ TLC-clean at N=2/3 with non-vacuity gates)
   tempura KvTransfer pattern).~~ CLOSED on feat/tla (2026-12-21):
   `DpStep.tla` — safety + liveness TLC-clean at N=2/3, non-vacuity via
   three broken companions; see the Verified state entry.
-- Verus modules (optimizer invariants, shape algebra) + drift detection,
-  mirroring tempura's verus-verified/ discipline.
+- ~~Verus modules (optimizer invariants, shape algebra) + drift detection,
+  mirroring tempura's verus-verified/ discipline.~~ CLOSED on feat/verus
+  (2026-12-22) — see the Verified state entry. STILL OPEN as the next
+  round: the backward-pass shape algebra (matmul/attention adjoint
+  extents) — currently Kani-only.
 - GPU path on the GB10s: cutile JIT probe on sm_121 FIRST (tempura's
   hand-written sm_120a PTX must not be assumed to load on sm_121); then
   forward GEMMs via cutile, backward via hand-written kernels.

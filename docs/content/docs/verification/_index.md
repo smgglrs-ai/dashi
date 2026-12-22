@@ -19,3 +19,6 @@ arithmetic minefields, and float properties dominate.
   implementation.
 - [Kani harnesses](kani-harnesses/) — bounded safety for the index
   arithmetic of backward passes, and where harnesses are allowed to run.
+- [Verus proofs](verus/) — unbounded deductive proofs for the
+  deterministic core: the RNG bijection, the epoch wrap, optimizer
+  invariants, and the drift contract that keeps the model honest.

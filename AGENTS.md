@@ -30,10 +30,11 @@ Record session progress there; archive completed items to `docs/history/`.**
    timing. World size is part of the experiment's identity — never compare
    bit-patterns across world sizes.
 4. **Verification to the maximum extent each tool supports.** Kani (bounded
-   safety, `#[cfg(kani)]` harnesses), Verus (unbounded deductive, queued),
-   TLA+ (the DP step protocol — TLC-checked, `tla/DpStep.tla`), proptest
-   (float properties: finite-difference gradient gates), DualPipeline-style
-   reference gates. New code without verification is incomplete code.
+   safety, `#[cfg(kani)]` harnesses), Verus (unbounded deductive,
+   `verus-verified/` — live), TLA+ (the DP step protocol — TLC-checked,
+   `tla/DpStep.tla`), proptest (float properties: finite-difference
+   gradient gates), DualPipeline-style reference gates. New code without
+   verification is incomplete code.
 
 ## Layout
 
@@ -83,6 +84,36 @@ tla/                TLC models: DpStep.tla — the DP training step as a
                     fairness) TLC-clean at N=2 and N=3; three deliberately
                     broken companions prove the gates are non-vacuous
                     (tla/README.md has the results + protocol observations)
+verus-verified/     standalone Verus crate (own rust-toolchain.toml 1.96.0,
+                    NOT a workspace member — tempura's discipline): 4
+                    modules, 76 proof obligations all verified, unbounded
+                    over the integer/bit tier. splitmix64 (next_u64
+                    totality/determinism, doc_rank < world for every world,
+                    the shard partition, and the STRETCH CLOSED: mix is a
+                    BIJECTION on u64 — explicit xor-shift + modular-inverse
+                    stages, round-trip proven both directions), batcher
+                    (window_start < m for EVERY u64 call index — unbounded
+                    where Kani stops at i<32; the wrapping_mul provably
+                    never wraps under the 2^32-token corpus bound;
+                    batch_at slice bounds + input/target alignment for
+                    every index; epoch periodicity), adamw (well_formed
+                    preserved across step for every param_count, step_count
+                    +1 per step composing to +n, element-loop bounds, shape
+                    mismatch leaves state bit-identical; float update
+                    OPAQUE — proptest tier), param_store (from_specs
+                    manifest bounds by induction, manifest len == spec
+                    count, data len == sum of lens, last entry ends at
+                    data.len(), contiguity for every spec list, view_at
+                    bounds for every index). Floats are Seq<u32> bit
+                    patterns; documented abstractions (ParamEntry.shape →
+                    its product, name lookup) are an explicit allowlist.
+                    Gate: scripts/run-verus.sh (drift detection fails on
+                    any struct-field/function-name drift between source and
+                    model, then verifies all modules capped under
+                    systemd-run MemoryMax=16G; ~3 s total on the laptop —
+                    VERUS IS LAPTOP-LEGAL, unlike Kani). Recorded follow-up:
+                    the backward-pass shape algebra (matmul/attention
+                    adjoint extents) is still Kani-only.
 docs/               Zola site (adidoks theme, git submodule) with the full
                     teaching curriculum — deployed by
                     .github/workflows/pages.yml to
@@ -127,7 +158,10 @@ curriculum in the same commit that adds a capability an article covers.
   tempura (it OOMs the box; "NO FUCKING CBMC LOCALLY"). Local verification =
   `cargo test` + proptest ONLY. Kani runs on fishtank or the GB10s ONLY,
   always under `systemd-run --user -p MemoryMax=32G -p MemorySwapMax=0` with
-  a timeout (ulimit fallback if systemd-run is unavailable).
+  a timeout (ulimit fallback if systemd-run is unavailable). **Verus IS
+  laptop-legal** (the ban is Kani/cbmc only) — scripts/run-verus.sh caps
+  every module under systemd-run MemoryMax=16G with a timeout; check
+  `free -h` first and split batches smaller if a run dies at the cap.
 - **dashi's fishtank verification toolchain: Kani 0.68.0** at
   `~/kani-0.68-root/bin/cargo-kani` — the canonical pairing with CBMC
   6.11.0, CaDiCaL compiled in and the default solver (MiniSAT-class
@@ -153,6 +187,8 @@ curriculum in the same commit that adds a capability an article covers.
 
 ```sh
 cargo test        # unit + proptest + in-process ring gates (no NIXL needed)
+./scripts/run-verus.sh   # drift detection + all Verus modules (laptop-legal,
+                         # capped; ~3 s)
 cargo build -p dashi-train --features ???   # (no features yet; the nixl arm
                                            # arrives with cross-node DP)
 ```

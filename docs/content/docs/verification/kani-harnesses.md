@@ -81,14 +81,16 @@ verification *run* happens on the big machines, capped.
 Kani proves bounded safety; it cannot prove *properties* over unbounded
 inputs. Following tempura's tiering, dashi's plan:
 
-- **Verus** (queued): optimizer state invariants (moment bounds, step
-  monotonicity) and the shape algebra of backward passes — unbounded,
-  deductive, pure integer reasoning.
-- **TLA+** (queued): the DP step protocol as a state machine —
+- **Verus** (live): optimizer state invariants (shape preservation, step
+  monotonicity), the data pipeline's integer core (the SplitMix64
+  bijection, the doc-shard partition, the batcher's epoch wrap), and the
+  ParamStore manifest bounds — unbounded, deductive, pure integer
+  reasoning. See [Verus proofs](../verus/).
+- **TLA+** (live): the DP step protocol as a state machine —
   conservation (each gradient batch applied exactly once), no
-  double-apply, cross-rank agreement, and liveness under weak fairness.
-  tempura's `KvTransfer.tla` is the template.
-- **Proptest** (live today): everything float — the
+  double-apply, cross-rank agreement, and liveness under weak fairness
+  (`tla/DpStep.tla`, TLC-checked).
+- **Proptest** (live): everything float — the
   [gradient gates](../gradient-gates/).
 
 The registry discipline from tempura's kernel-verify applies as dashi
