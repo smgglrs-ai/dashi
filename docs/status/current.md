@@ -397,13 +397,29 @@ TLC-clean at N=2/3 with non-vacuity gates)
   an operational deliverable (fleet packing with provable memory
   envelopes, replay-based infra regression gates, retry economics).
   Depends on the item below.
-- **DSHK optimizer-state gap (backlog, 2026-12-22)**: the checkpoint
+- **DSHK v2 + the branch primitive (backlog, 2026-12-22)**: the checkpoint
   format stores params + config + chronology but NOT AdamW moments
   (m/v) and step_count — a checkpoint reconstructs the model exactly
-  but cannot RESUME training bit-identically (a resumed run diverges
-  from a continuous run without the optimizer state). Needed for the
-  capacity planner's retry economics and for long arms on preemptible
-  hosts. Fix: DSHK version 2 with a backwards-compatible v1 decode.
+  but cannot RESUME training bit-identically. v2 design: (a) moments
+  stored at SPARSE resume-grade checkpoints (e.g. every 5k steps;
+  dense inspection checkpoints stay model-only — exact bits, never f16
+  or lossy, or resume silently becomes a new trajectory); (b) the
+  chronology moves to an append-only SIDECAR log per run (the current
+  format stores growing prefixes — O(K²) duplication, ~144 MB of the
+  grok-long stream) with checkpoints holding range references; with
+  both, v2 lands ~20% SMALLER than v1's stream while adding resume.
+  The branch primitive builds on it: within one run determinism makes
+  the trajectory a LINE (no possibility tree); across runs a DAG
+  emerges — identity edges (re-runs are bit-identical, dedup for free
+  under content addressing), step-1 branches (today's arms: wd/tf/batch
+  deltas act on the first update), and step-N branches (the scientific
+  instrument: "branch from checkpoint X, change one variable" — e.g.
+  from the grok-long step-37.5k pre-transition fossil). Branch =
+  (parent checkpoint, config delta, branch step), provenance carried in
+  every artifact; prefix-sharing dedup only pays once step-N
+  ablations exist. Needed for the capacity planner's retry economics,
+  long arms on preemptible hosts, and the transition-branching
+  experiments the inspection round will motivate.
 
 ## Environment notes
 
