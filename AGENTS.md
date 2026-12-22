@@ -172,6 +172,21 @@ curriculum in the same commit that adds a capability an article covers.
   invoke the 0.68 binary explicitly. After ANY toolchain change, re-run
   known-PASS harnesses (matmul/adamw) and require identical verdicts
   before trusting new results (done 2026-12-22: controls reproduced).
+- **The GB10s are a first-class Kani host** (verified 2026-12-22: 13/13
+  PASS on aarch64, exact check-count parity with x86_64 under the same
+  0.68 toolchain, ~1.1-2x solver slowdown, peak RSS 2.6 GB vs the 32G
+  cap, whole set ~35 min on one node). Kani ships official
+  aarch64-unknown-linux-gnu bundles (0.68 confirmed). Runbook: check
+  load+memory on all three nodes and pick the QUIETEST (they run
+  tempura's TP work; never disturb it); sync via git bundles over ssh —
+  dashi needs a SIBLING FULL tempura workspace clone (tp-ring inherits
+  `workspace.package`/`[lints]` from the tempura root; the pre-existing
+  partial ~/Code/github.com/smgglrs-ai/tempura on a772 is NOT enough —
+  bundle tempura too and clone both under one isolated dir);
+  `cargo install kani-verifier --version 0.68.0 --root ~/kani-root` keeps
+  installs isolated; RHEL 10 minimal has no /usr/bin/time — read peak RSS
+  from the systemd scope's cgroup `memory.peak`; HTTPS egress works
+  (kani setup + crates.io fine), GitHub SSH does not.
 - A SIBLING TEMPURA CHECKOUT is required (`../tempura` relative to this
   repo) for the tp-ring path dependency. Keep that layout on every host:
   laptop, fishtank, and the GB10s.

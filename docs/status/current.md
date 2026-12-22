@@ -270,24 +270,25 @@ TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Open items (do not assume done)
 
-- Kani — **COMPLETE (2026-12-22): 13/13 staged harnesses have on-record
-  PASSes.** The last outstanding verdict (attention_head at B=5, timed out
-  at 3 h and 6 h under 0.67's MiniSAT) was captured under the canonical
-  Kani 0.68.0 / CBMC 6.11.0 pairing with CaDiCaL compiled in (fishtank:
-  `~/kani-0.68-root/bin/cargo-kani`, isolated install root; tempura's
-  pinned 0.67 driver untouched): the full control set verified in 9 min
-  (largest solver call 245 s), controls (matmul ×2, adamw) reproduced
-  identical verdicts, and the 13th (feat/corpus batcher-index) passed in
-  4.6 s. Round history: 0.67-era verdicts stand as recorded — the three
-  1e10-bound failures were the CBMC expf-model subnormal-range limit
-  (breaks below ~-87.34), NOT kernel bugs; canonical bounds loss=40 /
-  attention=5 / glu=80 verified and applied; every failure ever observed
-  was NaN-class, zero OOB, zero kernel bugs. Solver-path history on the
-  attention harness: MiniSAT (0.67 compiled-in) timed out at 3 h AND 6 h;
-  kissat (0.67 external-DIMACS `bin=`) timed out at 30 min — only the
-  0.68 bundle's compiled-in incremental CaDiCaL solved it (9 min); do
-  not treat "external solver on PATH" as an equivalent fix. Full logs:
-  ~/dashi-kani-logs on fishtank (incl. kani068-controls.log).
+- Kani — **COMPLETE AND CROSS-ARCH (2026-12-22): 13/13 staged harnesses
+  PASS on x86_64 (fishtank) AND aarch64 (gx10-a772), same-toolchain
+  (Kani 0.68.0 / CBMC 6.11.0 / compiled-in CaDiCaL 3.0.0), EXACT
+  check-count parity on every row (e.g. 413/449/819/757/751 checks,
+  always 7 unreachable) — identical goto-program structure and verdicts
+  across architectures. The full aarch64 sweep: ~33 min wall, serialized,
+  peak RSS 2.6 GB vs the 32G cap, node memory never below 78 Gi free. One
+  apparent divergence resolved as 0.67-era instrumentation drift, not an
+  arch difference: the old x86 multi_head record (777/8) was 0.67-era;
+  the 0.68 control on BOTH arches reads 751/7 — all 13 x86 results are
+  now 0.68-on-record (multi_head under 0.68/CaDiCaL: 455 s vs 5195 s
+  under 0.67/MiniSAT — the recorded 11x solver effect). Zero failures,
+  zero OOB, zero NaN counterexamples on either arch — consistent with
+  the entire round history: every failure ever observed was the CBMC
+  expf-model subrange limit at over-canonical bounds, never a kernel
+  bug. GB10 runbook (bundle-sync incl. the SIBLING FULL tempura
+  requirement, isolated installs, cgroup memory.peak) in AGENTS.md.
+  Logs: a772 ~/dashi-kani-logs-gb10/, fishtank ~/dashi-kani-logs/
+  (x86068-*).
 - ~~`TrainableLayer` impls for the remaining blocks + first model assembly
   (tiny transformer).~~ CLOSED across feat/blocks (Linear, RmsNormBlock,
   embedding / SiLU-GLU / softmax-CE free kernels) and feat/model (the
