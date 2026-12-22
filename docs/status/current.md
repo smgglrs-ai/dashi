@@ -450,6 +450,18 @@ TLC-clean at N=2/3 with non-vacuity gates)
   manifest fails the replay gate, so completeness self-enforces.
   Inputs must be retrievable, not just hashed (retrieval paths or
   archives in the ledger).
+  CLASS SEAMS (2026-12-22): a run may change host class only via
+  interruption+resume (a live process never changes class under you).
+  Seams are LEGAL but must be recorded as the recipe's per-SEGMENT
+  class map; a seam makes the run a new experiment identity, and
+  milestones after it are BAND-class facts, not bit-class. Default:
+  resume on the same class; a forced seam is a downgrade in claim
+  precision. Heterogeneous DP worlds: the RANK-CLASS MAP is part of
+  experiment identity (alongside world size) and such runs replay only
+  on their own heterogeneous shape — argues for class-homogeneous
+  fleets by default. A recorded seam doubles as a deliberate
+  perturbation-robustness experiment (a ULP kick at step N). GPU
+  classes carry their own fingerprint (GPU model + JIT versions).
 
 ## Environment notes
 
