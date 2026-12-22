@@ -178,7 +178,9 @@ impl GrokData {
     /// The batch at `step`: B train pairs drawn in SplitMix64 order from a
     /// stream seeded by `(batch_seed, step)` — a pure function of the step
     /// index, in a fixed (draw) order. Sampling is with replacement; the
-    /// draw order IS the accumulation order spec.
+    /// draw order IS the accumulation order spec. The stream does not
+    /// depend on B, so the first min(B, B') draws are shared across batch
+    /// sizes — a B=512 batch starts with the B=64 batch's 64 pairs.
     pub fn train_batch(&self, step: usize) -> Vec<(u32, u32)> {
         let mut rng = SplitMix64::new(self.cfg.batch_seed ^ mix(step as u64));
         let n = self.train_pairs.len() as u64;
@@ -564,6 +566,71 @@ mod tests {
             assert!(b1.iter().all(|p| train.contains(p)), "non-train pair in batch");
         }
         assert_ne!(data.train_batch(0), data.train_batch(1));
+    }
+
+    #[test]
+    fn large_batch_is_pure_and_prefixed_by_the_default_batch() {
+        let mut cfg = GrokConfig::default();
+        cfg.batch = 512;
+        let data = GrokData::new(&cfg);
+        let small_data = GrokData::new(&GrokConfig::default());
+        let train: std::collections::HashSet<(u32, u32)> = data.train_pairs.iter().copied().collect();
+        for step in [0usize, 1, 777, 5300] {
+            let b1 = data.train_batch(step);
+            let b2 = data.train_batch(step);
+            assert_eq!(b1, b2, "B=512 batch at step {step} not pure");
+            assert_eq!(b1.len(), 512);
+            assert!(b1.iter().all(|p| train.contains(p)), "non-train pair in batch");
+            assert_eq!(&b1[..64], &small_data.train_batch(step)[..], "prefix property broke");
+        }
+    }
+
+    #[test]
+    fn loss_scale_is_inverse_batch_size() {
+        for b in [2usize, 8, 512] {
+            let mut cfg = small_cfg();
+            cfg.batch = b;
+            let data = GrokData::new(&cfg);
+            let model = TinyModel::new(cfg.tiny_config());
+            let n = model.params.param_count();
+            let batch = data.train_batch(0);
+
+            let mut acc = vec![0.0f32; n];
+            let mut loss_sum = 0.0f32;
+            for &(a, b_) in &batch {
+                let tokens = encode(a, b_, cfg.p);
+                let (loss, grads) = model.loss_and_backward(&tokens, 1.0 / b as f32);
+                loss_sum += loss;
+                for (acc, g) in acc.iter_mut().zip(&grads) {
+                    *acc += *g;
+                }
+            }
+
+            let mut per_pair = vec![vec![0.0f32; n]; b];
+            for (i, &(a, b_)) in batch.iter().enumerate() {
+                let tokens = encode(a, b_, cfg.p);
+                let (_, grads) = model.loss_and_backward(&tokens, 1.0);
+                per_pair[i].copy_from_slice(&grads);
+            }
+            let mut mean = vec![0.0f32; n];
+            for g in &per_pair {
+                for (m, &x) in mean.iter_mut().zip(g) {
+                    *m += x;
+                }
+            }
+            for m in mean.iter_mut() {
+                *m /= b as f32;
+            }
+
+            let max_diff = acc.iter().zip(&mean).fold(0.0f32, |d, (&x, &y)| d.max((x - y).abs()));
+            let scale = mean.iter().fold(0.0f32, |s: f32, &x| s.max(x.abs())).max(1e-12);
+            assert!(
+                max_diff / scale < 1e-5,
+                "B={b}: accumulated grad != mean of per-pair grads (max_diff {max_diff}, scale {scale})"
+            );
+            assert!(loss_sum.is_finite(), "B={b}: non-finite mean batch loss");
+            assert!(acc.iter().all(|g| g.is_finite()), "B={b}: non-finite accumulated grad");
+        }
     }
 
     #[test]

@@ -264,6 +264,40 @@ TLC-clean at N=2/3 with non-vacuity gates)
     full at fixed wall-clock, watching the transition step move); a wd
     sweep to bracket the lever; transition-window checkpoint inspection
     through tempura.
+- **ROUND 3 RESULT (feat/batch, 2026-12-22): THE BATCH REGIME —
+  NEITHER EPOCH- NOR STEP-DRIVEN.** `--batch-size` flag added to
+  dashi-exp (defaults untouched; the per-step SplitMix64 draw stream is
+  B-independent, so every B=512 batch is PREFIXED by the B=64 batch's
+  64 draws — draw order unchanged, unit-gated). det-gate re-run at the
+  arm's flags (--batch-size 512 --wd 0.1, 2×300 steps): bit-identical
+  PASS. Arm 5 `grok-b512` (wd=0.1, frac 0.4, B=512, grok-long's seeds,
+  11,000 steps requested): the 6h hard deadline truncated it at 10,000
+  steps / 5h51m (2.0-2.4 s/step under concurrent-agent load, niced,
+  MemoryMax=4G; `analyze` recovered the verdict from the CSV — the
+  designed deadline-truncation path). RESULT: **NO transition through
+  10,000 steps = 1,361 epochs — 1.9× the 723-epoch mark where B=64
+  crossed 90%** (val parked at 41.2% ± 0.2% from step 500 on). The
+  epoch-driven hypothesis (transition at ~5,300 steps = 723 epochs) is
+  REFUTED; step-driven is refuted too — matched-step comparison vs
+  grok-long: congruent through the early plateau (val_loss 4.009 vs
+  4.008 @ step 3000), then B=64's val loss fell to 3.42 by 10k (en
+  route to 2.28 @ 30k) while B=512's is FLAT at ~4.00 for 9,500 steps
+  — the val-loss-decline precursor of the B=64 transition is ABSENT;
+  the arm is parked (closer in character to the wd=0.01 arm than to
+  its own wd twin), not "the same trajectory, later". Memorization
+  moved the OPPOSITE way: step 500 (68 epochs) vs B=64's step 1500 (25
+  epochs) — earlier per step, later per epoch; batch size is an active
+  variable in the dynamics (fixed lr at 8× batch shifts the
+  noise-to-wd operating point; the classic batch-scaling coupling),
+  not a data-throughput knob. Recorded next follow-ups: B=512 with lr
+  rescaled (√8 or linear, the batch-scaling recipe), B=128/256 at
+  fixed lr to bracket the transition-step scaling law, full-batch on
+  smaller-p, wd sweep, transition-window checkpoint inspection.
+  Artifacts: results/grok-b512.{csv,log} + det-gate record
+  results/grok-detgate-b512.txt + 43 MB checkpoint stream (git-ignored);
+  unit gates: B=512 batch purity + prefix property, d_loss=1/B
+  accumulation == mean of per-pair grads at B ∈ {2,8,512}.
+
 - **docs site**: Zola + adidoks (theme submodule, same as tempura),
   11 pages / 7 sections of teaching curriculum; `zola build` green locally,
   pages.yml deploys on docs/** pushes.
@@ -307,10 +341,15 @@ TLC-clean at N=2/3 with non-vacuity gates)
   generalization step 42,500 in the 60k-step wd=0.1 arm (val 41-48%
   plateau → 90% at 42.5k → 100% at 60k, train 100% throughout; first
   30k bit-identical to the pilot arm). The frac-0.3 arm is a recorded
-  negative (plateau moved DOWN to ~31%). Remaining recorded
-  follow-ups: the batch regime (full-batch or smaller-p), a wd sweep,
-  and tempura-side inspection of the transition-window checkpoints
-  (see the ROUND 2 RESULT entry above).
+  negative (plateau moved DOWN to ~31%). ROUND 3 LANDED 2026-12-22
+  (feat/batch): the B=512 arm — the transition is NEITHER epoch- nor
+  step-driven (no transition through 1,361 epochs = 1.9× B=64's 723;
+  val-loss precursor absent at matched steps; batch size is an active
+  variable in the dynamics). Remaining recorded follow-ups: the
+  batch-scaling recipe (B=512 + lr rescale), a B=128/256 bracket at
+  fixed lr, full-batch on smaller-p, a wd sweep, and tempura-side
+  inspection of the transition-window checkpoints (see the ROUND 2/3
+  RESULT entries above).
 - ~~TLA+ model of the DP step protocol (conservation: each gradient batch
   combined and applied exactly once per step; no double-apply; the
   tempura KvTransfer pattern).~~ CLOSED on feat/tla (2026-12-21):

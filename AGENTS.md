@@ -71,10 +71,11 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     recorded seeds), mini-batch training through dp_step,
                     eval chronology as CSV + checkpoint stream, smoke /
                     det-gate / run / analyze subcommands (det-gate takes
-                    the same flags as run, defaults 2x500 steps; analyze
-                    re-runs the signature analyzer on a recorded CSV —
-                    the deadline-truncation path); results/ holds the
-                    recorded pilots (checkpoints git-ignored)
+                    the same flags as run, defaults 2x500 steps; flags:
+                    --steps --wd --frac --lr --batch-size --eval-every
+                    --tag; analyze re-runs the signature analyzer on a
+                    recorded CSV — the deadline-truncation path); results/
+                    holds the recorded pilots (checkpoints git-ignored)
 tla/                TLC models: DpStep.tla — the DP training step as a
                     state machine (ring reduce-scatter/allgather at chunk
                     level, nondeterministic interleavings + one-step

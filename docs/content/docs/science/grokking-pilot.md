@@ -247,13 +247,95 @@ transition step move. And the checkpoint stream through the transition
 moment the generalizing solution forms, frozen every 500 steps, ready
 for circuit-level inspection of what replaced the no-carry partial.
 
+## Round 3 — the batch-regime arm (B = 512)
+
+The recorded follow-up after round 2: the batch regime, "the one
+structural difference left vs Power et al." The question it answers is
+sharp: **is the transition epoch-driven or step-driven?** At B = 64 the
+S-curve fired at step 42,500 ≈ 723 epochs. Scaling the batch to
+B = 512 (same split, same seeds, same wd = 0.1, same lr) makes each
+step cover 8× the data, so the two hypotheses separate cleanly:
+
+- **epoch-driven**: the transition lands at ~723 epochs again —
+  3763 pairs / 512 per step = 7.35 steps per epoch → **~5,300 steps**,
+  about 3 hours on this laptop;
+- **step-driven**: it lands at ~42,500 steps again — beyond any
+  affordable budget at ~2 s/step, but detectable on the way: the B = 64
+  arm's val *loss* was already in monotone decline at matched steps,
+  and the B = 512 arm should track it.
+
+The batch draw order is unchanged by B — the SplitMix64 stream per step
+is B-independent, so every B = 512 batch is *prefixed* by the B = 64
+batch's 64 draws — and a new `--batch-size` flag exposes the knob
+(defaults untouched). Determinism was re-gated at the arm's flag values:
+`det-gate --batch-size 512 --wd 0.1` — 2 × 300 steps, per-step losses
+and eval records bit-identical, PASS.
+
+**Arm 5 — `grok-b512` (wd = 0.1, train_frac 0.4, B = 512, same
+seeds), 10,000 steps recorded in 5h51m under the hard 6-hour deadline**
+(the box was shared with a concurrent training run; 2.0-2.4 s/step,
+niced, MemoryMax = 4G; the run requested 11,000 steps and the deadline
+truncated it — the `analyze` path, designed for exactly this):
+
+| step | epochs | train loss | train acc | val loss | val acc |
+|-----:|-------:|-----------:|----------:|---------:|--------:|
+| 0 | 0 | 4.632 | 0.008 | 4.644 | 0.012 |
+| 250 | 34 | 1.252 | 0.874 | 4.121 | 0.287 |
+| 500 | 68 | 0.036 | 1.000 | 3.875 | 0.412 |
+| 1000 | 136 | 0.013 | 1.000 | 4.010 | 0.412 |
+| 3000 | 408 | 0.005 | 1.000 | 4.009 | 0.413 |
+| 5500 | 749 | 0.002 | 1.000 | 4.027 | 0.412 |
+| 8000 | 1090 | 0.002 | 1.000 | 4.002 | 0.413 |
+| 10000 | 1361 | 0.002 | 1.000 | 4.003 | 0.412 |
+
+**The transition did not fire — and the answer is "neither", which is
+the more interesting finding.**
+
+- **Epoch-driven is refuted.** The epoch-matched point (723 epochs =
+  step ~5,300, where B = 64 crossed 90%) came and went with val parked
+  at 41.2%. The arm ran to **1,361 epochs — 1.9× the epoch count at
+  which B = 64 transitioned — and validation never left the no-carry
+  plateau** (41.2% ± 0.2% from step 500 to 10,000).
+- **Step-driven is refuted too.** Through the early plateau the
+  matched-step trajectories are nearly congruent (val loss 4.009 vs
+  4.008 at step 3000, val acc within 1%) — but by matched step 10,000
+  the B = 64 arm's val loss had fallen to 3.42, en route to 2.28 at
+  30k, while the B = 512 arm's is **flat at ~4.00 for 9,500 steps**.
+  The slow, monotone val-loss decline that was the visible precursor
+  of B = 64's transition is *absent* at B = 512 — this arm is not "the
+  same trajectory, needing more steps". Its flat val loss is closer in
+  character to the parked wd = 0.01 arm than to its own wd = 0.1 twin.
+- Memorization itself moved the *opposite* way: step 500 (68 epochs)
+  vs B = 64's step 1500 (25 epochs) — earlier per step, later per
+  epoch. Batch size is not a passive data-throughput knob in these
+  dynamics; it moves memorization and generalization in different
+  currencies.
+
+Honest scope: a transition at some point past 10,000 steps cannot be
+excluded by a truncated run. But the precursor evidence says the arm
+is not late — it is parked differently. At fixed lr, 8× the batch
+changes the noise-to-weight-decay operating point of every AdamW
+update (the classic batch-scaling coupling: equivalent dynamics
+require lr scaled by ~batch or ~√batch), and the recorded B = 64/wd
+= 0.1 point was evidently tuned — by accident of the pilot's defaults
+— into the grokking regime, while B = 512 at the same lr/wd sits
+outside it.
+
+The recorded next follow-ups: the **batch-scaling recipe** — B = 512
+with lr rescaled (√8 ≈ 2.8× or linear 8×), the literature's own
+answer to "is batch passive"; intermediate batches (B = 128, 256) at
+fixed lr to bracket the transition-step scaling law; and full-batch on
+a smaller-p dataset (the Power et al. regime proper). Artifacts:
+`results/grok-b512.{csv,log}` + the 10,000-step checkpoint stream
+(git-ignored, 43 MB) + `results/grok-detgate-b512.txt`.
+
 ## What the deterministic record buys
 
 Whatever the verdict, the artifact is the same: a chronology whose every
 point replays bit-for-bit from its recorded config line
 (`results/grok-pilot.csv`, `grok-wd01.csv`, `grok-tf03.csv`,
-`grok-long.csv`), plus a dense checkpoint stream (every 500 steps)
-through the whole transition. That is the [fossil
+`grok-long.csv`, `grok-b512.csv`), plus a dense checkpoint stream (every
+500 steps) through the whole transition. That is the [fossil
 record](reproducible-formation/) the program calls for at the one moment
 worth fossilizing: a phase transition. Because the run is deterministic:
 
