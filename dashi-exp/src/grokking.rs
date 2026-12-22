@@ -381,6 +381,35 @@ pub fn records_csv(records: &[EvalRecord]) -> String {
     s
 }
 
+/// Parse a chronology CSV back into records (comments and header skipped) —
+/// the post-hoc path for runs whose verdict never printed (e.g. an arm
+/// truncated at a wall-clock deadline).
+pub fn parse_records_csv(text: &str) -> Result<Vec<EvalRecord>, String> {
+    let mut records = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("step,") {
+            continue;
+        }
+        let f: Vec<&str> = line.split(',').collect();
+        if f.len() != 5 {
+            return Err(format!("bad line: {line:?}"));
+        }
+        let step: usize = f[0].trim().parse().map_err(|_| format!("bad step: {line:?}"))?;
+        let num = |s: &str| -> Result<f32, String> {
+            s.trim().parse::<f32>().map_err(|_| format!("bad number: {line:?}"))
+        };
+        records.push(EvalRecord {
+            step,
+            train_loss: num(f[1])?,
+            train_acc: num(f[2])?,
+            val_loss: num(f[3])?,
+            val_acc: num(f[4])?,
+        });
+    }
+    Ok(records)
+}
+
 /// The on-disk record: chronology CSV + human-readable run log + a
 /// checkpoint stream (raw LE f32 bits with a step/len header — minimal
 /// local saver; the dashi-train checkpoint module does not exist yet).
@@ -633,5 +662,27 @@ mod tests {
         assert_eq!(s1.len(), 100);
         let full = subsample(&data.val_pairs, usize::MAX);
         assert_eq!(full.len(), data.val_pairs.len());
+    }
+
+    #[test]
+    fn csv_parse_roundtrips_and_rejects_garbage() {
+        let cfg = small_cfg();
+        let r1 = run(&cfg, &mut None);
+        let text = records_csv(&r1.records);
+        let parsed = parse_records_csv(&text).expect("parse");
+        assert_eq!(records_csv(&parsed), text);
+        assert_eq!(parsed.len(), r1.records.len());
+        for (a, b) in parsed.iter().zip(&r1.records) {
+            assert_eq!(a.step, b.step);
+        }
+
+        let with_comments = format!(
+            "# a comment line\n# another\n{}",
+            records_csv(&r1.records)
+        );
+        assert_eq!(parse_records_csv(&with_comments).unwrap().len(), r1.records.len());
+        assert_eq!(parse_records_csv("").unwrap(), Vec::<EvalRecord>::new());
+        assert!(parse_records_csv("0,1.0,0.5\n").is_err());
+        assert!(parse_records_csv("0,1.0,0.5,2.0,0.5,x").is_err());
     }
 }

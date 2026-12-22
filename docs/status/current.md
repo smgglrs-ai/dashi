@@ -1,9 +1,10 @@
 # dashi status — current
 
-Last updated: 2026-12-22 (feat/grok: the grokking pilot — first science
-experiment, two recorded arms; feat/corpus: experiment-capture layer;
-feat/tla: DpStep TLA+ model, safety + liveness TLC-clean at N=2/3 with
-non-vacuity gates)
+Last updated: 2026-12-22 (feat/grok2: grokking round 2 — THE TRANSITION
+FIRED at 42.5k steps in the 60k-step arm; feat/grok: the grokking pilot
+— first science experiment, two recorded arms; feat/corpus:
+experiment-capture layer; feat/tla: DpStep TLA+ model, safety + liveness
+TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Verified state
 
@@ -148,12 +149,15 @@ non-vacuity gates)
   `LocalCombine` + AdamW per step, eval every 250 steps on fixed stride
   subsamples (2000 train / 3000 val, response-position CE + argmax),
   CSV chronology + checkpoint stream (LE f32 bits, every 500 steps).
-  Gates: 8 unit tests (split partition/purity, batch purity, encoding
+  Gates: 9 unit tests (split partition/purity, batch purity, encoding
   roundtrip, init-at-chance eval, small-task learning + bit-determinism,
-  signature analyzer, subsample determinism); binary subcommands
-  `smoke` (PASS: 200 steps, mean batch loss 3.80 → 3.06),
-  `det-gate` (PASS: 2×500 steps, per-step losses + eval records
-  bit-identical, CSV text equal), `run`.
+  signature analyzer, subsample determinism, CSV parse roundtrip);
+  binary subcommands `smoke` (PASS: 200 steps, mean batch loss 3.80 →
+  3.06), `det-gate` (PASS: 2×500 steps, per-step losses + eval records
+  bit-identical, CSV text equal; takes the same flags as `run` — re-run
+  PASS at both round-2 configs, 2×300 steps each), `run`, and `analyze`
+  (re-runs the signature analyzer on a recorded chronology CSV — the
+  deadline-truncation path).
 - **PILOT RESULT (honest negative, recorded)**: two arms, 30,000 steps
   each, d128/h4/l2/ff512 (~550k params), lr 1e-3, B=64, capped
   (MemoryMax=4G) and niced, 3.8-4.1 steps/s (~2h wall each). Arm 1
@@ -167,12 +171,50 @@ non-vacuity gates)
   val <20%, then val ≥90%) fired in neither arm: val crossed 20-40%
   DURING memorization (inside one 250-step eval interval). The ~42%
   plateau matches the known no-carry partial solution (a+b correct
-  only when a+b < 97, ~50% of pairs). Recorded follow-ups (all
-  one-flag counterfactual arms): more steps (wd=0.1 arm's val loss was
-  still falling), train fraction 0.3, full-batch steps (Power et al.
-  train the whole split per step — 30k×64 is only ~510 epochs, low end
-  of the reported grokking regime). Artifacts: results/grok-pilot.{csv,log},
+  only when a+b < 97, ~50% of pairs). Artifacts: results/grok-pilot.{csv,log},
   results/grok-wd01.{csv,log} + checkpoint streams (git-ignored, 253 MB).
+- **ROUND 2 RESULT (feat/grok2, 2026-12-22): THE TRANSITION FIRED.**
+  The pilot's two recorded follow-ups ran concurrently (same rig,
+  MemoryMax=4G, niced, hard wall-clock deadline via systemd-run +
+  timeout; det-gate re-verified at both configs first, 2×300 steps
+  bit-identical PASS):
+  - `grok-tf03` (wd=0.1, train_frac 0.3, 30k steps, 2h17m): NEGATIVE,
+    and the plateau moved the WRONG way — memorization earlier (step
+    1000, fewer pairs to fit) but val plateaued at ~30-31% (vs 42% at
+    frac 0.4), val loss 4.78 → 3.92 only late. Lower train fraction
+    does NOT buy the transition at B=64 — it buys a lower plateau
+    (both plateaus sit under the ~50% no-carry ceiling; less data →
+    an even weaker partial solution).
+  - `grok-long` (wd=0.1, train_frac 0.4, 60k steps, 4h17m, completed
+    under the deadline): **GROKKING** — train 100% since step 1750,
+    val parked at 41-48% for 28k steps (val loss falling 3.93 → 2.13
+    throughout), then the S-curve: 52% at 37.5k → 69% at 40k →
+    **90.3% at 42,500** → 99% by 44k → 100% at run's end (val loss
+    2.18 → 0.004 through the window). Its first 30k steps are
+    BIT-IDENTICAL to the recorded grok-wd01 (verified by diff — a
+    free cross-run determinism check on the real config, separate
+    process, concurrent with another arm).
+  - The analyzer's STRICT signature (memorization while val <20%)
+    still reads "not observed" — val crossed 39% during memorization,
+    inside one 250-step eval interval — but the substance of grokking
+    (abrupt late generalization on a flat train loss) is now a
+    recorded, bit-replayable fact: generalization step 42,500.
+  - Lever verdict: MORE STEPS is the transition lever for wd=0.1 (the
+    pilot's 30k horizon was ~12,500 steps short); LOWER TRAIN FRACTION
+    is refuted at this batch size/budget. Weight decay load-bearing:
+    arm 1's (wd=0.01) val loss was RISING for its last 25k steps —
+    parked, not "transition, later".
+  - Artifacts: results/grok-tf03.{csv,log}, results/grok-long.{csv,log}
+    + checkpoint streams (git-ignored); the 37.5k-45k transition-window
+    checkpoints (every 500 steps) are the recorded fossil record for
+    tempura-side circuit inspection.
+  - Recorded next follow-ups: the batch regime (the one structural
+    difference left vs Power et al.: full-batch steps — at the measured
+    ~256 pairs/s, ~15 s/step at frac 0.4, so the honest laptop version
+    is a smaller-p full-batch dataset or a batch-size sweep 64 → 512 →
+    full at fixed wall-clock, watching the transition step move); a wd
+    sweep to bracket the lever; transition-window checkpoint inspection
+    through tempura.
 - **docs site**: Zola + adidoks (theme submodule, same as tempura),
   11 pages / 7 sections of teaching curriculum; `zola build` green locally,
   pages.yml deploys on docs/** pushes.
@@ -205,12 +247,15 @@ non-vacuity gates)
   gated, see the Verified state entries.
 - ~~First science target: grokking on modular arithmetic at ~1-10M params,
   full trajectory capture, analyzed through tempura's trace machinery.~~
-  PILOT LANDED 2026-12-22 (feat/grok, dashi-exp): the rig-side half is
-  done (deterministic dataset/training/chronology/checkpoints, all
-  gated); the grokking TRANSITION itself was not reached in 30k
-  minibatch steps in either arm (see the pilot entry above) — the
-  recorded follow-ups are more steps, train_frac 0.3, full-batch steps,
-  then tempura-side inspection of the no-carry plateau's checkpoints.
+  PILOT LANDED 2026-12-22 (feat/grok, dashi-exp); ROUND 2 LANDED
+  2026-12-22 (feat/grok2): the grokking TRANSITION IS RECORDED —
+  generalization step 42,500 in the 60k-step wd=0.1 arm (val 41-48%
+  plateau → 90% at 42.5k → 100% at 60k, train 100% throughout; first
+  30k bit-identical to the pilot arm). The frac-0.3 arm is a recorded
+  negative (plateau moved DOWN to ~31%). Remaining recorded
+  follow-ups: the batch regime (full-batch or smaller-p), a wd sweep,
+  and tempura-side inspection of the transition-window checkpoints
+  (see the ROUND 2 RESULT entry above).
 - ~~TLA+ model of the DP step protocol (conservation: each gradient batch
   combined and applied exactly once per step; no double-apply; the
   tempura KvTransfer pattern).~~ CLOSED on feat/tla (2026-12-21):

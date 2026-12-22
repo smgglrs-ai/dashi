@@ -1,17 +1,25 @@
-//! The experiment driver: `smoke`, `det-gate`, `run`.
+//! The experiment driver: `smoke`, `det-gate`, `run`, `analyze`.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use dashi_exp::grokking::{
-    self, records_csv, GrokConfig, RunOutput,
+    self, parse_records_csv, records_csv, GrokConfig, RunOutput,
 };
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("smoke") => smoke(),
-        Some("det-gate") => det_gate(),
+        Some("det-gate") => det_gate(&args[2..]),
+        Some("analyze") => {
+            let path = args.get(2).map(PathBuf::from).unwrap_or_else(|| {
+                eprintln!("usage: dashi-exp analyze <chronology.csv>");
+                std::process::exit(2);
+            });
+            analyze_csv(&path);
+        }
         Some("run") => {
             let mut cfg = GrokConfig::default();
             let mut stem = PathBuf::from("results/grok-pilot");
@@ -20,8 +28,9 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: dashi-exp <smoke|det-gate|run> [--steps N] [--wd F] [--frac F] \
-                 [--lr F] [--eval-every N] [--tag NAME]"
+                "usage: dashi-exp <smoke|det-gate|run|analyze> [--steps N] [--wd F] \
+                 [--frac F] [--lr F] [--eval-every N] [--tag NAME]  (det-gate \
+                 defaults to 500 steps; analyze takes a CSV path)"
             );
             std::process::exit(2);
         }
@@ -94,19 +103,23 @@ fn smoke() {
     }
 }
 
-/// Determinism gate: the first 500 steps of the pilot config run TWICE —
-/// the chronology (per-step losses, every eval record) must be
-/// bit-identical, and the CSV text derived from it exactly equal.
-fn det_gate() {
+/// Determinism gate: the first 500 steps of the given config (the pilot
+/// defaults, or whatever `run` flags override) run TWICE — the chronology
+/// (per-step losses, every eval record) must be bit-identical, and the CSV
+/// text derived from it exactly equal.
+fn det_gate(flags: &[String]) {
     let mut cfg = GrokConfig::default();
     cfg.steps = 500;
     cfg.eval_every = 250;
+    let mut stem = PathBuf::from("results/grok-detgate");
+    parse_flags(flags, &mut cfg, &mut stem);
     let t0 = Instant::now();
     let a = grokking::run(&cfg, &mut None);
     let b = grokking::run(&cfg, &mut None);
-    println!("det-gate: 2 x 500 steps in {:.1}s", t0.elapsed().as_secs_f32());
+    println!("det-gate: 2 x {} steps in {:.1}s", cfg.steps, t0.elapsed().as_secs_f32());
 
-    let mut ok = a.step_losses.len() == b.step_losses.len() && a.step_losses.len() == 500;
+    let mut ok = a.step_losses.len() == b.step_losses.len()
+        && a.step_losses.len() == cfg.steps;
     for (i, (x, y)) in a.step_losses.iter().zip(&b.step_losses).enumerate() {
         if x.to_bits() != y.to_bits() {
             println!("det-gate: step loss {i} diverged: {x} vs {y}");
@@ -136,11 +149,55 @@ fn det_gate() {
         ok = false;
     }
     if ok {
-        println!("det-gate: PASS (500 step losses + {} eval records bit-identical, CSV equal)", a.records.len());
+        println!("det-gate: PASS ({} step losses + {} eval records bit-identical, CSV equal)", cfg.steps, a.records.len());
     } else {
         println!("det-gate: FAIL");
         std::process::exit(1);
     }
+}
+
+/// Post-hoc analysis of a chronology CSV (deadline-truncated runs never
+/// print their verdict): parse the recorded eval records, run the same
+/// signature analyzer the live run uses.
+fn analyze_csv(path: &Path) {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("analyze: cannot read {}: {e}", path.display());
+        std::process::exit(2);
+    });
+    let records = parse_records_csv(&text).unwrap_or_else(|e| {
+        eprintln!("analyze: {e}");
+        std::process::exit(2);
+    });
+    if records.is_empty() {
+        eprintln!("analyze: no records in {}", path.display());
+        std::process::exit(2);
+    }
+    println!(
+        "analyze: {} — {} eval records, steps {}..{}",
+        path.display(),
+        records.len(),
+        records.first().unwrap().step,
+        records.last().unwrap().step
+    );
+    let v = grokking::analyze(&records);
+    match (v.memorization_step, v.val_acc_at_memorization) {
+        (Some(s), Some(va)) => println!("memorization step: {s} (val_acc {va:.4} there)"),
+        _ => println!("memorization step: none (train acc never reached 99%)"),
+    }
+    match v.generalization_step {
+        Some(s) => println!("generalization step (val_acc >= 0.90): {s}"),
+        None => println!("generalization step: none (val acc never reached 90%)"),
+    }
+    if v.signature_observed {
+        println!("GROKKING SIGNATURE: OBSERVED");
+    } else {
+        println!("GROKKING SIGNATURE: NOT observed");
+    }
+    let r = records.last().unwrap();
+    println!(
+        "final @ step {}: train_loss={:.6} train_acc={:.4} val_loss={:.6} val_acc={:.4}",
+        r.step, r.train_loss, r.train_acc, r.val_loss, r.val_acc
+    );
 }
 
 fn run_pilot(cfg: &GrokConfig, stem: &Path) {

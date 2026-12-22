@@ -141,13 +141,119 @@ stream means none of these arms needs a fresh instrument: each is one
 flag away, and each can be diffed against the recorded twins parameter
 by parameter.
 
+## Round 2 — the two follow-up arms (2026-12-22)
+
+The two recorded follow-ups ran as a second round, same rig, same
+seeds, same fixed eval subsamples — each arm changes exactly one
+variable against the pilot's wd = 0.1 trajectory. Both ran
+concurrently, capped (MemoryMax = 4G) and niced under a hard
+wall-clock deadline; the determinism gate was re-run first at each
+arm's flag values (`det-gate` now takes the same flags as `run`:
+2 × 300 steps, per-step losses + eval records bit-identical, PASS for
+both configs).
+
+**Arm 3 — `grok-tf03` (train_frac = 0.3), 30,000 steps, 2h17m.** The
+literature's strongest lever: less training data should force the
+generalizing solution (with only 2,822 train pairs, memorization is
+cheap and generalization pressure is maximal).
+
+| step | train loss | train acc | val loss | val acc |
+|-----:|-----------:|----------:|---------:|--------:|
+| 0 | 4.641 | 0.010 | 4.636 | 0.011 |
+| 500 | 3.290 | 0.347 | 4.813 | 0.054 |
+| 1000 | 0.155 | 0.991 | 4.641 | 0.286 |
+| 2000 | 0.035 | 1.000 | 4.728 | 0.296 |
+| 10000 | 0.009 | 1.000 | 4.525 | 0.298 |
+| 20000 | 0.006 | 1.000 | 4.403 | 0.300 |
+| 30000 | 0.005 | 1.000 | 3.915 | 0.309 |
+
+**Negative — and the plateau moved the wrong way.** Memorization came
+*earlier* (step 1000 vs 1500: fewer pairs to fit), and validation
+plateaued at ~30-31% — *below* the frac = 0.4 arm's 42%, not above it.
+Both plateaus sit under the ~50% no-carry ceiling, so neither arm's
+partial solution even fully implements `a + b` without wraparound; with
+a third less training data the model settled into an even weaker
+partial solution and stayed there for 29,000 steps. Lower train
+fraction, at this batch size and step budget, does not buy the
+transition — it buys a lower plateau.
+
+**Arm 4 — `grok-long` (60,000 steps, train_frac = 0.4).** The
+pilot's wd = 0.1 arm extended 2× past its budget: its first 30,000
+steps are bit-identical to the recorded `grok-wd01` trajectory
+(verified by diff — a free cross-run determinism check on the real
+config), then continues to 60,000.
+
+| step | train loss | train acc | val loss | val acc |
+|-----:|-----------:|----------:|---------:|--------:|
+| 30000 | 0.010 | 1.000 | 2.282 | 0.452 |
+| 32500 | 0.008 | 1.000 | 2.211 | 0.464 |
+| 37500 | 0.063 | 0.996 | 1.918 | 0.519 |
+| 40000 | 0.007 | 1.000 | 1.172 | 0.687 |
+| 42500 | 0.004 | 1.000 | 0.449 | 0.903 |
+| 45000 | 0.004 | 1.000 | 0.040 | 0.994 |
+| 50000 | 0.003 | 1.000 | 0.016 | 0.999 |
+| 60000 | 0.003 | 1.000 | 0.004 | 1.000 |
+
+**The transition fired.** Training loss flat at ~0.007 and train
+accuracy 100% since step 1750, validation parked at 41-48% for
+28,000 steps — then the S-curve: 51.9% at 37,500, 68.7% at 40,000,
+84.5% at 41,500, **90.3% at 42,500** (the ≥ 90% crossing), 99% by
+44,000, 100% at run's end (val loss 2.18 → 0.004 through the same
+window). This is the canonical memorize-then-generalize phenomenon of
+Power et al. — abrupt, late, on top of a training loss that has been
+flat for tens of thousands of steps — and every point of it is
+bit-replayable from the config line. One formality still separates it
+from the analyzer's *strict* signature (memorization must occur while
+val < 20%): in this rig validation crossed 39% during memorization
+itself, inside one 250-step eval interval, so the strict flag reads
+"not observed" even though the transition itself is unambiguous. At
+the pilot's 30k horizon the arm sat at 45.2% val accuracy, val loss
+still falling — the round-2 answer is that the transition was simply
+~12,500 steps past the budget.
+
+The weight decay was load-bearing: arm 1 (wd = 0.01) sat on a ~4.5
+val loss that was *rising*, not falling, for its last 25,000 steps —
+that trajectory was not "transition, later"; it was parked. The
+10×-decay arm was already inside the grokking regime at 30k; it just
+needed the extra 30,000 steps to arrive.
+
+## The verdict after two rounds
+
+Two rounds, four arms, one transition — and the levers are now
+recorded facts rather than literature priors:
+
+- **More steps is the lever** (for wd = 0.1): doubling the budget
+  moved the arm from a 45% plateau to 100% validation, with the
+  transition centered at steps 37,500-42,500.
+- **Lower train fraction is not** — at this batch size (B = 64) and
+  budget, frac = 0.3 memorized *earlier* and plateaued *lower* (~31%
+  vs ~42%). The lever the literature reports operates in the
+  full-batch regime, not the small-minibatch one this rig ran.
+- The strict 20%-window signature has still never fired in this rig;
+  the 250-step eval interval is too coarse to catch a sub-20%
+  validation state during this model's fast memorization. The
+  *substance* of grokking — abrupt late generalization on a flat
+  train loss — is now a recorded artifact either way.
+
+The next recorded follow-ups write themselves. The batch regime is the
+one structural difference left vs Power et al.: full-batch steps
+(the whole 3,763-pair split per step, no minibatch noise) — at this
+rig's measured ~256 pairs/s that is ~15 s/step, so the honest version
+is a smaller-p dataset where full batches fit the laptop budget, or a
+batch-size sweep (64 → 512 → full) at fixed wall-clock to see the
+transition step move. And the checkpoint stream through the transition
+(every 500 steps, 37.5k-45k) is now exactly the fossil record the
+[dashi trains, tempura inspects](the-loop/) loop calls for: the
+moment the generalizing solution forms, frozen every 500 steps, ready
+for circuit-level inspection of what replaced the no-carry partial.
 
 ## What the deterministic record buys
 
 Whatever the verdict, the artifact is the same: a chronology whose every
-point replays bit-for-bit from `results/grok-pilot.csv`'s recorded config
-line, plus a dense checkpoint stream (every 500 steps) through the whole
-transition. That is the [fossil
+point replays bit-for-bit from its recorded config line
+(`results/grok-pilot.csv`, `grok-wd01.csv`, `grok-tf03.csv`,
+`grok-long.csv`), plus a dense checkpoint stream (every 500 steps)
+through the whole transition. That is the [fossil
 record](reproducible-formation/) the program calls for at the one moment
 worth fossilizing: a phase transition. Because the run is deterministic:
 
