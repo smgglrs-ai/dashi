@@ -437,6 +437,19 @@ TLC-clean at N=2/3 with non-vacuity gates)
   W&B) offloads but never prunes-and-rebuilds — regenerability is the
   dashi-specific mechanism. Rebuild economics come from the capacity
   planner's calibrated numbers (which chunks are cheap to prune).
+  BOM DISCIPLINE (2026-12-22): the full hardware+software BOM (CPU
+  model + FEATURE SET, glibc build, kernel, rustc, Cargo.lock, tp-ring
+  commit; GPU: driver/CUDA/sm-arch/JIT versions; verification tool
+  versions; dataset hash) is emitted BY THE DRIVER AT LAUNCH into the
+  run manifest — never reconstructed afterward; the MODEL CARD carries
+  only the identity hash + class fingerprint + a ledger pointer. The
+  FINGERPRINT CANARY (fixed libm+kernel battery, hashed) is the
+  store's first component: the BOM is the debuggable claim, the
+  fingerprint is the empirical test of host-class equivalence. In
+  dashi the BOM is FUNCTIONAL, not documentary — an incomplete
+  manifest fails the replay gate, so completeness self-enforces.
+  Inputs must be retrievable, not just hashed (retrieval paths or
+  archives in the ledger).
 
 ## Environment notes
 
