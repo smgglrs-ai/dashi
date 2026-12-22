@@ -1,0 +1,3 @@
+Running as unit: run-p1923039-i1933822.scope; invocation ID: 3f7fc9d42b4c458482f6b17a9c032cd4
+det-gate: 2 x 300 steps in 253.7s
+det-gate: PASS (300 step losses + 3 eval records bit-identical, CSV equal)

@@ -30,3 +30,7 @@ at a scale where every hypothesis is affordable.
 - [The trajectory store](trajectory-store/) — DSHK v2 (bit-identical
   resume), the host-class fingerprint, and the BOM manifests that make
   provenance functional rather than documentary.
+- [A MatMul-free model in dashi](matmul-free/) — TinyMLM: the MLGRU
+  token mixer + ternary FFN (arXiv:2406.02528), the architecture that
+  makes the weight path integer-decidable — and the rung-0 control
+  experiment on mod-97.

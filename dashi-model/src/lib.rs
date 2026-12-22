@@ -17,7 +17,9 @@
 
 pub mod checkpoint;
 pub mod chronology;
+pub mod lm;
 pub mod manifest;
 pub mod param_store;
 pub mod tiny;
+pub mod tinymlm;
 pub mod train;

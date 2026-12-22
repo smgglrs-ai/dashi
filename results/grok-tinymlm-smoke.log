@@ -1,0 +1,21 @@
+[start] p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=3000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tinymlm
+[eval      0] train_loss=4.631209 train_acc=0.0110 val_loss=4.638121 val_acc=0.0100 (+21.3s)
+[eval    250] train_loss=4.578335 train_acc=0.0130 val_loss=4.600224 val_acc=0.0087 (+94.0s)
+[checkpoint    500] results/grok-tinymlm-smoke-checkpoints/step-000500.bin
+[eval    500] train_loss=4.578593 train_acc=0.0115 val_loss=4.600644 val_acc=0.0097 (+100.1s)
+[eval    750] train_loss=4.577799 train_acc=0.0135 val_loss=4.594581 val_acc=0.0083 (+97.9s)
+[checkpoint   1000] results/grok-tinymlm-smoke-checkpoints/step-001000.bin
+[eval   1000] train_loss=4.576445 train_acc=0.0090 val_loss=4.595546 val_acc=0.0110 (+96.5s)
+[eval   1250] train_loss=4.579269 train_acc=0.0120 val_loss=4.598503 val_acc=0.0090 (+101.5s)
+[checkpoint   1500] results/grok-tinymlm-smoke-checkpoints/step-001500.bin
+[eval   1500] train_loss=4.576459 train_acc=0.0125 val_loss=4.600524 val_acc=0.0087 (+112.7s)
+[eval   1750] train_loss=4.574061 train_acc=0.0110 val_loss=4.593666 val_acc=0.0090 (+132.9s)
+[checkpoint   2000] results/grok-tinymlm-smoke-checkpoints/step-002000.bin
+[eval   2000] train_loss=4.577538 train_acc=0.0110 val_loss=4.598097 val_acc=0.0083 (+116.9s)
+[eval   2250] train_loss=4.575462 train_acc=0.0115 val_loss=4.596493 val_acc=0.0093 (+101.3s)
+[checkpoint   2500] results/grok-tinymlm-smoke-checkpoints/step-002500.bin
+[eval   2500] train_loss=4.577308 train_acc=0.0125 val_loss=4.604483 val_acc=0.0100 (+102.0s)
+[eval   2750] train_loss=4.575290 train_acc=0.0110 val_loss=4.593521 val_acc=0.0100 (+121.1s)
+[checkpoint   3000] results/grok-tinymlm-smoke-checkpoints/step-003000.bin
+[eval   3000] train_loss=4.575593 train_acc=0.0120 val_loss=4.599282 val_acc=0.0083 (+157.0s)
+[done] wall 0h22m35s

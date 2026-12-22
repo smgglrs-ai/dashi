@@ -2,15 +2,24 @@
 //!
 //! `out = silu(g) ⊙ u` with `silu(z) = z·σ(z)`. σ and silu are each defined
 //! ONCE (the helpers below); forward and backward share them, so the op
-//! sequence can never diverge between the two passes.
+//! sequence can never diverge between the two passes. The helpers are
+//! public: [`mlgru`](crate::mlgru) shares them (same single-definition
+//! discipline across the crate).
 
-fn sigmoid_f32(z: f32) -> f32 {
+pub fn sigmoid_f32(z: f32) -> f32 {
     1.0 / (1.0 + (-z).exp())
 }
 
-fn silu_f32(z: f32) -> f32 {
+pub fn silu_f32(z: f32) -> f32 {
     let s = sigmoid_f32(z);
     z * s
+}
+
+/// `silu'(z) = s·(1 + z·(1−s))`, `s = σ(z)` — the one definition the GLU
+/// and MLGRU backwards share.
+pub fn silu_prime_f32(z: f32) -> f32 {
+    let s = sigmoid_f32(z);
+    s * (1.0 + z * (1.0 - s))
 }
 
 /// `out[i] = silu(g[i]) · u[i]`. Panics on length mismatch.
@@ -38,8 +47,7 @@ pub fn silu_glu_backward(
     assert_eq!(g.len(), d_g.len(), "g.len {} != d_g.len {}", g.len(), d_g.len());
     assert_eq!(g.len(), d_u.len(), "g.len {} != d_u.len {}", g.len(), d_u.len());
     for i in 0..g.len() {
-        let s = sigmoid_f32(g[i]);
-        let silu_prime = s * (1.0 + g[i] * (1.0 - s));
+        let silu_prime = silu_prime_f32(g[i]);
         d_g[i] = d_out[i] * u[i] * silu_prime;
         d_u[i] = d_out[i] * silu_f32(g[i]);
     }
