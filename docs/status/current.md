@@ -1,6 +1,8 @@
 # dashi status — current
 
-Last updated: 2026-12-22 (feat/grok2: grokking round 2 — THE TRANSITION
+Last updated: 2026-12-22 (feat/verus2: Verus round 2 — the backward-pass
+shape algebra + view_by_name closed unbounded, 139 proofs total;
+feat/grok2: grokking round 2 — THE TRANSITION
 FIRED at 42.5k steps in the 60k-step arm; feat/grok: the grokking pilot
 — first science experiment, two recorded arms; feat/corpus:
 experiment-capture layer; feat/tla: DpStep TLA+ model, safety + liveness
@@ -8,12 +10,13 @@ TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Verified state
 
-- **Verus layer** (feat/verus, 2026-12-22): `verus-verified/` — the
-  unbounded deductive tier, mirroring tempura's discipline (standalone
-  crate, own rust-toolchain 1.96.0, NOT a workspace member). 4 modules,
-  **76 proof obligations, all verified** (`scripts/run-verus.sh`, ~3 s
-  on the laptop, capped under systemd-run MemoryMax=16G — VERUS IS
-  LAPTOP-LEGAL, the Kani/cbmc ban does not apply):
+- **Verus layer** (feat/verus 2026-12-22; **round 2 = feat/verus2**):
+  `verus-verified/` — the unbounded deductive tier, mirroring tempura's
+  discipline (standalone crate, own rust-toolchain 1.96.0, NOT a
+  workspace member). 6 modules, **139 proof obligations, all verified**
+  (`scripts/run-verus.sh`, ~9 s on the laptop, capped under systemd-run
+  MemoryMax=16G — VERUS IS LAPTOP-LEGAL, the Kani/cbmc ban does not
+  apply; round 1 = 76, round 2 adds 63, zero round-1 specs weakened):
   - `splitmix64.rs` (41 proofs): `next_u64` totality/determinism (the
     spec IS the golden-gamma add + mix); `doc_rank < world` for every
     world ≥ 1 + the world==1 case; THE PARTITION PROPERTY (shard
@@ -45,18 +48,50 @@ TLC-clean at N=2/3 with non-vacuity gates)
     manifest index. The manifest is modeled as Seq::new over a
     recursive `entry_at` accessor (NOT push/add — the sequence axioms
     fight back; the Seq::new form needs no axiom chaining).
+  - **`backward_shapes.rs` (50, round 2 — round 1's recorded gap
+    CLOSED)**: the backward-pass SHAPE ALGEBRA for every dashi-kernels
+    kernel, FOR ALL SHAPES (not Kani's fixed instances): bounds of
+    every index expression in forward+backward (matmul a/b/out/d_a/d_b,
+    linear, embedding's scatter `ids[t]*d+e < vocab*d` given
+    `ids[t] < vocab` incl. the u32-cast note, rmsnorm, softmax_ce,
+    silu_glu); COVERAGE (the row-major map (i,l) ↦ i*k+l is SURJECTIVE
+    onto the extent — every adjoint element written, div/mod
+    witnesses); INJECTIVITY (no cell written twice — via
+    lemma_fundamental_div_mod_converse_div); the extents-determined
+    theorems (d_a takes a's [m,k], d_b b's [k,n], d_x the input width,
+    d_table vocab*d, dq/dk/dv the [t,d]); and the ATTENTION strided
+    core: `attention_extent` models assert_extent, one row-bound lemma
+    powers every access, causal j ≤ i < t keeps probs/dp/ds in t slots,
+    single-head extent == t*d, multi-head composition (every head's
+    extent fits the flat t·H·hd buffer + per-row disjoint slices).
+    Lesson recorded in-module: var×var inequalities need explicit
+    `by (nonlinear_arith)` asserts (NOT closed by default arithmetic),
+    and mul commutativity must be fed to div_mod lemmas whose
+    preconditions spell b*c vs the goal's c*b.
+  - **`view_by_name.rs` (13, round 2 — the second recorded gap
+    CLOSED)**: the name-lookup INDEX arithmetic for ALL manifests
+    (Kani's mirror is a fixed 3-entry manifest): present ⇒ index_of
+    in-bounds + carries the key + FIRST match (position() semantics);
+    keys_distinct (from_specs's duplicate-name assert, modeled) ⇒ the
+    returned index is the UNIQUE match; absent ⇒ exactly -1 (the panic
+    arm never a stale index); the view_by_name == view_at composition
+    in bounds + same bytes; offset_of strictly inside the flat vector
+    (needs from_specs's len>0 assert — carried as a documented
+    precondition). HONEST GAP: string CONTENT reasoning stays abstract
+    (names → ghost keys; the name↔key correspondence is the tier
+    boundary, Kani-tested where it bites).
   - DRIFT DETECTION in `scripts/run-verus.sh` (tempura's contract):
     two-directional struct-field check (model field missing from source
     = drift; source INTEGER field missing from model = drift — floats/
     strings/references exempt by tier, documented abstractions on an
     EXPLICIT allowlist: ParamEntry.shape today) + load-bearing
-    function-name check; FAILS the run before verification on any
-    drift (demonstrated: injected field → exit 1 naming the struct).
-  - Recorded gap (honest): the backward-pass SHAPE ALGEBRA (matmul/
-    attention adjoint extents) is still Kani-only — the next Verus
-    round, mirroring tempura's matmul.rs/attention.rs. Also Kani-only:
-    `view_by_name` (string-indexed lookup).
-  - Article: docs/content/docs/verification/verus.md (weight 30).
+    function-name check (round 2 adds ALL modeled kernels + the lookup
+    path + the Linear/NamedStore struct pairs; the Kani-harness INFO
+    scan now covers dashi-kernels); FAILS the run before verification
+    on any drift (demonstrated round 2: an injected model field AND an
+    injected source integer field both → exit 1 naming the struct).
+  - Article: docs/content/docs/verification/verus.md (weight 30,
+    round-2 sections added).
 - **dashi-kernel-api**: `Optimizer`, `GradientCombine`, `TrainableLayer`,
   `VerifiedOptimizer` contracts (traits only, zero impls — the tempura
   kernel-api discipline).
@@ -318,9 +353,11 @@ TLC-clean at N=2/3 with non-vacuity gates)
   three broken companions; see the Verified state entry.
 - ~~Verus modules (optimizer invariants, shape algebra) + drift detection,
   mirroring tempura's verus-verified/ discipline.~~ CLOSED on feat/verus
-  (2026-12-22) — see the Verified state entry. STILL OPEN as the next
-  round: the backward-pass shape algebra (matmul/attention adjoint
-  extents) — currently Kani-only.
+  (2026-12-22) — see the Verified state entry. The round-1 recorded
+  follow-up — the backward-pass shape algebra (matmul/attention adjoint
+  extents) + view_by_name — CLOSED on feat/verus2 (2026-12-22):
+  `backward_shapes.rs` (50 proofs) + `view_by_name.rs` (13), 139 total,
+  all verified; see the Verified state entry.
 - GPU path on the GB10s: **cutile JIT probe COMPLETE — GO (2026-12-22,
   gx10-a772, all isolated)**. Evidence chain: nvcc 13.5 sm_121 device smoke
   PASS (GB10 reports sm=12.1; tileiras ships in the toolkit); cold-cache

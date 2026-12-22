@@ -60,9 +60,11 @@ echo "Verus proofs:    $VERUS_COUNT"
 # Kani harnesses (integer-tier crates) without a named Verus counterpart.
 # INFO, not a failure: the float-tier backwards kernels in dashi-kernels
 # are proptest-gated by design; only the integer-tier harnesses need a
-# Verus mirror, and the batcher/adamw/param_store ones have theirs.
+# Verus mirror, and the batcher/adamw/param_store/kernels-shape-algebra
+# ones have theirs (each module header names its Kani mirrors).
 KANI_NAMES=$(grep -rn '#\[kani::proof\]' --include='*.rs' -A3 \
     "$PROJECT_ROOT"/dashi-data "$PROJECT_ROOT"/dashi-opt "$PROJECT_ROOT"/dashi-model \
+    "$PROJECT_ROOT"/dashi-kernels \
     2>/dev/null | grep 'fn ' | grep -oP 'fn \w+' | sed 's/^fn //' | sort -u)
 
 VERUS_TEXT=$(cat "$VERUS_CRATE"/src/*.rs 2>/dev/null)
@@ -164,6 +166,21 @@ check_struct_fields "ParamEntry" "ParamEntry" \
     "$VERUS_CRATE/src/param_store.rs" \
     "shape"
 
+# Round 2: the kernels' TrainableLayer shape fields (dashi-kernels
+# linear.rs `Linear { m, k, w }` -- w is float-tier, dropped like every
+# float buffer; rmsnorm_block's RmsNormBlock carries ONLY the float w +
+# eps, so it has no integer-tier fields to model and no check here).
+check_struct_fields "Linear" "Linear" \
+    "$PROJECT_ROOT/dashi-kernels/src/linear.rs" \
+    "$VERUS_CRATE/src/backward_shapes.rs"
+
+# Round 2: the name-lookup face of ParamStore (data/manifest are the
+# structural fields; manifest entries carry the ghost key -- the
+# documented string abstraction in view_by_name.rs's header).
+check_struct_fields "ParamStore" "NamedStore" \
+    "$PROJECT_ROOT/dashi-model/src/param_store.rs" \
+    "$VERUS_CRATE/src/view_by_name.rs"
+
 # ---- Function-name drift ----------------------------------------------------
 echo ""
 echo "=== Function Name Drift Detection ==="
@@ -190,6 +207,36 @@ check_fn_exists "from_specs" "$VERUS_CRATE/src/param_store.rs"
 check_fn_exists "view_at" "$VERUS_CRATE/src/param_store.rs"
 check_fn_exists "view_mut_at" "$VERUS_CRATE/src/param_store.rs"
 
+# Round 2: every modeled kernel's load-bearing name must appear in the
+# backward_shapes model (proof fns are named after their source fns).
+check_fn_exists "matmul_f32" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "matmul_backward_f32" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "linear_forward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "linear_backward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "embedding_forward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "embedding_backward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "rmsnorm_forward_f32" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "rmsnorm_backward_f32" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "softmax_ce_forward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "softmax_ce_backward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "silu_glu_forward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "silu_glu_backward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "attention_head" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "attention_forward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "attention_backward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "attention_core_forward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "attention_core_backward" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "causal_row_probs" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "assert_extent" "$VERUS_CRATE/src/backward_shapes.rs"
+check_fn_exists "linear_wf" "$VERUS_CRATE/src/backward_shapes.rs"
+
+# Round 2: the name-lookup path.
+check_fn_exists "index_of" "$VERUS_CRATE/src/view_by_name.rs"
+check_fn_exists "view_by_name" "$VERUS_CRATE/src/view_by_name.rs"
+check_fn_exists "offset_of" "$VERUS_CRATE/src/view_by_name.rs"
+check_fn_exists "view_mut" "$VERUS_CRATE/src/view_by_name.rs"
+check_fn_exists "keys_distinct" "$VERUS_CRATE/src/view_by_name.rs"
+
 if [ "$DRIFT_ERRORS" -gt 0 ]; then
     echo ""
     echo "DRIFT DETECTED: $DRIFT_ERRORS issue(s) -- fix the Verus model or re-sync with the source."
@@ -207,6 +254,8 @@ MODULES=(
     batcher
     adamw
     param_store
+    backward_shapes
+    view_by_name
 )
 
 TOTAL_VERIFIED=0
