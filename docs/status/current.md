@@ -475,6 +475,41 @@ TLC-clean at N=2/3 with non-vacuity gates)
   negative result is the standing caution), never a silent host
   property. The capacity planner's per-class calibration makes host
   assignment rational.
+- **SCALE LADDER (post-inspection roadmap, 2026-12-22 — estimates are
+  HAND-COMPUTED with wide error bars; the capacity planner replaces
+  them with measured numbers FIRST)**. The model family: **Ternary MLM**
+  (arXiv:2406.02528 — MLGRU recurrent token mixer + ternary {-1,0,+1}
+  FFN, BitNet-style QAT with latent weights + STE): the
+  maximal-verification architecture — ternary weight path is
+  integer-decidable (Kani's showcase class), the element-wise
+  recurrence pins fewer reduction orders and has no KV cache, the
+  discrete weight space makes interpretability combinatorial-exact,
+  and the memory claims (61% train / >10x inference) are exactly what
+  a provable cost model should certify. THE LADDER: (0) TinyMLM at
+  science scale vs TinyModel on mod-97 — does a recurrent token mixer
+  grok, and where? (1) 100M × 20B tokens ≈ 1.2e19 FLOPs ≈ 1-3 days
+  fleet; (2) 370M × 30B ≈ 6.7e19 ≈ 1-3 weeks — the FLAGSHIP: the
+  largest bit-deterministic, fully-provenanced ternary model ever
+  trained, the program's scale-transfer test; (3) 1B × 50B ≈ 3e20 ≈
+  campaign-scale (1-3 months). Fleet ceiling ≈ 150-250 TFLOPS
+  sustained (5090 ~100-150 + 3× GB10 at a guessed 20-40% of their
+  ~60-125 peak under greenfield cutile kernels — MEASURE before
+  trusting any rung's wall-time). THE CHAT-USABLE CLIFF is ~2 OOM
+  beyond the fleet: 1.5-3B ternary × ≥1T tokens ≈ 9e21-3.6e22 FLOPs ≈
+  ~5 fleet-years, or roughly $0.5-1M rented — recorded as the
+  explicit NON-GOAL (rental remains the path if ever wanted;
+  provenance just pins the rented host class). DATA: a faithful
+  100-500B-token slice of Granite's disclosed mixture (FineWeb/
+  Dolma-class sources, public tokenizer), ~1-1.5 TB on fishtank
+  /data — the GB10s (78 GB free) STREAM shards, never store them.
+  THE LOOP: dashi exports GGUF in a tempura-supported ternary format
+  (TQ1_0/TQ2_0/I2S) and tempura SERVES the artifact — dashi trains,
+  tempura inspects + serves, both prove it; quality gates via
+  tempura's ppl tooling. DEPENDENCY ORDER: capacity planner →
+  deterministic GPU kernel stack (the long pole: MLGRU + ternary
+  fwd/bwd in the cutile DSL with hand-pinned reduction orders,
+  tempura's deterministic-GPU discipline transferred — months) →
+  data pipeline → rung 1.
 
 ## Environment notes
 
