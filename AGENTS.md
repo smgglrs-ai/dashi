@@ -213,6 +213,19 @@ curriculum in the same commit that adds a capability an article covers.
   class (glibc libm differences make cross-host bit-comparisons
   meaningless); replays run on the recording host class; cross-host
   comparisons use measured tolerance bands, never bit-equality.
+- **Storage budget (2026-12-22)**: the durable record is the committed
+  CSVs/logs/configs (KBs) + git (~6 MB) — everything large is
+  REGENERABLE (target/, toolchains, checkpoint streams are bit-replay
+  derivable on the recording host). Budgets: laptop dashi ≤ 5 GB
+  (worktrees pruned after merge; target/ dirs are reclaimable any
+  time); checkpoint streams — keep at most the latest 2 per experiment
+  family on the recording host, older streams are deleted (regenerable
+  by design); remote hosts — dashi-attributable ≤ 10 GB per node,
+  prune clones/toolchains after each verification window (rebuild from
+  bundles), logs stay (tiny). **The GB10s are disk-tight (a772: 91%
+  full)** — treat them as the most budget-constrained host; never stage
+  anything in /tmp there beyond small scripts; model weights for future
+  GPU work go to fishtank /data/models, never a GB10 home dir.
 - The GB10s (gx10-9b99/a772/d33b.local) have no GitHub access — sync via
   git bundles over ssh (the established tempura workflow). NEVER stage
   multi-GB files in `/tmp` (tmpfs = RAM, it OOMs hosts).
