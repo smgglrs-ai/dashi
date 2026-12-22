@@ -106,6 +106,17 @@ name = "dashi-data"
 version = "0.1.0"
 
 [[package]]
+name = "dashi-exp"
+version = "0.1.0"
+dependencies = [
+ "dashi-data",
+ "dashi-kernel-api",
+ "dashi-model",
+ "dashi-opt",
+ "dashi-train",
+]
+
+[[package]]
 name = "dashi-kernel-api"
 version = "0.1.0"
 

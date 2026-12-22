@@ -56,6 +56,13 @@ dashi-model/        the first end-to-end model: flat ParamStore (one
                     train loop over dp_step; gates: smoke (2.79 → 0.0016),
                     bit-determinism every step, end-to-end FD wiring check;
                     2 staged Kani harnesses (manifest slicing)
+dashi-exp/          the science experiments (binary + lib): grokking on
+                    modular arithmetic (Power et al. 2022 class) —
+                    deterministic dataset/split/batch (pure functions of
+                    recorded seeds), mini-batch training through dp_step,
+                    eval chronology as CSV + checkpoint stream, smoke /
+                    det-gate / run subcommands; results/ holds the
+                    recorded pilots (checkpoints git-ignored)
 tla/                TLC models (the DP step protocol — queued)
 docs/               Zola site (adidoks theme, git submodule) with the full
                     teaching curriculum — deployed by
