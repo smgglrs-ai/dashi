@@ -501,6 +501,7 @@ mod tests {
             steps: 30,
             eval_every: 10,
             checkpoint_every: 10,
+            resume_every: 10,
             eval_train_pairs: 20,
             eval_val_pairs: 20,
             d_model: 16,
@@ -666,7 +667,7 @@ mod tests {
         let cfg = small_cfg();
         let mut out = Some(RunOutput::create(&stem, &cfg).unwrap());
         run(&cfg, &mut out);
-        let ckpt_dir = dir.join("run-checkpoints");
+        let ckpt_dir = out.as_ref().unwrap().store_dir();
         assert!(ckpt_dir.is_dir());
 
         let plan = FourierPlan {

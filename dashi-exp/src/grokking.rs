@@ -11,6 +11,19 @@
 //! Two runs with the same config produce bit-identical chronologies —
 //! gated by the `det-gate` subcommand and a unit test.
 //!
+//! The recorded stream is DSHK v2 (the `train_with_capture` machinery):
+//! the append-only `chronology.dshl` sidecar (one record per step, the
+//! same losses the run reports), dense model-only `step-<n>.dshk` every
+//! `checkpoint_every`, sparse resume-grade `resume-<n>.dshk` (AdamW
+//! moments as exact bits) every `resume_every`, and the BOM manifest at
+//! launch. Resume ([`start_resumed`]/[`run_resumed`]) is bit-identical to
+//! an uninterrupted run — the batch schedule is a pure function of the
+//! step, so a mid-run resume lands on exactly the same batches — and a
+//! resume under a MODIFIED config is the step-N BRANCH primitive
+//! ([`crate::branch`]). The pre-v2 minimal `.bin` stream (the recorded
+//! grok-long fossil and the fishtank arms) still loads through the
+//! inspection harness's magic-dispatching [`crate::inspect::StreamCheckpoint`].
+//!
 //! The mix function re-declares dashi-data's (private there) SplitMix64
 //! finalizer so the split can be a pure integer function of the pair id
 //! without growing dashi-data's public surface for one experiment.
@@ -21,11 +34,18 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dashi_data::SplitMix64;
+use dashi_model::checkpoint::{
+    read_range, Checkpoint, CheckpointSchedule, ChronologyError, ChronologyLog, ChronRef,
+    LoadedCheckpoint,
+};
+use dashi_model::chronology::StepRecord;
 use dashi_model::lm::Lm;
 use dashi_model::tiny::{TinyConfig, TinyModel};
 use dashi_model::tinymlm::{TinyMLM, TinyMLMConfig};
 use dashi_opt::{AdamW, LrSchedule};
 use dashi_train::{dp_step, LocalCombine};
+
+use crate::branch::ParentProvenance;
 
 /// The standard prime (Power et al. 2022).
 pub const P: u32 = 97;
@@ -128,6 +148,11 @@ pub struct GrokConfig {
     pub steps: usize,
     pub eval_every: usize,
     pub checkpoint_every: usize,
+    /// Resume-grade checkpoints (with the AdamW moments) every this many
+    /// completed steps — the step-N branch/resume points. Default 5000;
+    /// recorded in the config line only when non-default (the one_line
+    /// trick — recorded CSVs' headers keep matching).
+    pub resume_every: usize,
     pub eval_train_pairs: usize,
     pub eval_val_pairs: usize,
     pub d_model: usize,
@@ -158,6 +183,7 @@ impl Default for GrokConfig {
             steps: 30_000,
             eval_every: 250,
             checkpoint_every: 500,
+            resume_every: 5_000,
             eval_train_pairs: 2000,
             eval_val_pairs: 3000,
             d_model: 128,
@@ -207,6 +233,30 @@ impl GrokConfig {
         match self.model {
             ModelKind::Tiny => Box::new(TinyModel::new(self.tiny_config())),
             ModelKind::TinyMLM => Box::new(TinyMLM::new(self.tinymlm_config())),
+        }
+    }
+
+    /// Rebuild the model from a recorded parameter vector (the
+    /// resume/branch path). Errors — never panics — when the vector's
+    /// length disagrees with the config's manifest: a branch may change
+    /// optimizer hyperparameters freely, but not the model SHAPE (the
+    /// param vector is manifest-addressed; a shape change would silently
+    /// scramble it).
+    pub fn build_model_from(&self, params: Vec<f32>) -> Result<Box<dyn Lm>, String> {
+        let want = self.build_model().param_count();
+        if params.len() != want {
+            return Err(format!(
+                "the checkpoint carries {} parameters, this config's model wants {} — a \
+                 branch may not change model shape",
+                params.len(),
+                want
+            ));
+        }
+        match self.model {
+            ModelKind::Tiny => Ok(Box::new(TinyModel::from_params(self.tiny_config(), params))),
+            ModelKind::TinyMLM => {
+                Ok(Box::new(TinyMLM::from_params(self.tinymlm_config(), params)))
+            }
         }
     }
 
@@ -272,6 +322,12 @@ impl GrokConfig {
                 SchedKind::Halving => s.push_str(&format!(" halve_every={}", self.halve_every)),
                 SchedKind::Constant => {}
             }
+        }
+        // appended ONLY for a non-default resume interval (the same trick):
+        // the default arm's line stays byte-identical to the recorded
+        // configs.
+        if self.resume_every != 5000 {
+            s.push_str(&format!(" resume_every={}", self.resume_every));
         }
         s
     }
@@ -465,8 +521,9 @@ pub struct RunResult {
 /// The training loop: mini-batch gradient accumulation (fixed draw order,
 /// element-ascending adds, `d_loss = 1/B` per pair) into ONE `dp_step`
 /// per step. Evaluation every `eval_every` steps on fixed deterministic
-/// subsamples; checkpoints every `checkpoint_every` steps when a sink is
-/// attached. `out = None` is the silent mode used by the determinism gate.
+/// subsamples; the v2 store (sidecar record + dense/resume checkpoints)
+/// is written per schedule when a sink is attached. `out = None` is the
+/// silent mode used by the determinism gate.
 pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
     let data = GrokData::new(cfg);
     assert!(
@@ -475,7 +532,7 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
         data.train_pairs.len(),
         cfg.batch
     );
-    let mut model = cfg.build_model();
+    let model = cfg.build_model();
     let n_params = model.param_count();
     let mut opt = AdamW::with_schedule(
         n_params,
@@ -485,19 +542,113 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
         cfg.eps,
         cfg.weight_decay,
     );
+    run_loop(cfg, &data, 0, model, &mut opt, out)
+}
+
+/// A loaded resume point: the model rebuilt from a `resume-<n>.dshk`
+/// checkpoint's parameters and the optimizer rebuilt from its moments —
+/// everything a continuation segment needs, nothing it doesn't.
+pub struct SegmentStart {
+    pub step: u64,
+    pub model: Box<dyn Lm>,
+    pub opt: AdamW,
+}
+
+/// Load a resume-grade checkpoint and rebuild `(model, optimizer)` under
+/// `cfg`. Errors — never panics — on non-v2 files, model-only files, a
+/// config whose model shape disagrees with the recorded parameters, and a
+/// target `steps` that does not move past the resume point.
+///
+/// The segment's TRAINING hyperparameters come from `cfg` — that IS the
+/// branch semantics: a pure resume passes the parent's config (every
+/// recorded bit), a branch passes the delta-applied config.
+pub fn start_resumed(cfg: &GrokConfig, resume_path: &Path) -> Result<SegmentStart, String> {
+    let bytes = fs::read(resume_path).map_err(|e| format!("read {}: {e}", resume_path.display()))?;
+    let ck = match Checkpoint::from_bytes(&bytes)
+        .map_err(|e| format!("parse {}: {e}", resume_path.display()))? {
+        LoadedCheckpoint::V2(ck) => ck,
+        LoadedCheckpoint::V1(_) => {
+            return Err(format!(
+                "{} is a v1 checkpoint — resume needs a v2 resume-<n>.dshk with the moments",
+                resume_path.display()
+            ))
+        }
+    };
+    let opt_state = ck.opt.ok_or_else(|| {
+        format!(
+            "{} is model-only — resume needs a resume-<n>.dshk with the AdamW moments",
+            resume_path.display()
+        )
+    })?;
+    if cfg.steps as u64 <= ck.step {
+        return Err(format!(
+            "config steps {} must exceed the resume step {} — a segment continues, it \
+             cannot stand still",
+            cfg.steps,
+            ck.step
+        ));
+    }
+    let model = cfg.build_model_from(ck.params)?;
+    let opt = AdamW::from_state_with_schedule(
+        opt_state,
+        cfg.lr_schedule(),
+        cfg.beta1,
+        cfg.beta2,
+        cfg.eps,
+        cfg.weight_decay,
+    );
+    Ok(SegmentStart { step: ck.step, model, opt })
+}
+
+/// Continue a run from a loaded resume point to `cfg.steps` — the same
+/// per-step semantics as [`run`] (the batch at step `s` is a pure function
+/// of `(s, batch_seed)`, so the resumed segment lands on exactly the
+/// batches the uninterrupted run trained on; resume is BIT-IDENTICAL when
+/// the config matches the parent, gated). The segment appends to the
+/// run's own sidecar, which `RunOutput::create_segment` seeded with the
+/// parent's records.
+pub fn run_resumed(cfg: &GrokConfig, start: SegmentStart, out: &mut Option<RunOutput>) -> RunResult {
+    let data = GrokData::new(cfg);
+    assert!(
+        data.train_pairs.len() >= cfg.batch,
+        "train split {} smaller than batch {}",
+        data.train_pairs.len(),
+        cfg.batch
+    );
+    let mut opt = start.opt;
+    run_loop(cfg, &data, start.step, start.model, &mut opt, out)
+}
+
+/// The shared per-step body of [`run`] and [`run_resumed`]: eval → train →
+/// record. For a fresh run (`start_step == 0`) the eval schedule is
+/// exactly the historical one (eval at step 0 and every `eval_every`,
+/// plus the final step). A resumed segment does NOT re-evaluate the
+/// resume step — the parent's chronology already recorded it — so the
+/// segment's eval records are exactly the uninterrupted run's records for
+/// steps in `(start_step, steps]`.
+fn run_loop(
+    cfg: &GrokConfig,
+    data: &GrokData,
+    start_step: u64,
+    mut model: Box<dyn Lm>,
+    opt: &mut AdamW,
+    out: &mut Option<RunOutput>,
+) -> RunResult {
+    let n_params = model.param_count();
     let mut combine = LocalCombine;
     let mut grad_acc = vec![0.0f32; n_params];
     let train_sample = subsample(&data.train_pairs, cfg.eval_train_pairs);
     let val_sample = subsample(&data.val_pairs, cfg.eval_val_pairs);
 
     let mut records = Vec::new();
-    let mut step_losses = Vec::with_capacity(cfg.steps);
-    for step in 0..=cfg.steps {
-        if step % cfg.eval_every == 0 || step == cfg.steps {
+    let mut step_losses = Vec::with_capacity(cfg.steps - start_step as usize);
+    for step in start_step..=cfg.steps as u64 {
+        let segment_start = step == start_step && start_step > 0;
+        if !segment_start && (step as usize % cfg.eval_every == 0 || step as usize == cfg.steps) {
             let (tl, ta) = eval_subset(&*model, &train_sample, cfg.p);
             let (vl, va) = eval_subset(&*model, &val_sample, cfg.p);
             let rec = EvalRecord {
-                step,
+                step: step as usize,
                 train_loss: tl,
                 train_acc: ta,
                 val_loss: vl,
@@ -508,10 +659,10 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
             }
             records.push(rec);
         }
-        if step == cfg.steps {
+        if step as usize == cfg.steps {
             break;
         }
-        let batch = data.train_batch(step);
+        let batch = data.train_batch(step as usize);
         let d_loss = 1.0 / cfg.batch as f32;
         let mut batch_loss_sum = 0.0f32;
         for &(a, b) in &batch {
@@ -524,16 +675,21 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
         }
         {
             let mut params = model.params_data_mut();
-            dp_step(&mut params, &mut grad_acc, &mut combine, &mut opt).expect("dp_step failed");
+            dp_step(&mut params, &mut grad_acc, &mut combine, opt).expect("dp_step failed");
         }
         for g in grad_acc.iter_mut() {
             *g = 0.0;
         }
-        step_losses.push(batch_loss_sum / cfg.batch as f32);
-        if (step + 1) % cfg.checkpoint_every == 0 {
-            if let Some(o) = out.as_mut() {
-                o.checkpoint(step + 1, model.params_data());
-            }
+        let mean_loss = batch_loss_sum / cfg.batch as f32;
+        step_losses.push(mean_loss);
+        if let Some(o) = out.as_mut() {
+            o.record_step(StepRecord {
+                step,
+                batch_index: step,
+                loss: mean_loss,
+                per_position: Vec::new(),
+            });
+            o.checkpoint(step + 1, model.params_data(), opt);
         }
     }
     let verdict = analyze(&records);
@@ -582,29 +738,84 @@ pub fn parse_records_csv(text: &str) -> Result<Vec<EvalRecord>, String> {
     Ok(records)
 }
 
-/// The on-disk record: chronology CSV + human-readable run log + a
-/// checkpoint stream (raw LE f32 bits with a step/len header — minimal
-/// local saver; the dashi-train checkpoint module does not exist yet).
+/// The on-disk record: chronology CSV + human-readable run log + the
+/// DSHK v2 store — the append-only `chronology.dshl` sidecar (one record
+/// per training step, the same losses the run reports), dense model-only
+/// `step-<n>.dshk` every `checkpoint_every`, and sparse resume-grade
+/// `resume-<n>.dshk` (AdamW moments as exact bits) every `resume_every`,
+/// all under `<stem>-store/run-<seed>/` via the `train_with_capture`
+/// checkpoint machinery (the format and the schedule are
+/// `dashi-model`'s; the grokking harness only feeds them).
+///
+/// The CSV keeps its exact historical format — every recorded CSV's
+/// replay gate must keep passing — so the v2 artifacts are strictly
+/// additive files beside it.
 pub struct RunOutput {
     stem: PathBuf,
+    cfg: GrokConfig,
     csv: BufWriter<fs::File>,
     log: BufWriter<fs::File>,
-    ckpt_dir: PathBuf,
+    sched: CheckpointSchedule,
+    sidecar: ChronologyLog,
     last_flush: std::time::Instant,
 }
 
+fn chronology_io_err(e: ChronologyError) -> io::Error {
+    io::Error::new(io::ErrorKind::Other, e)
+}
+
 impl RunOutput {
+    /// A fresh run's output: BOM manifest at launch (atomically, before
+    /// step 1), a fresh sidecar log, the CSV + run log.
     pub fn create(stem: &Path, cfg: &GrokConfig) -> io::Result<Self> {
-        if let Some(parent) = stem.parent() {
-            fs::create_dir_all(parent)?;
+        Self::create_with(stem, cfg, None)
+    }
+
+    /// A continuation/branch segment's output: the manifest carries the
+    /// parent citation and the delta (see [`crate::branch`]), and the
+    /// sidecar is SEEDED WITH THE PARENT'S records `0..step` — the
+    /// segment's store then holds its FULL trajectory, whose prefix is
+    /// bit-identical to the parent's by determinism (the trajectory-DAG
+    /// stance: the branch is a new root that SHARES the parent's line).
+    /// The recorded fossil streams are read-only: the parent's own files
+    /// are never touched.
+    pub fn create_segment(stem: &Path, cfg: &GrokConfig, parent: &ParentProvenance) -> io::Result<Self> {
+        if cfg.steps as u64 <= parent.step {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "segment steps {} must exceed the parent step {}",
+                    cfg.steps, parent.step
+                ),
+            ));
         }
-        let ckpt_dir = PathBuf::from(format!("{}-checkpoints", stem.to_string_lossy()));
-        fs::create_dir_all(&ckpt_dir)?;
+        Self::create_with(stem, cfg, Some(parent))
+    }
+
+    fn create_with(stem: &Path, cfg: &GrokConfig, parent: Option<&ParentProvenance>) -> io::Result<Self> {
+        if let Some(parent_dir) = stem.parent() {
+            fs::create_dir_all(parent_dir)?;
+        }
+        let store_root = PathBuf::from(format!("{}-store", stem.to_string_lossy()));
+        let sched = CheckpointSchedule::every(cfg.checkpoint_every as u64)
+            .with_resume_every(cfg.resume_every as u64)
+            .with_run_root(&store_root);
+        let sidecar_path = sched.chronology_log_path(cfg.model_seed);
+        // validate the parent's sidecar BEFORE creating anything: a
+        // segment whose parent records cannot be backed is an error, not
+        // a partial artifact
+        let mut prefix = dashi_model::chronology::LossChronology::new();
+        if let Some(p) = parent {
+            prefix = read_range(&p.parent_log, 0, p.step).map_err(chronology_io_err)?;
+        }
+        let mut sidecar = ChronologyLog::create(&sidecar_path).map_err(chronology_io_err)?;
+
         // The BOM manifest, written AT LAUNCH (atomically, before step 1) —
         // the run's provenance record: config identity, dataset hash (the
         // split is a pure function of the config, so the hash pins both),
         // host facts, and the host-class fingerprint the replay gate
-        // tests against.
+        // tests against. A segment's manifest additionally carries the
+        // parent citation — the DAG edge.
         let data = GrokData::new(cfg);
         let mut dbuf = Vec::with_capacity((cfg.p as usize) * (cfg.p as usize) * 8);
         for &(a, b) in data.train_pairs.iter().chain(&data.val_pairs) {
@@ -612,14 +823,31 @@ impl RunOutput {
             dbuf.extend_from_slice(&b.to_le_bytes());
         }
         let one_line = cfg.one_line();
-        let manifest = dashi_model::manifest::RunManifest::new(
-            stem.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "run".into()),
-            None,
+        let tag = stem
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "run".into());
+        let mut manifest = dashi_model::manifest::RunManifest::new(
+            tag.clone(),
+            parent.map(|p| p.step),
         )
-        .payload("kind", "grok")
+        .payload("kind", parent.map(|p| p.kind()).unwrap_or("grok"))
         .payload("config", one_line.clone())
         .payload("dataset_hash", format!("{:#018x}", dashi_data::fingerprint::fnv1a64(&dbuf)))
         .payload("config_hash", format!("{:#018x}", dashi_data::fingerprint::fnv1a64(one_line.as_bytes())));
+        if let Some(p) = parent {
+            manifest = manifest
+                .payload("parent_run", p.run.clone())
+                .payload("parent_step", p.step.to_string())
+                .payload("parent_fingerprint", format!("{:#018x}", p.fingerprint))
+                .payload("parent_config", p.config_line.clone())
+                .payload("delta", if p.delta.is_empty() { "-".to_string() } else { p.delta.clone() });
+            if p.kind() == "grok-branch" {
+                // the branch is a NEW experiment identity — a new family
+                // root in the trajectory DAG
+                manifest = manifest.payload("family_root", tag);
+            }
+        }
         manifest
             .save_atomic(&stem.with_extension("manifest"))
             .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
@@ -630,7 +858,18 @@ impl RunOutput {
         writeln!(csv, "# {}", host_provenance())?;
         writeln!(csv, "{}", csv_header())?;
         csv.flush()?;
-        Ok(RunOutput { stem: stem.to_path_buf(), csv, log, ckpt_dir, last_flush: std::time::Instant::now() })
+        for rec in prefix.records() {
+            sidecar.append(rec).map_err(chronology_io_err)?;
+        }
+        Ok(RunOutput {
+            stem: stem.to_path_buf(),
+            cfg: cfg.clone(),
+            csv,
+            log,
+            sched,
+            sidecar,
+            last_flush: std::time::Instant::now(),
+        })
     }
 
     fn eval(&mut self, rec: &EvalRecord) {
@@ -647,16 +886,37 @@ impl RunOutput {
         self.last_flush = std::time::Instant::now();
     }
 
-    fn checkpoint(&mut self, step: usize, params: &[f32]) {
-        let mut buf = Vec::with_capacity(16 + params.len() * 4);
-        buf.extend_from_slice(&(step as u64).to_le_bytes());
-        buf.extend_from_slice(&(params.len() as u64).to_le_bytes());
-        for p in params {
-            buf.extend_from_slice(&p.to_bits().to_le_bytes());
+    /// One training step's record into the append-only sidecar — the same
+    /// loss value the run reports in `step_losses` (bit-identical: the
+    /// record IS the reported measurement, never a recomputation).
+    fn record_step(&mut self, rec: StepRecord) {
+        self.sidecar.append(&rec).expect("chronology append");
+    }
+
+    /// The v2 checkpoint pair: dense model-only `step-<n>.dshk` per
+    /// `checkpoint_every`, resume-grade `resume-<n>.dshk` (AdamW moments
+    /// as raw f32 bits) per `resume_every` — the `CheckpointSchedule`
+    /// decides, the format is `dashi-model`'s.
+    fn checkpoint(&mut self, completed: u64, params: &[f32], opt: &AdamW) {
+        let base = Checkpoint {
+            step: completed,
+            config: self.cfg.tiny_config(),
+            params: params.to_vec(),
+            chron: ChronRef { first_step: 0, count: completed },
+            opt: None,
+        };
+        if self.sched.should_save(completed) {
+            let path = self.sched.checkpoint_path(self.cfg.model_seed, completed);
+            base.save(&path).expect("checkpoint write");
+            writeln!(self.log, "[checkpoint {:>6}] {}", completed, path.display()).expect("log write");
         }
-        let path = self.ckpt_dir.join(format!("step-{step:06}.bin"));
-        fs::write(&path, &buf).expect("checkpoint write");
-        writeln!(self.log, "[checkpoint {:>6}] {}", step, path.display()).expect("log write");
+        if self.sched.should_save_resume(completed) {
+            let mut ck = base.clone();
+            ck.opt = Some(opt.state());
+            let path = self.sched.resume_path(self.cfg.model_seed, completed);
+            ck.save(&path).expect("resume checkpoint write");
+            writeln!(self.log, "[resume-ckpt {:>6}] {}", completed, path.display()).expect("log write");
+        }
         self.log.flush().expect("log flush");
     }
 
@@ -673,6 +933,11 @@ impl RunOutput {
 
     pub fn stem(&self) -> &Path {
         &self.stem
+    }
+
+    /// The run's v2 store directory (`<stem>-store/run-<seed>/`).
+    pub fn store_dir(&self) -> PathBuf {
+        self.sched.run_dir(self.cfg.model_seed)
     }
 }
 
@@ -697,6 +962,7 @@ mod tests {
             steps: 30,
             eval_every: 10,
             checkpoint_every: 15,
+            resume_every: 10,
             eval_train_pairs: 20,
             eval_val_pairs: 20,
             d_model: 16,
@@ -1067,8 +1333,9 @@ mod tests {
         assert!(p.starts_with("host: "), "provenance: {p}");
         assert!(p.contains(" | glibc: "), "provenance: {p}");
         assert!(p.contains(" | rustc: "), "provenance: {p}");
-        let mut out = RunOutput::create(Path::new("/tmp/opencode/provenance-test/stem"), &small_cfg())
-            .expect("create");
+        let stem = Path::new("/tmp/opencode/provenance-test/stem");
+        let _ = fs::remove_dir_all("/tmp/opencode/provenance-test");
+        let mut out = RunOutput::create(stem, &small_cfg()).expect("create");
         out.finish().expect("finish");
         let text = fs::read_to_string("/tmp/opencode/provenance-test/stem.csv").expect("read");
         let hdr: Vec<&str> = text.lines().take(4).collect();
@@ -1095,5 +1362,274 @@ mod tests {
         assert_eq!(parse_records_csv("").unwrap(), Vec::<EvalRecord>::new());
         assert!(parse_records_csv("0,1.0,0.5\n").is_err());
         assert!(parse_records_csv("0,1.0,0.5,2.0,0.5,x").is_err());
+    }
+
+    /// The v2 store a run writes: sidecar with one record per step (the
+    /// same losses the run reports), dense model-only checkpoints, and
+    /// resume-grade checkpoints carrying the AdamW moments — all through
+    /// the dashi-model machinery, all roundtripping.
+    #[test]
+    fn run_writes_the_v2_store_and_it_roundtrips() {
+        let dir = crate::test_util::scratch_dir("v2-store");
+        let cfg = small_cfg();
+        let stem = dir.join("run");
+        let mut out = Some(RunOutput::create(&stem, &cfg).unwrap());
+        let result = run(&cfg, &mut out);
+        drop(out);
+
+        let store = crate::test_util::store_dir_of(&stem, &cfg);
+        let log_path = store.join("chronology.dshl");
+        assert!(log_path.is_file());
+        assert_eq!(
+            dashi_model::checkpoint::log_record_count(&log_path).unwrap(),
+            cfg.steps as u64
+        );
+        // the sidecar's losses ARE the reported step losses, bit for bit
+        let chron = dashi_model::checkpoint::read_range(&log_path, 0, cfg.steps as u64).unwrap();
+        for (rec, &l) in chron.records().iter().zip(&result.step_losses) {
+            assert_eq!(rec.loss.to_bits(), l.to_bits(), "step {}", rec.step);
+            assert_eq!(rec.batch_index, rec.step, "the batch is a pure function of the step");
+            assert!(rec.per_position.is_empty());
+        }
+
+        // dense model-only checkpoints per checkpoint_every
+        for step in [15u64, 30] {
+            let loaded = match dashi_model::checkpoint::Checkpoint::load(&store.join(format!("step-{step}.dshk"))).unwrap() {
+                dashi_model::checkpoint::LoadedCheckpoint::V2(ck) => ck,
+                other => panic!("expected v2, got {other:?}"),
+            };
+            assert_eq!(loaded.step, step);
+            assert!(loaded.opt.is_none());
+            assert_eq!(loaded.chron, dashi_model::checkpoint::ChronRef { first_step: 0, count: step });
+            assert!(loaded.params.iter().all(|x| x.is_finite()));
+        }
+
+        // resume-grade checkpoints per resume_every, moments as exact bits
+        let rp = dashi_model::checkpoint::Checkpoint::load_resume(&store.join("resume-30.dshk")).unwrap();
+        assert_eq!(rp.step, 30);
+        assert_eq!(rp.opt_state.step_count, 30);
+        assert_eq!(rp.opt_state.m.len(), rp.model.params.param_count());
+        // 30 steps of real training leave nonzero moments
+        assert!(rp.opt_state.m.iter().any(|&m| m != 0.0));
+        assert!(rp.opt_state.v.iter().any(|&v| v != 0.0));
+        // the params agree with the dense checkpoint at the same step
+        let dense = crate::inspect::StreamCheckpoint::load_step(&store, 30).unwrap();
+        for (a, b) in dense.params.iter().zip(rp.model.params.data()) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+
+        // and the stream loader's v2 arm rebuilds a forwarding model
+        let model = dense.model(cfg.tiny_config());
+        let logits = model.forward(&[1, 2, cfg.p, 3]);
+        assert!(logits.iter().all(|x| x.is_finite()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Attaching the v2-writing output changes NO recorded bit: the eval
+    /// records equal a silent run's, the CSV's data rows equal them too,
+    /// and the header keeps its exact historical shape (recorded CSVs'
+    /// replay gates depend on it).
+    #[test]
+    fn v2_capture_leaves_the_csv_and_trajectory_bits_untouched() {
+        let dir = crate::test_util::scratch_dir("v2-csv");
+        let cfg = small_cfg();
+        let silent = run(&cfg, &mut None);
+
+        let stem = dir.join("run");
+        let mut out = Some(RunOutput::create(&stem, &cfg).unwrap());
+        let recorded = run(&cfg, &mut out);
+        out.as_mut().unwrap().finish().unwrap();
+
+        assert_eq!(silent.records.len(), recorded.records.len());
+        for (a, b) in silent.records.iter().zip(&recorded.records) {
+            assert_eq!(a.step, b.step);
+            assert_eq!(a.train_loss.to_bits(), b.train_loss.to_bits());
+            assert_eq!(a.val_acc.to_bits(), b.val_acc.to_bits());
+        }
+        for (a, b) in silent.step_losses.iter().zip(&recorded.step_losses) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+
+        let text = std::fs::read_to_string(stem.with_extension("csv")).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "# dashi grokking pilot chronology");
+        assert_eq!(lines[1], format!("# config: {}", cfg.one_line()));
+        assert!(lines[2].starts_with("# host: "));
+        assert_eq!(lines[3], csv_header());
+        // the data rows are byte-identical to a silent run's rendered
+        // records (the CSV is a {:.6} rendering — parse-back cannot
+        // round-trip bits, but the rows themselves must not drift)
+        let data_rows: Vec<&str> = lines[4..].to_vec();
+        let expected: Vec<String> = silent.records.iter().map(|r| r.csv_line()).collect();
+        assert_eq!(data_rows, expected);
+        assert!(parse_records_csv(&text).unwrap().len() == silent.records.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// THE RESUME GATE, grokking arm (the resume_gate pattern extended to
+    /// this harness): an uninterrupted 0→80 run vs a 0→40 run that
+    /// reloads model+moments from `resume-40.dshk` and continues to 80 —
+    /// per-step losses, the FULL sidecar bytes, every checkpoint written
+    /// past the resume point (dense and resume-grade), and the eval
+    /// records must all be bit-identical. The batch schedule is a pure
+    /// function of the step, so the segment lands on exactly the
+    /// uninterrupted run's batches.
+    #[test]
+    fn in_process_resume_is_bit_identical_to_uninterrupted() {
+        use crate::branch::ParentProvenance;
+        let dir = crate::test_util::scratch_dir("grok-resume");
+        let plain_cfg = crate::test_util::demo_cfg(80, 0.0);
+
+        // arm A: one uninterrupted 0 -> 80 run
+        let stem_a = dir.join("plain");
+        let mut out = Some(RunOutput::create(&stem_a, &plain_cfg).unwrap());
+        let plain = run(&plain_cfg, &mut out);
+        drop(out);
+        let store_a = crate::test_util::store_dir_of(&stem_a, &plain_cfg);
+
+        // arm B: 0 -> 40, then resume 40 -> 80 in-sequence
+        let parent_cfg = crate::test_util::demo_cfg(40, 0.0);
+        let stem_b = dir.join("parent");
+        let mut out = Some(RunOutput::create(&stem_b, &parent_cfg).unwrap());
+        run(&parent_cfg, &mut out);
+        drop(out);
+        let store_b = crate::test_util::store_dir_of(&stem_b, &parent_cfg);
+        let resume_path = store_b.join("resume-40.dshk");
+        assert!(resume_path.is_file(), "missing {resume_path:?}");
+
+        let prov = ParentProvenance::load(&plain_cfg, &resume_path, &stem_b.with_extension("manifest"))
+            .unwrap();
+        assert_eq!(prov.delta, "", "same config modulo steps is a pure resume: {}", prov.delta);
+        assert_eq!(prov.kind(), "grok-resume");
+        let start = start_resumed(&plain_cfg, &resume_path).unwrap();
+        assert_eq!(start.step, 40);
+        let stem_c = dir.join("cont");
+        let mut out = Some(RunOutput::create_segment(&stem_c, &plain_cfg, &prov).unwrap());
+        let seg = run_resumed(&plain_cfg, start, &mut out);
+        drop(out);
+        let store_c = crate::test_util::store_dir_of(&stem_c, &plain_cfg);
+
+        // per-step losses of the segment == the uninterrupted tail, bits included
+        assert_eq!(seg.step_losses.len(), 40);
+        for (a, b) in plain.step_losses[40..].iter().zip(&seg.step_losses) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        // the segment's eval records are exactly the plain run's records past 40
+        assert_eq!(seg.records.iter().map(|r| r.step).collect::<Vec<_>>(), vec![50, 60, 70, 80]);
+        for (a, b) in plain.records.iter().skip(5).zip(&seg.records) {
+            assert_eq!(a.step, b.step);
+            assert_eq!(a.train_loss.to_bits(), b.train_loss.to_bits());
+            assert_eq!(a.val_loss.to_bits(), b.val_loss.to_bits());
+            assert_eq!(a.val_acc.to_bits(), b.val_acc.to_bits());
+        }
+
+        // the full sidecar is byte-identical (the segment seeded from the
+        // parent's records, then reproduced the tail)
+        assert_eq!(
+            std::fs::read(store_a.join("chronology.dshl")).unwrap(),
+            std::fs::read(store_c.join("chronology.dshl")).unwrap(),
+            "resumed sidecar differs from the uninterrupted run's"
+        );
+        // every checkpoint past the resume point, dense and resume-grade
+        for step in [50u64, 60, 70, 80] {
+            assert_eq!(
+                std::fs::read(store_a.join(format!("step-{step}.dshk"))).unwrap(),
+                std::fs::read(store_c.join(format!("step-{step}.dshk"))).unwrap(),
+                "dense step-{step} bytes differ"
+            );
+        }
+        for step in [60u64, 80] {
+            assert_eq!(
+                std::fs::read(store_a.join(format!("resume-{step}.dshk"))).unwrap(),
+                std::fs::read(store_c.join(format!("resume-{step}.dshk"))).unwrap(),
+                "resume-grade step-{step} bytes differ"
+            );
+        }
+        // the parent's own artifacts are untouched (fossil streams are read-only)
+        assert_eq!(
+            dashi_model::checkpoint::log_record_count(&store_b.join("chronology.dshl")).unwrap(),
+            40
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// THE BRANCH GATE (anti-vacuity + citation): branching at step 40
+    /// with wd 0 -> 0.1 produces a trajectory that (a) shares the parent's
+    /// exact prefix, (b) diverges from the parent's continuation, and
+    /// (c) records the full parent citation + delta in its manifest.
+    #[test]
+    fn branch_diverges_from_the_parent_and_cites_it() {
+        use crate::branch::ParentProvenance;
+        let dir = crate::test_util::scratch_dir("grok-branch");
+        let plain_cfg = crate::test_util::demo_cfg(80, 0.0);
+        let branch_cfg = crate::test_util::demo_cfg(80, 0.1);
+
+        let stem_a = dir.join("plain");
+        let mut out = Some(RunOutput::create(&stem_a, &plain_cfg).unwrap());
+        let plain = run(&plain_cfg, &mut out);
+        drop(out);
+        let store_a = crate::test_util::store_dir_of(&stem_a, &plain_cfg);
+
+        let stem_b = dir.join("parent");
+        let parent_cfg = crate::test_util::demo_cfg(40, 0.0);
+        let mut out = Some(RunOutput::create(&stem_b, &parent_cfg).unwrap());
+        run(&parent_cfg, &mut out);
+        drop(out);
+        let store_b = crate::test_util::store_dir_of(&stem_b, &parent_cfg);
+        let resume_path = store_b.join("resume-40.dshk");
+
+        let prov = ParentProvenance::load(&branch_cfg, &resume_path, &stem_b.with_extension("manifest"))
+            .unwrap();
+        assert_eq!(prov.kind(), "grok-branch");
+        assert!(prov.delta.contains("wd: 0 -> 0.1"), "delta: {}", prov.delta);
+        let start = start_resumed(&branch_cfg, &resume_path).unwrap();
+        let stem_d = dir.join("branch");
+        let mut out = Some(RunOutput::create_segment(&stem_d, &branch_cfg, &prov).unwrap());
+        let seg = run_resumed(&branch_cfg, start, &mut out);
+        drop(out);
+        let store_d = crate::test_util::store_dir_of(&stem_d, &branch_cfg);
+
+        // (a) the branch's sidecar PREFIX is the parent's trajectory,
+        // bit-identical — the branch is a new root sharing the parent's line
+        let parent_bytes = std::fs::read(store_b.join("chronology.dshl")).unwrap();
+        let branch_bytes = std::fs::read(store_d.join("chronology.dshl")).unwrap();
+        assert!(branch_bytes.len() > parent_bytes.len(), "branch sidecar shorter than the parent's");
+        assert_eq!(
+            &branch_bytes[..parent_bytes.len()],
+            &parent_bytes[..],
+            "the branch's sidecar prefix is not the parent's, byte-identical"
+        );
+        assert_eq!(dashi_model::checkpoint::log_record_count(&store_d.join("chronology.dshl")).unwrap(), 80);
+
+        // (b) anti-vacuity: the branch's tail DIVERGES from the parent's
+        // continuation (the plain run's tail)
+        assert_eq!(seg.step_losses.len(), 40);
+        let mut diverged = false;
+        for (a, b) in plain.step_losses[40..].iter().zip(&seg.step_losses) {
+            if a.to_bits() != b.to_bits() {
+                diverged = true;
+                break;
+            }
+        }
+        assert!(diverged, "wd 0 -> 0.1 branch is bit-identical to the parent's continuation (gate vacuous)");
+        assert_ne!(
+            std::fs::read(store_a.join("chronology.dshl")).unwrap(),
+            std::fs::read(store_d.join("chronology.dshl")).unwrap()
+        );
+
+        // (c) the manifest carries the full citation
+        let m = dashi_model::manifest::RunManifest::load(&stem_d.with_extension("manifest")).unwrap();
+        assert_eq!(m.resume_from, Some(40));
+        assert_eq!(m.payload_get("kind"), Some("grok-branch"));
+        assert_eq!(m.payload_get("parent_run"), Some("parent"));
+        assert_eq!(m.payload_get("parent_step"), Some("40"));
+        assert_eq!(
+            m.payload_get("parent_fingerprint").map(|x| x.to_string()),
+            Some(format!("{:#018x}", dashi_data::fingerprint::host_class_fingerprint()))
+        );
+        assert_eq!(m.payload_get("parent_config"), Some(parent_cfg.one_line()).as_deref());
+        assert!(m.payload_get("delta").unwrap().contains("wd: 0 -> 0.1"));
+        assert_eq!(m.payload_get("family_root"), Some("branch"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

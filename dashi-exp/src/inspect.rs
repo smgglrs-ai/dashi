@@ -8,9 +8,12 @@
 //! construction) and the attention kernel's own row-softmax, so the numbers
 //! measure the model, never a reimplementation.
 //!
-//! The stream format is the one `grokking::RunOutput::checkpoint` writes:
-//! `(step u64 LE)(param_count u64 LE)(raw f32 bits LE)` per
-//! `step-<n:06>.bin` — the recorded format of the grok-long fossil record.
+//! The stream format dispatches on the file magic (the recorded fossil
+//! streams and the v2 streams both load): the pre-v2 minimal `.bin`
+//! layout `(step u64 LE)(param_count u64 LE)(raw f32 bits LE)` per
+//! `step-<n:06>.bin` — the recorded format of the grok-long fossil — and
+//! the DSHK v2 `step-<n>.dshk` files a v2 run writes
+//! (`grokking::RunOutput::checkpoint`).
 //!
 //! Three analyses:
 //! 1. CARRY LOCALIZATION — accuracy on CARRY pairs (`a + b ≥ p`) vs
@@ -46,31 +49,51 @@ pub fn is_carry(a: u32, b: u32, p: u32) -> bool {
     a + b >= p
 }
 
-/// One checkpoint from the grokking run's stream.
+/// One checkpoint from a grokking run's stream.
 #[derive(Debug, Clone)]
 pub struct StreamCheckpoint {
     pub step: u64,
     pub params: Vec<f32>,
 }
 
+/// The `DSHK` magic a v2 checkpoint file starts with — the dispatch key
+/// between the v2 stream and the pre-v2 minimal `.bin` stream (the
+/// recorded grok-long fossil and the fishtank arms).
+const DSHK_MAGIC: [u8; 4] = *b"DSHK";
+
 impl StreamCheckpoint {
-    /// Parse a `step-<n:06>.bin` stream file. Truncated files and lying
-    /// length fields are errors, never panics.
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    /// Parse stream-file bytes, DISPATCHING ON THE MAGIC: files starting
+    /// `DSHK` decode through the dashi-model checkpoint parser (v2 dense
+    /// and resume-grade files — and v1 legacy); everything else is the
+    /// pre-v2 minimal `.bin` format
+    /// `(step u64 LE)(param_count u64 LE)(raw f32 bits LE)` the recorded
+    /// fossil streams use. Truncated files and lying length fields are
+    /// errors, never panics.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() >= 4 && bytes[..4] == DSHK_MAGIC {
+            let loaded = dashi_model::checkpoint::Checkpoint::from_bytes(bytes)
+                .map_err(|e| format!("DSHK parse: {e}"))?;
+            return match loaded {
+                dashi_model::checkpoint::LoadedCheckpoint::V2(ck) => {
+                    Ok(StreamCheckpoint { step: ck.step, params: ck.params })
+                }
+                dashi_model::checkpoint::LoadedCheckpoint::V1(v1) => {
+                    Ok(StreamCheckpoint { step: v1.step, params: v1.params })
+                }
+            };
+        }
         if bytes.len() < 16 {
-            return Err(format!("{}: {} bytes, shorter than the 16-byte header", path.display(), bytes.len()));
+            return Err(format!("{} bytes, shorter than the 16-byte header", bytes.len()));
         }
         let step = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
         let n = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-        let n = usize::try_from(n).map_err(|_| format!("{}: param count {n} exceeds usize", path.display()))?;
+        let n = usize::try_from(n).map_err(|_| format!("param count {n} exceeds usize"))?;
+        let need = n.checked_mul(4).ok_or("param count overflows usize")?;
         let body = &bytes[16..];
-        if body.len() != n * 4 {
+        if body.len() != need {
             return Err(format!(
-                "{}: body is {} bytes, header claims {n} params ({} bytes)",
-                path.display(),
-                body.len(),
-                n * 4
+                "body is {} bytes, header claims {n} params ({need} bytes)",
+                body.len()
             ));
         }
         let params = body
@@ -80,11 +103,21 @@ impl StreamCheckpoint {
         Ok(StreamCheckpoint { step, params })
     }
 
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        Self::from_bytes(&bytes)
+    }
+
+    /// Load `step-<n>` from a stream directory, trying BOTH layouts: the
+    /// pre-v2 `step-<n:06>.bin` (the recorded fossil streams) and the v2
+    /// `step-<n>.dshk` (what a v2 run writes). Both go through the same
+    /// magic dispatch, so a directory may mix them freely.
     pub fn load_step(ckpt_dir: &Path, step: u64) -> Result<Self, String> {
-        let path = ckpt_dir.join(format!("step-{step:06}.bin"));
+        let bin = ckpt_dir.join(format!("step-{step:06}.bin"));
+        let path = if bin.is_file() { bin } else { ckpt_dir.join(format!("step-{step}.dshk")) };
         let ck = StreamCheckpoint::load(&path)?;
         if ck.step != step {
-            return Err(format!("{}: header says step {}, file name says {step}", path.display(), ck.step));
+            return Err(format!("{}: header says step {}, requested {step}", path.display(), ck.step));
         }
         Ok(ck)
     }
@@ -93,6 +126,82 @@ impl StreamCheckpoint {
     /// config, so config + params is the whole model).
     pub fn model(&self, config: TinyConfig) -> TinyModel {
         TinyModel::from_params(config, self.params.clone())
+    }
+}
+
+/// Staged Kani harnesses for the magic-dispatch parser — integer-heavy,
+/// bounded (the round-9 pattern: fixed dims + pure integer arithmetic;
+/// no symbolic trip counts, no float draws). NOT run locally (the
+/// standing laptop Kani ban); fishtank/GB10 next window, Kani 0.68.
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// The .bin arm is total over arbitrary non-DSHK bytes with a bounded
+    /// param count: every buffer either parses or errors — no panic, no
+    /// OOB — and a successful parse carries exactly the claimed params.
+    #[kani::proof]
+    fn bin_arm_is_total_over_arbitrary_bytes() {
+        let mut buf = [0u8; 48];
+        for b in buf.iter_mut() {
+            *b = kani::any();
+        }
+        kani::assume(buf[0] != b'D' || buf[1] != b'S' || buf[2] != b'H' || buf[3] != b'K');
+        let n = u64::from_le_bytes([
+            buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15],
+        ]);
+        kani::assume(n <= 8);
+        match StreamCheckpoint::from_bytes(&buf) {
+            Ok(ck) => {
+                assert!(ck.params.len() <= 8);
+                assert!(ck.params.len() * 4 + 16 <= buf.len());
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// The DSHK arm with a concrete-valid v2 header and a bounded param
+    /// count: the decode path (dashi-model's Cursor arithmetic) is total
+    /// — arbitrary trailing bytes either parse or error, never panic.
+    #[kani::proof]
+    fn dshk_v2_arm_is_total_over_arbitrary_tails() {
+        let mut buf = [0u8; 256];
+        for b in buf.iter_mut() {
+            *b = kani::any();
+        }
+        buf[0..4].copy_from_slice(&DSHK_MAGIC);
+        buf[4..8].copy_from_slice(&2u32.to_le_bytes());
+        // concrete n_params = 2: every field offset in the v2 layout is
+        // then fixed, so the harness stays pure integer arithmetic
+        let n_params_off = 4 + 4 + 8 + 7 * 8;
+        buf[n_params_off..n_params_off + 8].copy_from_slice(&2u64.to_le_bytes());
+        match StreamCheckpoint::from_bytes(&buf) {
+            Ok(ck) => assert!(ck.params.len() == 2),
+            Err(_) => {}
+        }
+    }
+
+    /// Same for the v1 arm: concrete header, bounded record count and
+    /// per-position count (the embedded-chronology loop is the only trip
+    /// count — bounded by assumption).
+    #[kani::proof]
+    fn dshk_v1_arm_is_total_over_arbitrary_tails() {
+        let mut buf = [0u8; 256];
+        for b in buf.iter_mut() {
+            *b = kani::any();
+        }
+        buf[0..4].copy_from_slice(&DSHK_MAGIC);
+        buf[4..8].copy_from_slice(&1u32.to_le_bytes());
+        let n_params_off = 4 + 4 + 8 + 7 * 8;
+        buf[n_params_off..n_params_off + 8].copy_from_slice(&2u64.to_le_bytes());
+        let n_records_off = n_params_off + 8 + 2 * 4;
+        let n_records =
+            u64::from_le_bytes(buf[n_records_off..n_records_off + 8].try_into().unwrap());
+        kani::assume(n_records <= 2);
+        match StreamCheckpoint::from_bytes(&buf) {
+            Ok(_) => {}
+            Err(_) => {}
+        }
     }
 }
 
@@ -815,6 +924,7 @@ mod tests {
             steps: 30,
             eval_every: 10,
             checkpoint_every: 10,
+            resume_every: 10,
             eval_train_pairs: 20,
             eval_val_pairs: 20,
             d_model: 16,
@@ -918,6 +1028,55 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The magic dispatch: a v2 stream (what new runs write) and a pre-v2
+    /// `.bin` stream (the recorded fossil format) BOTH load through the
+    /// same loader, in the same directory — the loaders gained a format
+    /// arm; the recorded streams never need rewriting.
+    #[test]
+    fn stream_loader_dispatches_v2_and_bin_streams() {
+        let dir = scratch_dir("dispatch");
+        let stem = dir.join("run");
+        let cfg = small_cfg();
+        let mut out = Some(RunOutput::create(&stem, &cfg).unwrap());
+        run(&cfg, &mut out);
+        let store = out.as_ref().unwrap().store_dir();
+        drop(out);
+
+        // the v2 arm: a real run's dense checkpoint
+        let ck = StreamCheckpoint::load_step(&store, 30).unwrap();
+        assert_eq!(ck.step, 30);
+        assert!(ck.params.iter().all(|x| x.is_finite()));
+        let model = ck.model(cfg.tiny_config());
+        let logits = model.forward(&[1, 2, cfg.p, 3]);
+        assert!(logits.iter().all(|x| x.is_finite()));
+
+        // the .bin arm: a synthetic fossil-format file beside it
+        let params: Vec<f32> = ck.params.iter().map(|x| x * 0.5).collect();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&7u64.to_le_bytes());
+        bytes.extend_from_slice(&(params.len() as u64).to_le_bytes());
+        for p in &params {
+            bytes.extend_from_slice(&p.to_bits().to_le_bytes());
+        }
+        fs::write(store.join("step-000007.bin"), &bytes).unwrap();
+        let bin = StreamCheckpoint::load_step(&store, 7).unwrap();
+        assert_eq!(bin.step, 7);
+        for (a, b) in bin.params.iter().zip(&params) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+
+        // garbage under either name fails loudly, never panics
+        fs::write(store.join("step-000009.bin"), b"garbage-not-a-checkpoint").unwrap();
+        assert!(StreamCheckpoint::load_step(&store, 9).is_err());
+        let mut bad_dshk = Vec::new();
+        bad_dshk.extend_from_slice(b"DSHK");
+        bad_dshk.extend_from_slice(&9u32.to_le_bytes());
+        fs::write(store.join("step-000011.bin"), &bad_dshk).unwrap();
+        assert!(StreamCheckpoint::load_step(&store, 11).is_err());
+        assert!(StreamCheckpoint::load_step(&store, 999).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn carry_partition_matches_the_classifier() {
         for p in [13u32, 97] {
@@ -987,8 +1146,8 @@ mod tests {
 
     /// End-to-end on a tiny synthetic stream: the full plan runs, and TWO
     /// runs produce byte-identical outputs (the harness determinism gate).
-    /// The stream is written by the REAL RunOutput writer, so the loader
-    /// consumes exactly the format the training run produces.
+    /// The stream is written by the REAL v2 RunOutput writer, so the
+    /// loader consumes exactly the format the training run produces.
     #[test]
     fn full_plan_runs_and_is_bit_deterministic() {
         let dir = scratch_dir("plan");
@@ -996,7 +1155,7 @@ mod tests {
         let cfg = small_cfg();
         let mut out = Some(RunOutput::create(&stem, &cfg).unwrap());
         run(&cfg, &mut out);
-        let ckpt_dir = dir.join("run-checkpoints");
+        let ckpt_dir = out.as_ref().unwrap().store_dir();
         assert!(ckpt_dir.is_dir());
 
         let mut plan = InspectPlan {

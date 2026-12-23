@@ -4,3 +4,4 @@ results/*-checkpoints/
 results/checkpoints-grok-long/
 results/*-checkpoints-*/
 results/checkpoints-*/
+results/*-store/
