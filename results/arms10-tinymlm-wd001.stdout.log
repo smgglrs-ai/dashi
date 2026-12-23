@@ -1,0 +1,7 @@
+=== grokking pilot: results/grok-tinymlm-wd001 ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=45000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.004 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tinymlm lr_schedule=cosine lr_min=0.00001 warmup=500
+wall: 2h29m20s (5.0 steps/s)
+memorization step: 16250 (val_acc 0.1527 there)
+generalization step: none (val acc never reached 90%)
+final @ step 45000: train_loss=0.000229 train_acc=1.0000 val_loss=8.672177 val_acc=0.2063
+GROKKING SIGNATURE: NOT observed

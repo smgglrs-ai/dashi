@@ -279,6 +279,20 @@ curriculum in the same commit that adds a capability an article covers.
   Cross-branch API drift (a branch cut before a struct grew fields) is the
   other merge-time failure class: the compiler catches it, so the gate is
   the fix.
+- **Watcher discipline (2026-12-23, user directive; corrected same day
+  after the arms10 incident)**: monitoring backgrounded/remote jobs uses
+  ACTIVE pollers that wait on CAPTURED PIDs — at launch, record the
+  job's PID (`$!` of the wrapped command, or the `timeout` wrapper's
+  PID); then `while kill -0 $PID 2>/dev/null; do sleep 30; done` and
+  collect IMMEDIATELY on wake. NEVER `while pgrep -f '<pattern>'` as
+  the wait condition: the waiter's own `bash -c` cmdline contains the
+  pattern, so pgrep matches the waiter itself (and its siblings) and
+  the loop becomes IMMORTAL — this left zombie waiters and a lost wake
+  on 2026-12-23 (the main-branch policy commit of the same morning
+  prescribed exactly this broken form; resolve any merge toward THIS
+  text). A poll on a dead PID must exit within one interval, a
+  4-hour job costs the poller nothing, and a failed ssh in a remote
+  poll fails VISIBLE (exits the loop) rather than hanging.
 - Rust edition 2021, resolver v2
 - No comments unless the WHY is non-obvious
 - Tests go in `#[cfg(test)] mod tests` at the bottom of each file; Kani
