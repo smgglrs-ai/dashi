@@ -695,6 +695,32 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     and B=256?) — inspect's plan loader is grok-long-specific today
     (generalizing it is the prerequisite).
 
+- **ROUND 6 RESULT (feat/arms10, 2026-12-23): THE B512 CROSSING + THE
+  RECIPE — the √8-lr arm's transition captured in full (timeout at
+  18,875 steps, 80.7% val / CE 0.83; ignition at 15,375 = 2,090
+  epochs = 2.9× B=64's mark; a three-stage S-curve with a CONSOLIDATION
+  phase 53-63% between ignition and the final climb 56→75→82.5%; the
+  49-row prefix congruence vs the round-4 arm BIT-EXACT), and the
+  linear 8× arm is a recorded negative (15k steps, NO transition, val
+  42.6% flat CE ~3.4, unstable training — √8 is the right rescale,
+  linear 8× too hot). The batch-scaling cost even correctly rescaled:
+  ~3× more epochs than B=64 (~24× total compute). Follow-ups: the 90%
+  completion run, B=448 if the bracket tightens, the cross arm's
+  fine-sampled S-curve through the Fourier/SVD analyses (the
+  consolidation phase is new territory), and the TinyMLM rung-2 items
+  (below).
+- **RUNG 2 RESULT (feat/arms10, 2026-12-23): THE TINYMLM WD BRACKET —
+  the three-point sweep {0, 0.01, 0.1} is complete with NO
+  stable-generalizing basin anywhere on it. wd0 memorizes stably
+  (train 100% @ 16,250, val 15.0%, CE 11.28); wd001 memorizes at the
+  same step and drifts to val 20.6% (CE 8.67 — an OVERCONFIDENT
+  memorizer, 1.9× uniform: bracket comparisons must carry the CE, not
+  just the acc; the two 20%-val arms are different states); wd01
+  (round 1) never memorizes, climbs to val 20.4% at CE 2.20
+  (calibrated), then collapses to uniform at 30k. The lr-halving lever
+  at wd 0.01 is a recorded negative (val 13.1%). Follow-ups: the
+  90k-step wd-0.01 ignition probe, collapse-window inspection of the
+  wd01 fossil, int8 activation quant, wd-warmup.
 - **ROUND 5 RESULT (feat/rung1, 2026-12-23): THE B=512 EXTENSION + THE
   B=384 CRITICAL-BATCH BISECT + THE FIRST CROSS-HOST FINGERPRINT DATA
   POINT.** Round 4's two recorded follow-ups, run ON FISHTANK
