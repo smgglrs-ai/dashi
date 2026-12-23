@@ -372,6 +372,13 @@ curriculum in the same commit that adds a capability an article covers.
   Cross-branch API drift (a branch cut before a struct grew fields) is the
   other merge-time failure class: the compiler catches it, so the gate is
   the fix.
+- **Watcher discipline (2026-12-23, user directive)**: monitoring remote
+  jobs uses ACTIVE pollers — `while pgrep -f '<pattern>' >/dev/null; do
+  sleep 30; done` then collect IMMEDIATELY — never long fixed sleeps
+  (`sleep 2400; check`). A job that dies in 84 seconds must be noticed
+  within 30 seconds, not after a 45-minute nap; a job that runs 4 hours
+  costs the poller nothing. Applies to every agent watching a
+  backgrounded run: arm the loop-until-done poller, collect on wake.
 - Rust edition 2021, resolver v2
 - No comments unless the WHY is non-obvious
 - Tests go in `#[cfg(test)] mod tests` at the bottom of each file; Kani
