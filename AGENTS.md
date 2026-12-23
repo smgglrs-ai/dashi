@@ -97,7 +97,18 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     function of (recorded seeds, checkpoint bytes) —
                     two runs write identical files (unit-gated);
                     results/ holds the recorded pilots (checkpoints
-                    git-ignored)
+                    git-ignored); fourier (2026-12-22, feat/fourier):
+                    the READOUT DECOMPOSITION harness — target-aligned
+                    answer-wave DFT over Z_p (hand-rolled f32, fixed
+                    reduction order; DftTable gates: pure-frequency
+                    bin-pair, Parseval, roundtrip), coherent +
+                    incoherent mode spectra, Nanda-style restricted-
+                    loss/accuracy progress measures (best-k global
+                    frequency ranking per checkpoint), error-offset
+                    mode decomposition, the same replay gate
+                    (extracted into inspect::replay_gate); probe set
+                    = the inspection round's mixed_probe_pairs (500
+                    val pairs, seed 0x1AF_D05E)
 tla/                TLC models: DpStep.tla — the DP training step as a
                     state machine (ring reduce-scatter/allgather at chunk
                     level, nondeterministic interleavings + one-step
