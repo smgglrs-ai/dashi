@@ -1,11 +1,24 @@
 # dashi status — current
 
-Last updated: 2026-12-23 (feat/scaling: grokking round 4 — THE BATCH-
-SCALING ARMS on fishtank: B=128/256 BOTH TRANSITION (epoch-driven to
-B=128, bending to 1.65× epochs at B=256, critical batch between 256 and
-512) and the √8 lr-rescale at B=512 REVIVES THE PRECURSOR but not the
-transition inside 12k steps; host+arch provenance now in every run CSV
-header; feat/lrsched: LR SCHEDULES — the TinyMLM rung-1 prerequisite
+Last updated: 2026-12-23 (feat/rung1, the overnight science round on
+fishtank — FOUR ARMS, all deadline-capped: **TinyMLM rung 1**: the
+schedule arms BREAK the rung-0 chance ceiling — wd0 memorizes stably
+(train 100% @ 16,250, val 15%, no transition), wd01 never memorizes
+but climbs to val 20.4% through an unstable excursion regime then
+COLLAPSES to uniform at step 30k (a recorded catastrophic un-learning
+event, fossilized); **grokking round 5**: B=384 TRANSITIONED at
+19,000 steps (1,938 epochs — the critical batch narrows to
+(384, 512); the bending law's fourth point, local step-exponent 0.21)
+and the B=512 √8-lr extension was TRUNCATED MID-S-CURVE at 15,500
+steps (ignition RECORDED at ~15.3k, val 45→55% in one interval — the
+round-4 17-19k extrapolation confirmed in flight; full 12k prefix
+congruence bit-verified); **the FIRST CROSS-HOST FINGERPRINT data
+point**: fishtank == laptop (0x4558c3d239152736), CONFIRMED by a
+byte-identical cross-host grok-smoke replay — laptop↔fishtank
+comparisons upgrade to BIT-CLASS; feat/scaling: grokking round 4 — THE
+BATCH-SCALING ARMS on fishtank: B=128/256 BOTH TRANSITION (epoch-driven to B=128, bending to 1.65× epochs at B=256) and the √8 lr-rescale
+at B=512 REVIVES THE PRECURSOR but not the transition inside 12k
+steps; host+arch provenance now in every run CSV header; feat/lrsched: LR SCHEDULES — the TinyMLM rung-1 prerequisite
 landed: LrSchedule (Constant default bit-identical to the previous
 fixed-lr semantics, cosine + halving arms with pinned op sequences),
 scheduled resume bit-identical at every tier, backward-compat pinned by
@@ -665,6 +678,89 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     and B=256?) — inspect's plan loader is grok-long-specific today
     (generalizing it is the prerequisite).
 
+- **ROUND 5 RESULT (feat/rung1, 2026-12-23): THE B=512 EXTENSION + THE
+  B=384 CRITICAL-BATCH BISECT + THE FIRST CROSS-HOST FINGERPRINT DATA
+  POINT.** Round 4's two recorded follow-ups, run ON FISHTANK
+  concurrent with the TinyMLM rung-1 arms (four single-threaded arms,
+  4 GB caps, niced, hard wall-clock timeouts sized so nothing ran past
+  the session deadline — the designed truncation path; det-gate per arm
+  config ON fishtank first, 2×300 steps bit-identical PASS ×4: 0.264
+  s/step @ tinymlm-B64, 1.224 @ B=512, 0.952 @ B=384):
+  - `grok-b512-lrsqrt8-20k` — the round-4 arm EXTENDED 12k→20k steps at
+    the same config (B=512, lr 2.83e-3, wd 0.1, frac 0.4).
+    **PREFIX CONGRUENCE VERIFIED**: the extension's trajectory through
+    the round-4 cutoff is BIT-IDENTICAL to the committed
+    results/grok-b512-lrsqrt8.csv (verified by diff over the full
+    overlap — the free cross-run determinism check; constant-lr means
+    `--steps` changes nothing before the old cutoff). **VERDICT —
+    TRUNCATED MID-S-CURVE, the round-4 extrapolation CONFIRMED in
+    flight**: the deadline cut the arm at 15,500 steps (2,108 epochs);
+    the precursor decline continued past the round-4 cutoff (3.20 →
+    2.31 @ 14,750) and the S-CURVE IGNITED inside the observed window —
+    val acc 45.4% @ 15,250 → 55.1% @ 15,500 (val CE 1.72, one 250-step
+    interval), the ignition shape the other arms show ~2.5-3.5k steps
+    before their 90% crossings. The transition was NOT observed
+    (truncation); the extrapolated crossing is ~17-17.5k (same shape
+    class as B=256/384). En route, not parked — the √8-lr rescale
+    generalizes; the crossing is a recorded follow-up (fresh 0→20k+
+    run; grok arms have no resume capability yet, but the prefix
+    replays bit-for-bit).
+  - `grok-b384` — B=384, lr 1e-3 (fixed), wd 0.1, 20k steps = 2,039
+    epochs requested: the critical-batch bisect between B=256
+    (transitions, 1,190 epochs) and B=512 (parked). **VERDICT —
+    TRANSITIONED at 19,000 steps = 1,938 epochs; the critical batch
+    narrows to (384, 512).** The arm completed its FULL 20k budget
+    (5h10m wall) inside the deadline: memorization at step 500,
+    precursor ABSENT through ~13k steps (val CE flat ~4.0 — later than
+    B=256's 11k turn), decline 13k→17k, then the cliff: 45.7% @ 17k →
+    83.3% @ 17.5k → 97.4% @ 19k; final **98.4% val / CE 0.097 @ 20k**.
+    The bending law's fourth point: 256→384 local step-exponent 0.21
+    (steps 17.5k → 19k for 1.5× the batch — nearly flat) while EPOCHS
+    grow superlinearly (1,190 → 1,938 = 2.68× B=64's 723);
+    memorization stays at step 500 across both — batch accelerates
+    memorization sub-linearly while retarding generalization
+    super-linearly in epochs, until at B=512 fixed-lr the parked phase
+    engulfs the budget. And the b512 √8 ignition at 2,108 epochs says
+    the LR TERM, not the batch term, is what moves the critical batch.
+  - **THE FIRST CROSS-HOST FINGERPRINT DATA POINT (the round-4 recorded
+    backlog item, CLOSED)**: `dashi-exp fingerprint` on fishtank prints
+    **0x4558c3d239152736 — IDENTICAL to the laptop's** (x86_64, glibc
+    2.44 on both; rustc 1.99.1 fishtank vs 1.100.0 laptop — the canary
+    is a libm+kernel battery, rustc-version-independent as designed).
+    Confirmed EMPIRICALLY: the laptop-recorded 200-step grok-smoke
+    chronology REGENERATES BYTE-IDENTICALLY on fishtank (data rows; the
+    header differs only by the round-4 host-provenance line) — the
+    first cross-host bit-replay PASS. Consequence: laptop↔fishtank
+    comparisons upgrade from band-class to BIT-CLASS for this host
+    pair; the round-4 "band-class" caution is retired for these two
+    hosts (the GB10s remain a different class until fingerprinted).
+  - Fishtank calibration (four-way concurrent arms, feeds the capacity
+    planner's host-class table): **0.200 s/step @ TinyMLM-B64** (45k
+    steps in 2h30m per arm — TinyMLM's first fishtank point), **0.93
+    s/step @ B=384** (5h10m / 20k), **~1.23-1.25 s/step @ B=512**
+    (306-311 s per 250-step interval in the tail; truncated at 15,500
+    steps in the 5h22m deadline window) — all within ~5% of the round-4
+    rate curve.
+  - Artifacts: results/grok-b512-lrsqrt8-20k.{csv,log,stdout.log},
+    grok-b384.{...}, grok-tinymlm-cos-{wd01,wd0}.{...},
+    grok-detgate-{b512-lrsqrt8-20k,b384,tinymlm-cos-wd01,tinymlm-cos-wd0}.txt,
+    the launch driver results/rung1-driver.{sh,log},
+    results/grok-smoke-fishtank.{csv,log} (the cross-host replay
+    record). Checkpoint streams (every 500 steps; b384/b512 pass
+    through the transition/ignition windows, the tinymlm-wd01 stream
+    spans its rise-and-collapse) stay on fishtank (regenerable from
+    config lines).
+  - Recorded next follow-ups: the b512 crossing itself (fresh ~20k run,
+    or porting the grok stream to DSHK-v2 resume); the linear 8× lr
+    rescale (0.008); B=448 if the bracket needs tightening; the
+    TinyMLM rung-2 items (wd 0.01, collapse-window inspection); and
+    the unchanged round-3/4 items (wd sweep, full-batch on smaller-p,
+    Fourier-mode decomposition of the l1.ffn readout — the b384/b512
+    streams add two more transition-window fossil records for the
+    cross-batch inspection comparison, once inspect's plan loader
+    generalizes past grok-long).
+
+
 - **SCALE LADDER RUNG 0 (feat/tinymlm, 2026-12-22): TinyMLM — the
   MatMul-free architecture round.** The paper's forms (arXiv:2406.02528
   §6.3, fidelity-checked against the reference `mmfreelm` repo):
@@ -756,6 +852,67 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     current limiter" (training demonstrably works; only the answer
     position is stuck).
 
+- **SCALE LADDER RUNG 1 (feat/rung1, 2026-12-23): TinyMLM — THE
+  SCHEDULE ARMS. THE CHANCE CEILING IS BROKEN (rung 0's recipe verdict
+  CONFIRMED) — and the wd sweep's two points find OPPOSITE FAILURE
+  MODES: wd0 memorizes stably without generalizing; wd01 never
+  memorizes, climbs to 20.4% val through an unstable excursion regime,
+  then COLLAPSES catastrophically back to uniform at step 30,000.** The
+  recorded rung-1 recipe ran as two fishtank arms (concurrent with
+  round 5's batch arms, 4 GB caps, niced, deadline-capped), each
+  det-gated at its own config first (2×300 steps, bit-identical PASS,
+  0.264 s/step):
+  - `grok-tinymlm-cos-wd01`: `--model tinymlm --lr 0.004
+    --lr-schedule cosine --warmup 500 --lr-min 1e-5 --wd 0.1 --frac 0.4
+    --batch-size 64 --steps 45000 --eval-every 250` (~765 epochs; the
+    cosine horizon is the run's own 45k steps — the paper §6.4 recipe);
+  - `grok-tinymlm-cos-wd0`: the same with wd 0 — the sweep's second
+    point; the wd-grokking coupling is the question.
+  - **wd0 VERDICT — MEMORIZE-WITHOUT-GENERALIZE, STABLY**: train acc
+    88% by 5,000, ≥99% at 16,250 (276 epochs — 9.3× TinyModel's 1,750
+    at the same task/shape), absorbing from there on; final train
+    100%/CE 0.00007, val acc 15.0%, val CE 11.28 (extreme overfit, the
+    memorize-without-generalize state). Rung 0's "stuck at 1%" was a
+    RECIPE artifact — same architecture/task, plus schedule + 4× lr,
+    and the ternary lattice memorizes fine.
+  - **wd01 VERDICT — THE EXCURSION REGIME AND THE COLLAPSE**: wd 0.1
+    suppresses the memorization basin entirely (train never reaches
+    99% — the analyzer reports "memorization step: none"); from
+    ~11,000 the arm climbs through a violent oscillation whose
+    envelope rises for 19k steps to **val acc 20.4% / train acc 24.5% /
+    val CE 2.20 @ 29,750** — BELOW the 2.4-3.1 band where TinyModel
+    S-curves ignite. At step 30,000 (lr ≈ 1.03e-3) the model falls off
+    a cliff: one 250-step eval interval takes train CE 2.06 → 4.61
+    (uniform), and it stays PINNED at chance for the remaining 15k
+    steps as the cosine decays. A catastrophic un-learning event —
+    plausibly a ternary code-flip avalanche (the 262k codes are one
+    discrete global state) — recorded bit-replayable, with the
+    every-500-step checkpoint stream spanning the whole
+    rise-and-collapse window (the collapse-window fossil record).
+  - **THE wd COUPLING FLIPS SIGN BETWEEN ARCHITECTURES**: TinyModel
+    needs wd 0.1 to grok (0.01 parks); TinyMLM at this recipe gets
+    MORE val structure from 0.1 (peak 20.4% vs 15.0%) but at a dose
+    the lattice cannot hold — its basin is unstable; wd 0 holds the
+    stable-but-non-generalizing solution. Two-point verdict: 0 too
+    little, 0.1 too much; the interesting wd is between, and the
+    margin is thin.
+  - Fishtank TinyMLM calibration (capacity planner): **0.200 s/step**
+    at B=64 under four-way concurrent load (45k steps in 2h30m/2h31m
+    per arm).
+  - Artifacts: results/grok-tinymlm-cos-{wd01,wd0}.{csv,log,stdout.log},
+    results/grok-detgate-tinymlm-cos-{wd01,wd0}.txt; checkpoint
+    streams (90 × 2.2 MB per arm) stay on fishtank.
+  - Recorded next rung: (a) intermediate wd 0.01 + a wd-warmup variant
+    at the same schedule (the sweep brackets a sign flip); (b)
+    COLLAPSE-WINDOW INSPECTION — the wd01 29.5k-30k checkpoints are a
+    fossil record of catastrophic un-learning, exactly the
+    dashi-trains-tempura-inspects loop's subject (the TinyMLM inspect
+    harness is the prerequisite; feat/loop's is TinyModel-specific);
+    (c) the paper's untried recipe levers (int8 activation
+    quantization, lr halving); (d) longer-horizon cosine at wd 0.01 —
+    does a stable-generalizing basin exist for the
+    recurrent-plus-ternary mixer on this task at all.
+
 - **docs site**: Zola + adidoks (theme submodule, same as tempura),
   15 pages / 7 sections of teaching curriculum; `zola build` green locally,
   pages.yml deploys on docs/** pushes.
@@ -817,9 +974,20 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
   monotone vs flat 4.00 fixed-lr) without the transition firing inside
   12k steps (en route, extrapolated ~5-7k steps out); a critical batch
   sits between 256 and 512 at fixed lr; see the ROUND 4 RESULT entry
-  above. Remaining recorded follow-ups: extend b512-lrsqrt8 to ~20k
-  steps, the linear 8× lr rescale, B=384 to bisect the critical batch,
-  the Fourier-mode decomposition of the
+  above. ROUND 5 LANDED 2026-12-23 (feat/rung1, fishtank, the
+  overnight round): B=384 TRANSITIONED at 19,000 steps (1,938 epochs —
+  the critical batch narrows to (384, 512), the bending law's fourth
+  point) and the b512 √8-lr extension was truncated MID-S-CURVE at
+  15,500 steps (ignition recorded at ~15.3k, val 45→55% in one eval
+  interval — the 17-19k extrapolation confirmed in flight; 12k prefix
+  congruence bit-verified). The TinyMLM rung-1 schedule arms ran in
+  the same round: the chance ceiling is BROKEN (wd0 memorizes stably;
+  wd01 climbs to val 20.4% then collapses to uniform at step 30k);
+  see the ROUND 5 + RUNG 1 entries above. Remaining recorded
+  follow-ups: the b512 crossing itself, the linear 8× lr rescale,
+  B=448 if the bracket needs tightening, the TinyMLM rung-2 items
+  (wd 0.01, collapse-window inspection), and the Fourier-mode
+  decomposition of the
   l1.ffn readout (the ±40/±41 clue), full-batch on
   smaller-p, and a wd sweep.
 - ~~TLA+ model of the DP step protocol (conservation: each gradient batch

@@ -170,3 +170,75 @@ works, the recorded trajectories are bit-replayable, and the first
 real arm (fishtank: lr 4e-3 with a schedule, wd sweep, 30-60k steps,
 TinyMLM vs TinyModel at matched shape) is queued. The rung-0
 question — *does a recurrent token mixer grok, and where* — is open.
+
+## Rung 1 — the schedule arms (2026-12-23)
+
+The recorded recipe ran as two fishtank arms (concurrent with the
+round-5 batch arms, 4 GB caps, niced, deadline-capped), each det-gated
+first at its own config (2 × 300 steps, bit-identical PASS, 0.264
+s/step under 4-way contention):
+
+- `grok-tinymlm-cos-wd01` — lr 4e-3, cosine schedule (500-step warmup,
+  decay to 1e-5, horizon = the run's own 45,000 steps), wd 0.1, B=64,
+  frac 0.4 (~765 epochs);
+- `grok-tinymlm-cos-wd0` — the same with wd 0, the sweep's second
+  point: the wd-grokking coupling is the question.
+
+**The verdict: the schedule breaks the chance ceiling — and then the
+two arms find opposite failure modes.** Neither arm transitions (no
+grokking signature, val acc never near 90%), but rung 0's "stuck at
+1%" is gone from both:
+
+| arm | memorization (train ≥99%) | peak val acc | final val acc | final val CE |
+|:-|:-:|:-:|:-:|:-:|
+| cos-wd0 | **step 16,250** (276 ep) | 15.1% | 15.0% | 11.28 |
+| cos-wd01 | never | **20.4% @ 29,750** | 1.0% | 4.59 |
+| TinyModel (wd 0.1, lr 1e-3, const) | step 1,750 (30 ep) | 100% @ 42.5k | 100% | 0.004 |
+
+- `wd0` **memorizes — stably**. Train acc passes 88% by step 5,000 and
+  99% at 16,250 (9.3× later than TinyModel at the same task/shape),
+  then never wavers: the memorized basin is absorbing, val accuracy
+  creeps to 15% as memorization bleeds through, and val cross-entropy
+  sits at ~11 — the textbook memorize-without-generalize state. The
+  rung-0 plateau is confirmed to be a *recipe* artifact: same
+  architecture, same task, plus a schedule and 4× lr, and the ternary
+  lattice memorizes fine.
+- `wd01` **never memorizes — instead it climbs toward generalization
+  and collapses**. Weight decay suppresses the memorization basin
+  entirely; from step ~11,000 the arm enters an oscillating excursion
+  regime whose envelope rises for 19k steps to **val acc 20.4% /
+  train acc 24.5% with val CE 2.20** — *below* the 2.4-3.1 band where
+  the TinyModel arms' S-curves ignite. Then at step 30,000 the model
+  falls off the cliff: one 250-step eval interval takes it from
+  CE 2.06 to the uniform 4.61, and it stays pinned at chance for the
+  remaining 15k steps as the cosine decays past reuse. A catastrophic
+  un-learning event — plausibly a code-flip avalanche (the 262k
+  ternary codes are one discrete global state; a handful of
+  simultaneous flips can destroy the solution class) — recorded as a
+  bit-replayable fact, with the checkpoint stream (every 500 steps)
+  spanning the whole rise-and-collapse window.
+- **The wd-grokking coupling flips sign between the architectures.**
+  In TinyModel, wd 0.1 is the generalization *remedy* (wd 0.01 parks).
+  In TinyMLM at this recipe, wd 0.1 trades memorization away for val
+  structure (peak val 20.4% vs wd0's 15.0%) but at a dose the ternary
+  lattice cannot hold: the basin it builds is unstable. wd 0 builds
+  the stable-but-non-generalizing solution. The sweep's two-point
+  verdict: 0 is too little, 0.1 is too much — the interesting wd is
+  in between, and the collapse says the margin is thin.
+
+Fishtank calibration (the capacity planner's first TinyMLM data
+point): **0.200 s/step** at B=64 under four-way concurrent load
+(45,000 steps in 2h30m-2h31m per arm; the rung-0 laptop rate under
+load was 0.45 s/step at 3k-step scale).
+
+The recorded next rung: (a) the intermediate wd point (0.01) plus a
+wd-warmup variant, at the same schedule — the two-point sweep brackets
+a sign flip; (b) **collapse-window inspection** — the wd01 stream's
+29.5k-30k checkpoints are a fossil record of a catastrophic un-learning
+event, the exact phenomenon the dashi-trains-tempura-inspects loop
+exists for (the TinyMLM inspect harness is the prerequisite; the
+feat/loop inspector is TinyModel-specific); (c) the paper's other
+recipe levers not yet tried (int8 activation quantization, the fused
+BitLinear path; lr halving); (d) a longer-horizon cosine at wd 0.01 to
+ask whether a stable-generalizing basin exists at all for the
+recurrent-plus-ternary mixer on this task.

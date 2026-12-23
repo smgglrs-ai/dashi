@@ -435,6 +435,95 @@ streams (every 500 steps, ~350 MB) stay on fishtank — regenerable from
 the config lines, and the b128/b256 streams pass through both
 transition windows for future inspection.
 
+## Round 5 — the B=512 extension and the B=384 bisect (2026-12-23)
+
+Round 4's two recorded follow-ups ran as one overnight round on fishtank,
+concurrently with the TinyMLM rung-1 arms (four single-threaded runs,
+each under a 4 GB cap, niced, with a hard wall-clock timeout sized so
+nothing ran past the session deadline — the designed truncation path):
+
+- `grok-b512-lrsqrt8-20k` — the round-4 B=512 √8-lr arm extended from
+  12,000 to 20,000 steps at the same config (B=512, lr 2.83e-3, wd 0.1,
+  frac 0.4), chasing the extrapolated transition at ~17-19k steps;
+- `grok-b384` — B=384, lr 1e-3, wd 0.1, 20,000 steps (~2,039 epochs):
+  the critical-batch bisect between B=256 (transitions) and B=512
+  (parked at fixed lr).
+
+Both arm configs det-gated on fishtank first (2 × 300 steps,
+bit-identical PASS; 1.224 s/step at B=512, 0.952 at B=384 — the
+interpolation lands exactly on the round-4 rate curve). **Prefix
+congruence**: the extension's first eval rows are bit-identical to the
+round-4 arm's committed CSV (constant-lr means `--steps` changes nothing
+before the old cutoff) — re-verified across the full 12k-step overlap
+after the run.
+
+**The b512 extension: truncated mid-S-curve — the round-4
+extrapolation confirmed in flight.** The deadline cut the arm at
+15,500 steps (2,108 epochs; the designed truncation path — `analyze`
+recovers the verdict from the CSV). The full-overlap prefix
+congruence check passed first: every eval row through the round-4
+12,000-step cutoff is BIT-IDENTICAL to the committed
+`grok-b512-lrsqrt8.csv` (49 rows) — constant-lr means `--steps`
+changes nothing before the old cutoff, and the cross-run determinism
+is free-verified at full scale. Then the new territory: the val-loss
+precursor decline continued past the cutoff (3.20 → 2.31 @ 14,750)
+and **the S-curve ignited inside the observed window** — val acc
+45.4% @ 15,250 → **55.1% @ 15,500** (val CE 1.72, one 250-step
+interval), the exact ignition shape the other arms show ~2.5-3.5k
+steps before their 90% crossings. The transition itself was NOT
+observed (truncation), but the extrapolated crossing moves from
+"~5-7k past the cutoff, estimated" to "ignition RECORDED at ~15.3k;
+crossing ~17-17.5k, same shape class as B=256/384". Honest verdict:
+**en route, mid-S-curve at the deadline** — the √8-lr rescale arm
+generalizes; the transition is a recorded follow-up (a fresh
+0→20k+ run — grok arms have no resume capability yet; the trajectory
+is deterministic, so re-running reproduces the prefix bit-for-bit).
+
+**The b384 bisect: TRANSITIONED at 19,000 steps = 1,938 epochs —
+the critical batch narrows to (384, 512).** The arm completed its
+full 20,000-step budget (5h10m wall) just inside the deadline:
+memorization at step 500 (val 40.6% there), the precursor ABSENT
+through ~13,000 steps (val CE flat ~4.0 — later than B=256's 11k
+turn), then decline 13k→17k and the cliff: 45.7% @ 17k → 83.3% @
+17.5k → **97.4% @ 19k**, final **98.4% val / CE 0.097 @ 20k**. The
+bending law gets its fourth point:
+
+| B | lr | transition step | transition epochs | vs B=64's 723 |
+|:-:|:-:|:-:|:-:|:-:|
+| 64 (laptop) | 1e-3 | 42,500 | 723 | 1.00× |
+| 128 | 1e-3 | 21,000 | 714 | 0.99× |
+| 256 | 1e-3 | 17,500 | 1,190 | 1.65× |
+| **384** | 1e-3 | **19,000** | **1,938** | **2.68×** |
+| 512 | 1e-3 | none ≥ 10,000 | (1,361) | parked |
+| 512 | √8·1e-3 | ignition @ ~15.3k, truncated @ 15,500 | (2,108) | en route |
+
+The 256→384 local exponent: steps 17.5k → 19k (+8.6% for 1.5× the
+batch — the step law is nearly flat now, exponent 0.21) while epochs
+grow 1.63× (superlinear). Batch size accelerates memorization
+sub-linearly (step 500 at both 256 and 384) while retarding
+generalization super-linearly in epochs — the noise-to-wd operating
+point keeps bending until, at B=512 fixed-lr, the parked phase
+engulfs the budget. **The critical batch at lr 1e-3 sits in
+(384, 512)** — and the b512 ignition at 2,108 epochs under the √8
+rescale says the lr term, not the batch term, is what moves it.
+
+Fishtank per-step calibration (both batch arms concurrent with the
+two TinyMLM arms through their first ~4.5 h): **0.93 s/step @ B=384
+(5h10m / 20k), ~1.23-1.25 s/step @ B=512** (306-311 s per 250-step
+eval interval in the tail; truncated at 15,500 in the 5h22m
+deadline) — with the TinyMLM arms at 0.200 s/step, the round's
+four-way concurrent load matches the round-4 rate curve within ~5%.
+
+The recorded next follow-ups: the b512 crossing itself (fresh run to
+~20k, or resume-grade porting of the grok stream — DSHK v2's resume
+exists, the grok arms predate it); the linear 8× lr rescale (0.008)
+as the other branch of the recipe; B=448 as the next bisect point if
+the bracket needs tightening; and the unchanged round-3/4 items (wd
+sweep, full-batch on smaller-p, Fourier-mode decomposition of the
+l1.ffn readout — the b384/b512 streams now add two more
+transition-window fossil records for the cross-batch inspection
+comparison, once inspect's plan loader generalizes past grok-long).
+
 ## What the deterministic record buys
 
 Whatever the verdict, the artifact is the same: a chronology whose every
