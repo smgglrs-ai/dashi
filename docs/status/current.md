@@ -1326,6 +1326,16 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Open items (do not assume done)
 
+- **DECISION PENDING (2026-12-23, coordinator flagged)**: tempura's
+  AGENTS.md moved from the flat "strongest proof everywhere" mandate
+  to a RISK-TIERED model (Tier 0 full battery for state machines/wire
+  formats/invariant-bearing structs; Tier 1 reference-gated for
+  kernels/forwards; Tier 2 bisect+probe for perf/plumbing; a tracked
+  verification-debt backlog replaces silent deferrals — see tempura's
+  AGENTS.md "Formal Verification" section). dashi still carries the
+  OLD flat mandate. The owner hasn't decided whether dashi mirrors
+  the tiering. A new session should ASK before shipping either way;
+  the coordinator's recommendation was to mirror it.
 - **Kani round-10 window — COMPLETE, CROSS-ARCH (2026-12-23)**: the 12
   staged harnesses from the tinymlm/lrsched/store rounds, run under
   Kani 0.68/CBMC 6.11/CaDiCaL on BOTH hosts (fishtank x86 + gx10-a772
@@ -1354,6 +1364,35 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     SERVICE units, not `--scope` (a scope died with its caller's ssh
     session mid-run; the service relaunch survived). Logs:
     ~/kani-logs-r10 (fishtank), ~/dashi-kani-logs-gb10 (a772).
+
+## Host state (2026-12-23, for a fresh session's pre-flight)
+
+- **Laptop**: main checkout at 7145ce4, clean, single worktree (all
+  branches merged + pruned). Checkpoint streams on disk (git-ignored,
+  regenerable): checkpoints-grok-long (253 MB, the fossil record —
+  every-500-steps through the transition), checkpoints-tinymlm-{smoke,
+  lr1e2,wd0} (39 MB). Verus works here (capped); Kani BANNED here.
+- **fishtank**: dashi clone at fc88de7 (ONE BEHIND main — pull before
+  use). Untracked dirs: results-fishtank/ (1.4 GB — the round-10 arm
+  CSVs+logs, regenerable; the committed copies are in the repo's
+  results/), arms10-work/ and rung1-arms/ (agent scratch —
+  regenerable). Kani toolchain at ~/kani-0.68-root/ (isolated;
+  tempura's 0.67 driver untouched at ~/.cargo/bin/cargo-kani).
+- **gx10-a772**: dashi clone at ~/kani-dashi/dashi @ fc88de7 (pull
+  before use; sibling tempura clone at ~/kani-dashi/tempura —
+  bundle-synced, not a git repo). Kani logs at
+  ~/dashi-kani-logs-gb10/ (24 MB). The dashi-inspect300-a772.service
+  was deliberately stopped (box-protection: the 48G-capped
+  inspect-unwind300 grind pushed available memory to 3.3 Gi — the
+  verdict was already established by its x86 twin). d33b still
+  off-limits per tempura's standing rule unless the owner re-confirms.
+- **GB10s**: all three available per the owner (2026-12-21) but check
+  load first — they run tempura's TP work. Bundle-sync only (no
+  GitHub SSH); HTTPS egress works (crates.io, GitHub releases).
+- **Cross-host fingerprint**: fishtank == laptop ==
+  0x4558c3d239152736 (glibc 2.44; the canary is rustc-independent) —
+  the pair is BIT-CLASS for replay. The GB10s are a DIFFERENT class
+  (aarch64).
   The prior 13/13 cross-arch window (2026-12-22) stands unchanged:
   PASS on x86_64 (fishtank) AND aarch64 (gx10-a772), same-toolchain
   (Kani 0.68.0 / CBMC 6.11.0 / compiled-in CaDiCaL 3.0.0), EXACT
