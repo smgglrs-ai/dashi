@@ -1213,7 +1213,35 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Open items (do not assume done)
 
-- Kani — **COMPLETE AND CROSS-ARCH (2026-12-22): 13/13 staged harnesses
+- **Kani round-10 window — COMPLETE, CROSS-ARCH (2026-12-23)**: the 12
+  staged harnesses from the tinymlm/lrsched/store rounds, run under
+  Kani 0.68/CBMC 6.11/CaDiCaL on BOTH hosts (fishtank x86 + gx10-a772
+  aarch64), exact check-count parity where both ran:
+  - dashi-opt crate (adamw + 4 schedule): 5/5 PASS as-staged, both
+    hosts (46 s/50 s).
+  - ternarize: PASS as-staged both hosts; ternary accumulate/
+    transpose/weight-grad: FAIL as-staged at unwind(8) (16-iter setup
+    loops, unwinding assertion), PASS at unwind(20) both hosts (28 s/
+    39 s).
+  - mlgru forward+backward: FAIL at (8) and (20); **PASS at unwind(84)
+    BOTH hosts** (0/810 checks, 7 unreachable; 4108 s x86 / 9189 s
+    aarch64).
+  - magic-dispatch (dashi-exp) ×3: PATHOLOGICAL — as-staged the
+    harnesses carry no annotation so CBMC never gets a bound
+    (unbounded symex, 2900+ unwinding iterations; snapshots in
+    asstaged-*-pathology-snapshot.txt); at --default-unwind 300 the
+    256-byte-fill symex EXCEEDS 48G and dies at its own cap
+    (journal-confirmed kernel oom-kill) — the canonical fix is harness
+    RESTRUCTURING (smaller fixtures + explicit annotations), recorded;
+    do not brute-force with larger caps.
+  - CANONICAL FIXES COMMITTED (3f915fd): ternary unwind(20), mlgru
+    unwind(84), each with the measured bound + do-not-lower comment.
+  - Runbook notes: the 48G cap was needed just for goto-cc LINKING
+    (33.4 GB anon-RSS at 32G OOM'd); long runs must launch as systemd
+    SERVICE units, not `--scope` (a scope died with its caller's ssh
+    session mid-run; the service relaunch survived). Logs:
+    ~/kani-logs-r10 (fishtank), ~/dashi-kani-logs-gb10 (a772).
+  The prior 13/13 cross-arch window (2026-12-22) stands unchanged:
   PASS on x86_64 (fishtank) AND aarch64 (gx10-a772), same-toolchain
   (Kani 0.68.0 / CBMC 6.11.0 / compiled-in CaDiCaL 3.0.0), EXACT
   check-count parity on every row (e.g. 413/449/819/757/751 checks,
