@@ -1,0 +1,4 @@
+[08:59:59] launching b512-cross timeout=28680s
+[08:59:59] launching b512-lin8 timeout=28680s
+[08:59:59] launching tinymlm-wd001 timeout=28680s
+[08:59:59] launching tinymlm-halve-wd001 timeout=28680s

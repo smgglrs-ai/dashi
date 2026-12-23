@@ -1,6 +1,18 @@
 # dashi status — current
 
-Last updated: 2026-12-23 (feat/store2 — **THE DSHK-v2 PORT + THE BRANCH
+Last updated: 2026-12-23 (feat/arms10 — **THE B512 CROSSING + TINYMLM
+RUNG 2**: the √8-lr arm's transition captured in full (ignition at
+15,375 = 2,090 epochs = 2.9× B=64's mark; a three-stage S-curve with
+a CONSOLIDATION phase 53-63% between ignition and the final climb
+56→75→82.5%, ending at 80.7% / CE 0.83 at the 18,875-step timeout;
+the 49-row prefix congruence vs round-4 BIT-EXACT) and the linear-8×
+arm a recorded negative (no transition, unstable training — √8 is the
+recipe); the wd bracket {0, 0.01, 0.1} COMPLETE with NO
+stable-generalizing basin (wd 0.01 memorizes stably, drifts to val
+20.6% at CE 8.67 — an overconfident memorizer vs wd01's calibrated
+20.4%-at-2.20: bracket comparisons must carry the CE; the lr-halving
+lever negative at 13.1%);
+feat/store2 — **THE DSHK-v2 PORT + THE BRANCH
 PRIMITIVE**: the grokking arms now write resume-grade v2 streams
 (sidecar + dense + resume checkpoints through the train_with_capture
 machinery, the recorded .bin fossils still loading behind a
@@ -808,6 +820,32 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     and B=256?) — inspect's plan loader is grok-long-specific today
     (generalizing it is the prerequisite).
 
+- **ROUND 6 RESULT (feat/arms10, 2026-12-23): THE B512 CROSSING + THE
+  RECIPE — the √8-lr arm's transition captured in full (timeout at
+  18,875 steps, 80.7% val / CE 0.83; ignition at 15,375 = 2,090
+  epochs = 2.9× B=64's mark; a three-stage S-curve with a CONSOLIDATION
+  phase 53-63% between ignition and the final climb 56→75→82.5%; the
+  49-row prefix congruence vs the round-4 arm BIT-EXACT), and the
+  linear 8× arm is a recorded negative (15k steps, NO transition, val
+  42.6% flat CE ~3.4, unstable training — √8 is the right rescale,
+  linear 8× too hot). The batch-scaling cost even correctly rescaled:
+  ~3× more epochs than B=64 (~24× total compute). Follow-ups: the 90%
+  completion run, B=448 if the bracket tightens, the cross arm's
+  fine-sampled S-curve through the Fourier/SVD analyses (the
+  consolidation phase is new territory), and the TinyMLM rung-2 items
+  (below).
+- **RUNG 2 RESULT (feat/arms10, 2026-12-23): THE TINYMLM WD BRACKET —
+  the three-point sweep {0, 0.01, 0.1} is complete with NO
+  stable-generalizing basin anywhere on it. wd0 memorizes stably
+  (train 100% @ 16,250, val 15.0%, CE 11.28); wd001 memorizes at the
+  same step and drifts to val 20.6% (CE 8.67 — an OVERCONFIDENT
+  memorizer, 1.9× uniform: bracket comparisons must carry the CE, not
+  just the acc; the two 20%-val arms are different states); wd01
+  (round 1) never memorizes, climbs to val 20.4% at CE 2.20
+  (calibrated), then collapses to uniform at 30k. The lr-halving lever
+  at wd 0.01 is a recorded negative (val 13.1%). Follow-ups: the
+  90k-step wd-0.01 ignition probe, collapse-window inspection of the
+  wd01 fossil, int8 activation quant, wd-warmup.
 - **ROUND 5 RESULT (feat/rung1, 2026-12-23): THE B=512 EXTENSION + THE
   B=384 CRITICAL-BATCH BISECT + THE FIRST CROSS-HOST FINGERPRINT DATA
   POINT.** Round 4's two recorded follow-ups, run ON FISHTANK
@@ -1207,6 +1245,81 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     does a stable-generalizing basin exist for the
     recurrent-plus-ternary mixer on this task at all.
 
+- **SCALE LADDER RUNG 2 (feat/arms10, 2026-12-23): TinyMLM — THE wd-SWEEP
+  MIDDLE POINT + THE lr-HALVING LEVER. BRACKET VERDICT: wd 0.01 =
+  MEMORIZE-WITHOUT-GENERALIZE at ~20% val, STABLY — no collapse, no
+  grokking; the three-point wd bracket is COMPLETE with NO
+  stable-generalizing basin anywhere on it, and the paper's lr-halving
+  recipe lever is a recorded NEGATIVE at this wd.** Two more fishtank
+  arms, run concurrent with the round-5 b512 arms (same discipline: 4 GB
+  caps, niced, det-gate per arm ON fishtank first, 2×300 steps
+  bit-identical PASS; host+arch provenance in the manifests,
+  fingerprint 0x4558c3d239152736 — the bit-class host pair):
+  - `grok-tinymlm-wd001` — rung-1 follow-up (a)'s first half: the
+    recorded rung-1 recipe at the sweep's missing middle point —
+    `--lr 0.004 --lr-schedule cosine --warmup 500 --lr-min 1e-5
+    --wd 0.01 --frac 0.4 --batch-size 64 --steps 45000 --eval-every
+    250` (~765 epochs).
+  - `grok-tinymlm-halve-wd001` — rung-1 follow-up (c)'s halving half:
+    the same config with `--lr-schedule halving --halve-every 5000`
+    (lr 0.004 stepwise-halved to the 1e-5 floor by 45k).
+  - **wd001 VERDICT — THE MEMORIZE BASIN HOLDS AND DRIFTS**: train ≥99%
+    at step 16,250 — the SAME eval step as wd0 (wd 0.01 does not delay
+    memorization at all under this recipe; wd 0.1 suppresses the basin
+    entirely) — then a SLOW, NOISY val-acc climb 15.3% → 20.6% over the
+    remaining 29k steps (peak 20.9% @ 43,750; STILL RISING at the 45k
+    cutoff; 250-step deltas stdev 0.9 pts — drift, not the wd01 arm's
+    violent-excursion oscillation class). Final train CE 0.000229 /
+    acc 1.000; val acc 20.63% but val CE 8.67 ≈ 1.9× uniform
+    (ln 97 ≈ 4.57): the val win is OVERCONFIDENT-MEMORIZER structure,
+    not the calibrated climbing state the wd01 arm briefly held at its
+    own 20.4% peak (val CE 2.20 there). NO collapse (the wd01 arm's
+    step-30k cliff never comes — the basin is stable at wd 0.01) and NO
+    grokking (analyzer: "generalization step: none", "GROKKING
+    SIGNATURE: NOT observed").
+  - **halve-wd001 VERDICT — FASTER MEMORIZATION, LESS STRUCTURE: the
+    lr-halving lever is NEGATIVE at wd 0.01**: memorization fires EARLY
+    at 10,250 (lr has halved twice → 1e-3; the decayed-lr arm locks the
+    lattice in ~6k steps sooner than cosine) but the val climb is WORSE:
+    13.13% final (vs 20.63%), peak 13.7% @ 38,000, val CE 9.70. The
+    sustained high-lr stretch under the 45k cosine horizon is what buys
+    the val structure; rapidly-decayed lr reproduces the wd0 arm's
+    flat-memorizer shape (13% vs wd0's 15%) minus the drift. The
+    schedule and wd levers are NOT independent knobs — both act on the
+    same memorize-vs-explore balance (lower noise → earlier, shallower
+    memorization), from opposite sides.
+  - **THE THREE-POINT wd BRACKET (cosine recipe, mod-97 addition, frac
+    0.4, B=64, 45k steps)**: wd 0 = memorize stably, val 15.0% flat;
+    wd 0.01 = memorize stably, val drifting to 20.6%, no collapse; wd
+    0.1 = never memorizes, unstable excursion to 20.4% (val CE 2.20 —
+    the sweep's only CALIBRATED 20%) then catastrophic collapse to
+    uniform at 30k. **No point groks and no point holds a
+    stable-generalizing basin** — rung 1's "the interesting wd is
+    between" hypothesis is REFUTED in its hopeful reading: the middle
+    does not interpolate the wd01 excursion, it joins wd0's basin with
+    a wd-pressure val drift on top. And the peak-val-acc comparison
+    (20.4 vs 20.6) MISLEADS across arms — the two 20%s are DIFFERENT
+    STATES (calibrated-climbing vs overconfident-memorizer, val CE
+    2.20 vs 8.67); bracket comparisons must carry the CE alongside the
+    acc.
+  - Fishtank calibration: 0.199/0.199 s/step @ TinyMLM-B64 under
+    four-way concurrent load (2h29m per 45k arm) — matches rung 1's
+    0.200 point.
+  - Artifacts: results/grok-tinymlm-{wd001,halve-wd001}.{csv,log,manifest},
+    results/detgate-arms10-tinymlm-{wd001,halve-wd001}.txt,
+    results/arms10-tinymlm-{wd001,halve-wd001}.stdout.log; checkpoint
+    streams (every 500 steps; wd001's spans the memorize-and-drift
+    window) stay on fishtank (regenerable from config lines).
+  - Recorded next: (b) COLLAPSE-WINDOW INSPECTION (rung-1's fossil
+    record, plus wd001's memorize-drift stream as the stable-basin
+    control arm); (c)'s int8 activation quantization half; (d) REFINED —
+    the wd001 drift was still rising at 45k, so a 90k-step cosine at
+    wd 0.01 is the cheap "does the drift ever ignite" probe; rung-1
+    (a)'s wd-warmup variant remains untested. The two B=512 arms of
+    the same launch (b512-cross, b512-lin8 — round 5's "b512 crossing"
+    and "linear 8× lr rescale" follow-ups) were still RUNNING at this
+    entry; their analysis lands as its own round.
+
 - **docs site**: Zola + adidoks (theme submodule, same as tempura),
   16 pages / 7 sections of teaching curriculum; `zola build` green locally,
   pages.yml deploys on docs/** pushes.
@@ -1315,10 +1428,15 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
   FIRST CROSS-HOST FINGERPRINT data point landed with it (fishtank ==
   laptop, confirmed by a byte-identical cross-host replay — the pair
   upgrades to BIT-CLASS); see the ROUND 5 + RUNG 1 entries above.
-  Remaining recorded follow-ups: the b512 crossing itself, the linear
-  8× lr rescale, B=448 if the bracket needs tightening, the TinyMLM
-  rung-2 items (intermediate wd 0.01, collapse-window inspection of
-  the wd01 fossil record), the bin-40 ablation, the l1.ffn SVD/rank
+  Remaining recorded follow-ups: the b512 crossing itself and the linear
+  8× lr rescale (IN FLIGHT 2026-12-23 — the feat/arms10 launch's
+  b512-cross and b512-lin8 arms, still running at the rung-2 write-up;
+  their analysis lands as its own round), B=448 if the bracket needs
+  tightening, the TinyMLM rung-2 items — intermediate wd 0.01 + lr
+  halving CLOSED (feat/arms10, see the RUNG 2 entry), collapse-window
+  inspection of the wd01 fossil record (plus wd001's memorize-drift
+  stream as the stable-basin control), int8 activation quantization,
+  wd-warmup, the 90k-step wd-0.01 ignition probe — the bin-40 ablation, the l1.ffn SVD/rank
   trajectory, full-batch on
   smaller-p, and a wd sweep.
 - ~~TLA+ model of the DP step protocol (conservation: each gradient batch
@@ -1506,7 +1624,12 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
   clone's working tree is on that branch, not origin/main. Nothing was
   pushed (per policy). Whoever merges next needs to reconcile BOTH
   lineages (the kani bounds commit is not in the laptop lineage; the
-  loop/batch/scaling rounds are not on origin).
+  loop/batch/scaling rounds are not on origin). UPDATE (2026-12-23
+  afternoon): laptop main has since advanced again — 6ebf654 "policy:
+  watcher discipline" prescribes the BROKEN `pgrep -f` waiter form
+  (the arms10 zombie-waiter incident, same day); feat/arms10 carries
+  the CORRECTED PID-based text in AGENTS.md — resolve that hunk toward
+  feat/arms10, not 6ebf654.
 - tempura main's aarch64 port IS merged (33875ca) — tempura's AGENTS.md line
   claiming otherwise is STALE; dashi depends on tp-ring only, which builds
   everywhere by design (engine-independent).

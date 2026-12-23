@@ -372,23 +372,20 @@ curriculum in the same commit that adds a capability an article covers.
   Cross-branch API drift (a branch cut before a struct grew fields) is the
   other merge-time failure class: the compiler catches it, so the gate is
   the fix.
-- **Watcher discipline (2026-12-23, user directive)**: monitoring remote
-  jobs uses ACTIVE pollers — `while pgrep -f '<pattern>' >/dev/null; do
-  sleep 30; done` then collect IMMEDIATELY — never long fixed sleeps
-  (`sleep 2400; check`). A job that dies in 84 seconds must be noticed
-  within 30 seconds, not after a 45-minute nap; a job that runs 4 hours
-  costs the poller nothing. Applies to every agent watching a
-  backgrounded run: arm the loop-until-done poller, collect on wake.
-  **THE SELF-MATCH HAZARD (2026-12-23, found live)**: a watcher's own
-  command line CONTAINS its pgrep pattern — `pgrep -f` matches the
-  watcher itself (and sibling watchers) and the loop NEVER exits: the
-  jobs die on schedule, the waiters become immortal zombies, and the
-  agent is never woken (the TinyMLM arms' completions were missed this
-  way). NEVER wait via `pgrep -f <pattern>` where any live process's
-  cmdline — including the watcher's own — contains the pattern. Wait on
-  CAPTURED PIDs (`while kill -0 $PID 2>/dev/null; do sleep 30; done`) or
-  exact process NAMES (`pgrep -x <comm>`, which cannot match a cmdline
-  string); prefer recording `$!` at launch.
+- **Watcher discipline (2026-12-23, user directive; corrected same day
+  after the arms10 incident)**: monitoring backgrounded/remote jobs uses
+  ACTIVE pollers that wait on CAPTURED PIDs — at launch, record the
+  job's PID (`$!` of the wrapped command, or the `timeout` wrapper's
+  PID); then `while kill -0 $PID 2>/dev/null; do sleep 30; done` and
+  collect IMMEDIATELY on wake. NEVER `while pgrep -f '<pattern>'` as
+  the wait condition: the waiter's own `bash -c` cmdline contains the
+  pattern, so pgrep matches the waiter itself (and its siblings) and
+  the loop becomes IMMORTAL — this left zombie waiters and a lost wake
+  on 2026-12-23 (the main-branch policy commit of the same morning
+  prescribed exactly this broken form; resolve any merge toward THIS
+  text). A poll on a dead PID must exit within one interval, a
+  4-hour job costs the poller nothing, and a failed ssh in a remote
+  poll fails VISIBLE (exits the loop) rather than hanging.
   **THE DUPLICATE-AGENT HAZARD (2026-12-23, found live)**: a follow-up
   sent to a running agent may SPAWN A NEW SESSION instead of joining —
   check the returned sessionID against the original; if it differs, you

@@ -550,3 +550,44 @@ decay (the standard remedy when generalization stalls), per-example loss
 chronologies through the transition, and — once the checkpoint stream
 meets tempura's replay — circuit-level inspection of the generalizing
 solution at the moment it forms.
+
+## Round 6 — the b512 crossing and the recipe (2026-12-23)
+
+The round-5 extension truncated mid-S-curve at 15,500 steps (ignition
+recorded, val 45→55%); this round's `b512-cross` arm re-ran the same
+config at finer eval resolution (every 125 steps) with a 20k budget —
+and captured the full transition shape before its timeout:
+
+| phase | steps | val acc |
+|---|---|---|
+| memorization | 500 | ~41% (the plateau, reached immediately) |
+| precursor decline | 500 → 15,000 | CE 4.0 → 2.3 (monotone fall) |
+| **ignition** | **15,375** | **45.4% → 53.4%** (one eval interval) |
+| consolidation | 15,500 → 18,000 | 53–63% (oscillating, drifting down) |
+| **final climb** | **18,125 → 18,375** | **56.3% → 75.0% → 82.5%** |
+| timeout | 18,875 | 80.7% final (CE 0.83) |
+
+The 90% threshold was not reached before the budget ended — the
+completion is a follow-up run away — but the transition's shape is
+unambiguous and fully captured: a three-stage S-curve with a
+consolidation phase between ignition and the final climb that the
+coarser eval grid of earlier rounds never resolved. **The prefix
+congruence gate passed bit-exactly**: all 49 of the round-4 arm's eval
+rows (steps 0–12,000) are byte-identical in this run's record — a free
+cross-run determinism check on the real config.
+
+The recipe point: the B=512 √8-lr arm transitions at ~15,400 steps
+(≈2,090 epochs — **2.9× B=64's 723-epoch mark**, even with the
+rescale). The `b512-lin8` arm (linear 8× lr) ran its full 15k budget
+with NO transition: val 42.6% final, val CE flat ~3.4, and an unstable
+training trajectory (train CE spiking mid-run). **√8 is the right
+rescale; linear 8× is too hot** — it destabilizes without igniting.
+The batch-scaling cost is real and large: even correctly rescaled,
+B=512 needs ~3× more epochs than B=64 to grok, placing the total
+compute at ~24× B=64's per-transition compute (8× batch × 3× epochs).
+
+Recorded follow-ups: the 90%+ completion run (fresh, or a v2-stream
+resume arm), the B=448 bisect if the bracket tightens, and the
+transition-window inspection of the cross arm's stream (its S-curve is
+the finest-sampled transition in the record — the consolidation phase
+is new territory for the Fourier and SVD analyses).
