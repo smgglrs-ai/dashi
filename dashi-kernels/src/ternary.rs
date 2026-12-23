@@ -379,7 +379,10 @@ mod kani_proofs {
     /// ANY ternary codes (codes drawn from the ternary set directly — the
     /// integers are the trusted alphabet).
     #[kani::proof]
-    #[kani::unwind(8)]
+    // Measured bound (2026-12-23 fishtank+a772 window): unwind(8) FAILS on the
+    // 16-iteration setup loops (unwinding assertion); 20 verifies in 28s/39s
+    // x86/aarch64. Do not lower without re-verifying.
+    #[kani::unwind(20)]
     fn ternary_accumulate_bounded_no_panic() {
         const N: usize = 4;
         const K: usize = 4;
@@ -404,7 +407,10 @@ mod kani_proofs {
     /// The transpose accumulate: same class, column pass over the same
     /// codes — indices provably in bounds for every (n, k) of the harness.
     #[kani::proof]
-    #[kani::unwind(8)]
+    // Measured bound (2026-12-23 fishtank+a772 window): unwind(8) FAILS on the
+    // 16-iteration setup loops (unwinding assertion); 20 verifies in 28s/39s
+    // x86/aarch64. Do not lower without re-verifying.
+    #[kani::unwind(20)]
     fn ternary_transpose_bounded_no_panic() {
         const N: usize = 4;
         const K: usize = 4;
@@ -428,7 +434,10 @@ mod kani_proofs {
 
     /// The STE weight gradient: pure outer product, in bounds, finite.
     #[kani::proof]
-    #[kani::unwind(8)]
+    // Measured bound (2026-12-23 fishtank+a772 window): unwind(8) FAILS on the
+    // 16-iteration setup loops (unwinding assertion); 20 verifies in 28s/39s
+    // x86/aarch64. Do not lower without re-verifying.
+    #[kani::unwind(20)]
     fn ternary_weight_grad_bounded_no_panic() {
         const M: usize = 4;
         const K: usize = 4;

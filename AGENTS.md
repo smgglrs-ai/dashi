@@ -396,6 +396,10 @@ curriculum in the same commit that adds a capability an article covers.
   original a STAND-DOWN (either-way-safe wording: the original does
   nothing further; a fresh session just confirms and terminates).
   Unmanaged duplicates collide on worktrees, commits and remote lanes.
+  A `session not found` error may be TRANSIENT — retry the ID once
+  before assuming death and spawning a replacement (a "dead" Kani
+  agent turned out alive and superior to its rushed replacement, which
+  then had to be stood down itself).
 - Rust edition 2021, resolver v2
 - No comments unless the WHY is non-obvious
 - Tests go in `#[cfg(test)] mod tests` at the bottom of each file; Kani

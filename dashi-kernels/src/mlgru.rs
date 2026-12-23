@@ -339,7 +339,11 @@ mod kani_proofs {
     /// pre-activations: no panic, every intermediate finite (|h| bounded
     /// by T·max|c| — linear growth, far from overflow at these dims).
     #[kani::proof]
-    #[kani::unwind(8)]
+    // Measured bound (2026-12-23 window): unwind(8) and (20) FAIL on the
+    // 16-iteration setup loops + the T*D recurrence unwinding; (84)
+    // verifies (0/810 checks, 4108s x86 under CaDiCaL). Do not lower
+    // without re-verifying.
+    #[kani::unwind(84)]
     fn mlgru_forward_backward_bounded_no_panic() {
         const T: usize = 4;
         const D: usize = 4;
