@@ -150,6 +150,7 @@ fn det_gate(flags: &[String]) {
     cfg.eval_every = 250;
     let mut stem = PathBuf::from("results/grok-detgate");
     parse_flags(flags, &mut cfg, &mut stem);
+    println!("det-gate: {}", grokking::host_provenance());
     let t0 = Instant::now();
     let a = grokking::run(&cfg, &mut None);
     let b = grokking::run(&cfg, &mut None);
@@ -302,6 +303,7 @@ fn run_pilot(cfg: &GrokConfig, stem: &Path) {
     let mut out = Some(RunOutput::create(stem, cfg).expect("output"));
     if let Some(o) = out.as_mut() {
         o.log_line(&format!("[start] {}", cfg.one_line()));
+        o.log_line(&format!("[host] {}", grokking::host_provenance()));
     }
     let t0 = Instant::now();
     let result = grokking::run(cfg, &mut out);

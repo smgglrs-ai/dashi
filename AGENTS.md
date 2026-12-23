@@ -140,7 +140,12 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     modular arithmetic (Power et al. 2022 class) —
                     deterministic dataset/split/batch (pure functions of
                     recorded seeds), mini-batch training through dp_step,
-                    eval chronology as CSV + checkpoint stream, smoke /
+                    eval chronology as CSV + checkpoint stream with the
+                    run's HOST+ARCH PROVENANCE (uname -n -m, glibc, rustc)
+                    in the CSV header comment and every det-gate/run log
+                    (2026-12-23: bit-replay is per host class and the class
+                    must be identifiable from the artifact alone; the
+                    fingerprint canary is still backlog), smoke /
                     det-gate / run / analyze subcommands (det-gate takes
                     the same flags as run, defaults 2x500 steps; flags:
                     --steps --wd --frac --lr --lr-schedule

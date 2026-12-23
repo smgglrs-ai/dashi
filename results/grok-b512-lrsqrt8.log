@@ -1,0 +1,76 @@
+[start] p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=512 steps=12000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.00283 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1
+[host] host: fishtank.home.local x86_64 | glibc: ldd (GNU libc) 2.44 | rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+[eval      0] train_loss=4.632486 train_acc=0.0080 val_loss=4.644090 val_acc=0.0120 (+3.6s)
+[eval    250] train_loss=3.986882 train_acc=0.1175 val_loss=4.980088 val_acc=0.0170 (+381.1s)
+[checkpoint    500] results/grok-b512-lrsqrt8-checkpoints/step-000500.bin
+[eval    500] train_loss=0.031330 train_acc=0.9995 val_loss=5.033580 val_acc=0.3647 (+374.3s)
+[eval    750] train_loss=0.018347 train_acc=1.0000 val_loss=5.000745 val_acc=0.3673 (+371.7s)
+[checkpoint   1000] results/grok-b512-lrsqrt8-checkpoints/step-001000.bin
+[eval   1000] train_loss=0.013899 train_acc=0.9995 val_loss=4.930932 val_acc=0.3710 (+372.5s)
+[eval   1250] train_loss=0.044707 train_acc=0.9960 val_loss=5.247282 val_acc=0.3647 (+388.9s)
+[checkpoint   1500] results/grok-b512-lrsqrt8-checkpoints/step-001500.bin
+[eval   1500] train_loss=0.004521 train_acc=1.0000 val_loss=4.900391 val_acc=0.3927 (+312.9s)
+[eval   1750] train_loss=0.005934 train_acc=1.0000 val_loss=4.737776 val_acc=0.3903 (+300.7s)
+[checkpoint   2000] results/grok-b512-lrsqrt8-checkpoints/step-002000.bin
+[eval   2000] train_loss=0.005406 train_acc=1.0000 val_loss=4.581141 val_acc=0.3953 (+309.2s)
+[eval   2250] train_loss=0.005082 train_acc=1.0000 val_loss=4.943748 val_acc=0.3927 (+330.9s)
+[checkpoint   2500] results/grok-b512-lrsqrt8-checkpoints/step-002500.bin
+[eval   2500] train_loss=0.003534 train_acc=1.0000 val_loss=4.669888 val_acc=0.3953 (+291.8s)
+[eval   2750] train_loss=0.004008 train_acc=1.0000 val_loss=4.538115 val_acc=0.3953 (+295.1s)
+[checkpoint   3000] results/grok-b512-lrsqrt8-checkpoints/step-003000.bin
+[eval   3000] train_loss=0.004283 train_acc=1.0000 val_loss=4.404702 val_acc=0.3993 (+312.9s)
+[eval   3250] train_loss=0.004653 train_acc=1.0000 val_loss=4.351670 val_acc=0.3960 (+295.4s)
+[checkpoint   3500] results/grok-b512-lrsqrt8-checkpoints/step-003500.bin
+[eval   3500] train_loss=0.004719 train_acc=1.0000 val_loss=4.637718 val_acc=0.4007 (+313.9s)
+[eval   3750] train_loss=0.003943 train_acc=1.0000 val_loss=4.464448 val_acc=0.4030 (+338.3s)
+[checkpoint   4000] results/grok-b512-lrsqrt8-checkpoints/step-004000.bin
+[eval   4000] train_loss=0.004143 train_acc=1.0000 val_loss=4.344799 val_acc=0.4000 (+336.9s)
+[eval   4250] train_loss=0.004106 train_acc=1.0000 val_loss=4.260779 val_acc=0.4030 (+345.5s)
+[checkpoint   4500] results/grok-b512-lrsqrt8-checkpoints/step-004500.bin
+[eval   4500] train_loss=0.003766 train_acc=1.0000 val_loss=4.245865 val_acc=0.4013 (+347.6s)
+[eval   4750] train_loss=0.003735 train_acc=1.0000 val_loss=4.130679 val_acc=0.4020 (+348.7s)
+[checkpoint   5000] results/grok-b512-lrsqrt8-checkpoints/step-005000.bin
+[eval   5000] train_loss=0.105072 train_acc=0.9860 val_loss=4.288289 val_acc=0.3717 (+351.6s)
+[eval   5250] train_loss=0.003243 train_acc=1.0000 val_loss=4.343794 val_acc=0.4040 (+344.6s)
+[checkpoint   5500] results/grok-b512-lrsqrt8-checkpoints/step-005500.bin
+[eval   5500] train_loss=0.003026 train_acc=1.0000 val_loss=4.222558 val_acc=0.4023 (+359.2s)
+[eval   5750] train_loss=0.003229 train_acc=1.0000 val_loss=4.115454 val_acc=0.4040 (+404.5s)
+[checkpoint   6000] results/grok-b512-lrsqrt8-checkpoints/step-006000.bin
+[eval   6000] train_loss=0.003428 train_acc=1.0000 val_loss=4.028771 val_acc=0.4013 (+411.4s)
+[eval   6250] train_loss=0.015932 train_acc=0.9965 val_loss=4.017290 val_acc=0.4003 (+421.6s)
+[checkpoint   6500] results/grok-b512-lrsqrt8-checkpoints/step-006500.bin
+[eval   6500] train_loss=0.003748 train_acc=1.0000 val_loss=4.119937 val_acc=0.4063 (+350.8s)
+[eval   6750] train_loss=0.003230 train_acc=1.0000 val_loss=4.014569 val_acc=0.4053 (+329.9s)
+[checkpoint   7000] results/grok-b512-lrsqrt8-checkpoints/step-007000.bin
+[eval   7000] train_loss=0.003247 train_acc=1.0000 val_loss=3.928772 val_acc=0.4050 (+341.6s)
+[eval   7250] train_loss=0.003318 train_acc=1.0000 val_loss=3.877301 val_acc=0.4043 (+334.6s)
+[checkpoint   7500] results/grok-b512-lrsqrt8-checkpoints/step-007500.bin
+[eval   7500] train_loss=0.003242 train_acc=1.0000 val_loss=3.847475 val_acc=0.4043 (+329.1s)
+[eval   7750] train_loss=0.003236 train_acc=1.0000 val_loss=3.804866 val_acc=0.4040 (+329.7s)
+[checkpoint   8000] results/grok-b512-lrsqrt8-checkpoints/step-008000.bin
+[eval   8000] train_loss=0.011863 train_acc=1.0000 val_loss=3.904549 val_acc=0.4017 (+331.2s)
+[eval   8250] train_loss=0.004415 train_acc=1.0000 val_loss=3.747346 val_acc=0.4070 (+332.6s)
+[checkpoint   8500] results/grok-b512-lrsqrt8-checkpoints/step-008500.bin
+[eval   8500] train_loss=0.003963 train_acc=1.0000 val_loss=3.699313 val_acc=0.4097 (+332.4s)
+[eval   8750] train_loss=0.003830 train_acc=1.0000 val_loss=3.642472 val_acc=0.4080 (+306.6s)
+[checkpoint   9000] results/grok-b512-lrsqrt8-checkpoints/step-009000.bin
+[eval   9000] train_loss=0.003515 train_acc=1.0000 val_loss=3.592897 val_acc=0.4107 (+295.9s)
+[eval   9250] train_loss=0.003518 train_acc=1.0000 val_loss=3.613267 val_acc=0.4103 (+298.1s)
+[checkpoint   9500] results/grok-b512-lrsqrt8-checkpoints/step-009500.bin
+[eval   9500] train_loss=0.004021 train_acc=1.0000 val_loss=3.587273 val_acc=0.4087 (+299.3s)
+[eval   9750] train_loss=0.004786 train_acc=1.0000 val_loss=3.499472 val_acc=0.4130 (+298.6s)
+[checkpoint  10000] results/grok-b512-lrsqrt8-checkpoints/step-010000.bin
+[eval  10000] train_loss=0.004033 train_acc=1.0000 val_loss=3.437623 val_acc=0.4127 (+293.2s)
+[eval  10250] train_loss=0.003772 train_acc=1.0000 val_loss=3.414742 val_acc=0.4137 (+296.1s)
+[checkpoint  10500] results/grok-b512-lrsqrt8-checkpoints/step-010500.bin
+[eval  10500] train_loss=0.003689 train_acc=1.0000 val_loss=3.411137 val_acc=0.4137 (+298.4s)
+[eval  10750] train_loss=0.003480 train_acc=1.0000 val_loss=3.383726 val_acc=0.4160 (+328.4s)
+[checkpoint  11000] results/grok-b512-lrsqrt8-checkpoints/step-011000.bin
+[eval  11000] train_loss=0.003027 train_acc=1.0000 val_loss=3.219598 val_acc=0.4180 (+328.3s)
+[eval  11250] train_loss=0.002742 train_acc=1.0000 val_loss=3.194060 val_acc=0.4170 (+325.4s)
+[checkpoint  11500] results/grok-b512-lrsqrt8-checkpoints/step-011500.bin
+[eval  11500] train_loss=0.002851 train_acc=1.0000 val_loss=3.168618 val_acc=0.4183 (+320.3s)
+[eval  11750] train_loss=0.002807 train_acc=1.0000 val_loss=3.189316 val_acc=0.4150 (+314.2s)
+[checkpoint  12000] results/grok-b512-lrsqrt8-checkpoints/step-012000.bin
+[eval  12000] train_loss=0.002830 train_acc=1.0000 val_loss=3.204277 val_acc=0.4140 (+313.7s)
+[done] wall 4h26m33s

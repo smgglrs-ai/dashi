@@ -1,0 +1,7 @@
+=== grokking pilot: results/grok-b128 ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=128 steps=45000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1
+wall: 4h18m16s (2.9 steps/s)
+memorization step: 1000 (val_acc 0.4073 there)
+generalization step (val_acc >= 0.90): 21000
+final @ step 45000: train_loss=0.001154 train_acc=1.0000 val_loss=0.011373 val_acc=0.9993
+GROKKING SIGNATURE: NOT observed

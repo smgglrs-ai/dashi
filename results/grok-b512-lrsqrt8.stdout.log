@@ -1,0 +1,7 @@
+=== grokking pilot: results/grok-b512-lrsqrt8 ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=512 steps=12000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.00283 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1
+wall: 4h26m33s (0.8 steps/s)
+memorization step: 500 (val_acc 0.3647 there)
+generalization step: none (val acc never reached 90%)
+final @ step 12000: train_loss=0.002830 train_acc=1.0000 val_loss=3.204277 val_acc=0.4140
+GROKKING SIGNATURE: NOT observed
