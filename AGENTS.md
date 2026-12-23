@@ -389,6 +389,13 @@ curriculum in the same commit that adds a capability an article covers.
   CAPTURED PIDs (`while kill -0 $PID 2>/dev/null; do sleep 30; done`) or
   exact process NAMES (`pgrep -x <comm>`, which cannot match a cmdline
   string); prefer recording `$!` at launch.
+  **THE DUPLICATE-AGENT HAZARD (2026-12-23, found live)**: a follow-up
+  sent to a running agent may SPAWN A NEW SESSION instead of joining —
+  check the returned sessionID against the original; if it differs, you
+  now have TWO agents owning one task and must immediately send the
+  original a STAND-DOWN (either-way-safe wording: the original does
+  nothing further; a fresh session just confirms and terminates).
+  Unmanaged duplicates collide on worktrees, commits and remote lanes.
 - Rust edition 2021, resolver v2
 - No comments unless the WHY is non-obvious
 - Tests go in `#[cfg(test)] mod tests` at the bottom of each file; Kani
