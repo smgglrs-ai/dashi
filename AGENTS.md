@@ -271,6 +271,14 @@ curriculum in the same commit that adds a capability an article covers.
 ## Conventions
 
 - All commits must be signed off (`git commit -s`)
+- **Merge discipline (2026-12-23, learned the hard way)**: a conflicted file
+  can carry MULTIPLE conflict regions — `grep -c '<<<<<<<'` EVERY touched
+  file after resolving, and GATE the merge commit on `cargo test` actually
+  passing (chain the verification with `&&`, never `;` — a broken merge
+  reached origin once because the checks ran but didn't halt the commit).
+  Cross-branch API drift (a branch cut before a struct grew fields) is the
+  other merge-time failure class: the compiler catches it, so the gate is
+  the fix.
 - Rust edition 2021, resolver v2
 - No comments unless the WHY is non-obvious
 - Tests go in `#[cfg(test)] mod tests` at the bottom of each file; Kani
