@@ -379,6 +379,16 @@ curriculum in the same commit that adds a capability an article covers.
   within 30 seconds, not after a 45-minute nap; a job that runs 4 hours
   costs the poller nothing. Applies to every agent watching a
   backgrounded run: arm the loop-until-done poller, collect on wake.
+  **THE SELF-MATCH HAZARD (2026-12-23, found live)**: a watcher's own
+  command line CONTAINS its pgrep pattern — `pgrep -f` matches the
+  watcher itself (and sibling watchers) and the loop NEVER exits: the
+  jobs die on schedule, the waiters become immortal zombies, and the
+  agent is never woken (the TinyMLM arms' completions were missed this
+  way). NEVER wait via `pgrep -f <pattern>` where any live process's
+  cmdline — including the watcher's own — contains the pattern. Wait on
+  CAPTURED PIDs (`while kill -0 $PID 2>/dev/null; do sleep 30; done`) or
+  exact process NAMES (`pgrep -x <comm>`, which cannot match a cmdline
+  string); prefer recording `$!` at launch.
 - Rust edition 2021, resolver v2
 - No comments unless the WHY is non-obvious
 - Tests go in `#[cfg(test)] mod tests` at the bottom of each file; Kani
