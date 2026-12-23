@@ -1,0 +1,5 @@
+[02:06:16] launching tinymlm-cos-wd01 timeout=19304s
+[02:06:16] launching tinymlm-cos-wd0 timeout=19304s
+[02:06:16] launching b512-lrsqrt8-20k timeout=19304s
+[02:06:16] launching b384 timeout=19304s
+[07:28:00] all arms exited

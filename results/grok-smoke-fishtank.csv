@@ -1,0 +1,9 @@
+# dashi grokking pilot chronology
+# config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=200 eval_every=50 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01
+# host: fishtank.home.local x86_64 | glibc: ldd (GNU libc) 2.44 | rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+step,train_loss,train_acc,val_loss,val_acc
+0,4.632486,0.008000,4.644090,0.012000
+50,4.588396,0.012500,4.626987,0.008667
+100,4.586402,0.013500,4.610566,0.009333
+150,4.579608,0.013500,4.608443,0.007333
+200,4.569283,0.013500,4.613905,0.005667
