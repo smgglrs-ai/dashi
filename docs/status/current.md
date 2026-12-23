@@ -1,6 +1,11 @@
 # dashi status — current
 
-Last updated: 2026-12-23 (feat/rung1, the overnight science round on
+Last updated: 2026-12-23 (feat/fourier2 — THE TWO RECORDED FOURIER
+FOLLOW-UPS: the bin-40 ablation (the ripple is FUNCTIONAL, the ±40/±41
+lobes INDEPENDENT) and the l1.ffn SVD/rank trajectory (a DIFFUSE
+transition: rank-stable equalizing weights, ~45-direction activation
+change, answer modes + ripple visible in the FFN's own basis);
+feat/rung1, the overnight science round on
 fishtank — FOUR ARMS, all deadline-capped: **TinyMLM rung 1**: the
 schedule arms BREAK the rung-0 chance ceiling — wd0 memorizes stably
 (train 100% @ 16,250, val 15%, no transition), wd01 never memorizes
@@ -928,12 +933,100 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     — 2k/10k/20k refs + every 500 from 30k-50k); article
     docs/content/docs/science/fourier-decomposition.md (weight 60).
   - Recorded next follow-ups: (1) bin-40 ABLATION of the plateau wave
-    (is the k=40 ripple load-bearing for the error pattern?); (2) SVD/
-    rank trajectory of the 128-dim l1.ffn output across the window
-    (connect the readout picture to the 79-83% localization); (3) denser
-    checkpoints through 39.5k-43.5k (bracket the k* jump at 100 steps);
-    (4) the same decomposition on the parked grok-b512 arm (does a
-    no-transition readout carry the k=40 excess?).
+    (is the k=40 ripple load-bearing for the error pattern?) — **LANDED
+    2026-12-23, feat/fourier2** (see the FOURIER ANALYSIS ROUND entry);
+    (2) SVD/rank trajectory of the 128-dim l1.ffn output across the
+    window (connect the readout picture to the 79-83% localization) —
+    **LANDED 2026-12-23, feat/fourier2** (same entry);
+    (3) denser checkpoints through 39.5k-43.5k (bracket the k* jump at
+    100 steps); (4) the same decomposition on the parked grok-b512 arm
+    (does a no-transition readout carry the k=40 excess?).
+- **FOURIER ANALYSIS ROUND (feat/fourier2, 2026-12-23): THE TWO RECORDED
+  FOLLOW-UPS — the ripple is FUNCTIONAL, the lobes are INDEPENDENT, the
+  transition is DIFFUSE.** Pure analysis over the existing fossil stream
+  (read-only; replay gate PASS on both subcommands; two runs each
+  byte-identical on every output). Two new subcommands:
+  - **`ablate` (dashi-exp/src/fourier.rs)**: per-probe aligned waves →
+    DFT → zero one bin → reconstruct, over plateau checkpoints
+    20k/30k/37.5k + the 45k null control. Arms: `drop<K>` (all bins
+    except K; K ∈ {39, 40, 41, ctrl}), `best10drop<K>` (the checkpoint's
+    best-10-bin projection with K excluded), baselines model/full/best10.
+    Control bin = median-incoherent-power bin excluding the targets (a
+    deterministic stand-in for "a random mid-magnitude bin"). Gates:
+    zeroing-a-bin == keep-set-exclusion BITWISE; ablated == wave −
+    independent-projection-formula (1e-3); pure-frequency hand-checks
+    (drop-40 deletes a pure k=40 wave, leaves pure k=24 untouched);
+    end-to-end determinism on a synthetic stream; loud failures on
+    missing checkpoints and out-of-range targets. **VERDICT 1: the k=40
+    ripple is load-bearing structure, NOT corruption** — dropping it
+    WORSENS the plateau reconstruction (acc 44.0→42.0% @30k,
+    48.6→46.2% @37.5k; CE +0.14/+0.19 nats) while dropping k=39/k=41/ctrl
+    leaves CE slightly BETTER (noise deletion trivially helps; only bin
+    40's removal hurts); it ranks 4th-7th among the checkpoint's bins
+    and excluding it from the best-10 projection costs −2.8/−3.2 points
+    (81.4→78.6% @30k, 82.2→79.0% @37.5k). The transition removes a
+    functional component; it does not clean up noise. **VERDICT 2: the
+    ±40/±41 lobes are INDEPENDENT of the ripple** — drop-40 leaves lobe
+    mass untouched (0.158→0.156 @30k, 0.146→0.134 @37.5k, inside the
+    control scatter; the four lobe bins reshuffle ±0.6-1.6 probes by
+    phase interaction, the total persists); the lobes live in the broad
+    ~39-bin residue the best-10 projection deletes (0.082/0.060). The
+    45k null control behaved (ΔCE +0.005, lobes unchanged). The
+    corrupting residue is DIFFUSE — the one suspicious bin is the one
+    innocent bin. Honest caveats recorded: whole-bin ablation cannot
+    separate the 2-3× neighbor EXCESS from the functional baseline
+    share (shrink-to-parity variant recorded); controls are
+    position-matched, not magnitude-matched (the CE sign pattern bounds
+    that confound).
+  - **`svd` (NEW dashi-exp/src/svd.rs)**: the l1.ffn SVD/rank trajectory
+    over 20k/30k/37.5k/40k/42.5k/45k + consecutive-pair deltas, l0.w_down
+    as control, the inspection round's 128-pair probe set, resp + all
+    scopes. Machinery: hand-rolled f64 Gram matrix of the smaller
+    dimension + CYCLIC JACOBI eigendecomposition (fixed p<q sweep order,
+    1e-13 relative off-diagonal tolerance, 60-sweep cap, exit residual
+    REPORTED — max 7.7e-14, ≤12 sweeps); effective rank at 0.9/0.99
+    cumulative energy; feature-space directions projected through each
+    checkpoint's own lm_head (final RMSNorm skipped BY DESIGN — a
+    direction has no meaningful RMS) restricted to the 97 sum tokens and
+    decomposed with the fourier round's DftTable. Gates: Jacobi vs
+    analytic 2×2; known-rank-3 synthetic recovery (in EIGENVALUE space —
+    the sqrt amplifies round-off, a first-draft tolerance bug caught by
+    the test itself); top-σ cross-check vs POWER ITERATION (500 fixed
+    iterations, 1e-8 rel); Gram symmetry + both-sides eigenvalue
+    agreement; the known-frequency direction-Fourier plumbing check
+    (synthetic lm_head rows = pure k=24 wave → 95%+ share at bin 24);
+    end-to-end determinism + loud failures. **VERDICT 3: the weights
+    reorganize in SHAPE, not RANK** — l1.w_down eff rank flat through
+    the transition (62-65 @0.9, 102-104 @0.99; l0 control 91-93), but σ₁
+    falls 3.18→2.21 (−30%) while σ₂/σ₁ rises 0.80→0.99: the
+    down-projection EQUALIZES, the weight-side face of the readout's own
+    equalization. **VERDICT 4: the activation change is DIFFUSE —
+    distributed sharpening, not a directional circuit flip** — resp-scope
+    l1.ffn output deltas carry top-1 energy share 0.048-0.059 and eff
+    rank 43-47 of 128 at every interval; the all-scope deltas are
+    common-mode-dominated (top-1 0.63-0.80) with the MID-transition
+    windows the most diffuse (eff rank @0.9 = 8 vs 2-3 pre/post — spread
+    then re-compress); corroborating signature: the resp-scope output
+    energy DIPS 40% at the 42.5k midpoint (σ₀ 9.1→5.8→11.4 across
+    40k→42.5k→45k). **VERDICT 5: the Fourier connection is real** —
+    k=12/k=24 are the recurring top bins of the FFN output's top
+    directions at every checkpoint (shares 0.03-0.23, mixtures not pure
+    modes), and the k=40 ripple is visible in the FFN's OWN basis at
+    transition onset (37.5k: the 4th singular direction writes 18.1% of
+    its readout power at k=40 — the strongest k=40 alignment anywhere;
+    elevated through the 37.5k→42.5k delta directions as the transition
+    removes it; background by 45k). The ripple is not a readout-side
+    artifact.
+  - Artifacts: results/bin40-ablation{,-offsets}.csv +
+    bin40-ablation-summary.md, results/svd-trajectory{,-dirfourier}.csv +
+    svd-trajectory-summary.md, results/analysis-summary.md (the joint
+    honest read + next experiments — shrink-to-parity ablation, denser
+    SVD through the transition, the parked b512 arm's spectrum, the ±41
+    residue decomposition). Article
+    docs/content/docs/science/fourier-decomposition.md extended (the
+    ablation + SVD sections, the updated unknowns + next-experiment
+    lists). cargo test green workspace-wide (46 dashi-exp tests, +13
+    this round: 6 ablation + 7 svd).
 - **SCALE LADDER RUNG 1 (feat/rung1, 2026-12-23): TinyMLM — THE
   SCHEDULE ARMS. THE CHANCE CEILING IS BROKEN (rung 0's recipe verdict
   CONFIRMED) — and the wd sweep's two points find OPPOSITE FAILURE

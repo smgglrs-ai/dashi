@@ -8,3 +8,4 @@
 pub mod fourier;
 pub mod grokking;
 pub mod inspect;
+pub mod svd;

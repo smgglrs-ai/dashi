@@ -1,6 +1,6 @@
 +++
 title = "The readout in Fourier space"
-description = "The second inspection round: a Nanda-style Fourier-mode decomposition of the model's answer wave through the grokking transition — the plateau is a six-mode approximation plus noise, the transition is a global sharpening that jumps the effective Fourier complexity 7 → 35, and the ±40/±41 signature splits into two distinct objects."
+description = "The second inspection round: a Nanda-style Fourier-mode decomposition of the model's answer wave through the grokking transition — the plateau is a six-mode approximation plus noise, the transition is a global sharpening that jumps the effective Fourier complexity 7 → 35 — plus the two recorded follow-ups: the bin-40 ablation (the k=40 ripple is functional, the ±40/±41 lobes independent) and the l1.ffn SVD/rank trajectory (a diffuse transition; the answer modes and the ripple pass through the FFN's own basis)."
 weight = 60
 template = "docs/page.html"
 
@@ -15,7 +15,9 @@ plateau the model's argmax errors concentrate in symmetric lobes at offsets
 concentrates in `l1.ffn`. The recorded next experiment was a Fourier-mode
 decomposition of the readout — the Nanda et al. progress-measure program
 ("Progress measures for grokking", 2023) applied to a fossil stream where
-every 500 steps is a checkpoint. This round ran it. Two headlines. First, the
+every 500 steps is a checkpoint. This round ran it, then ran the two
+follow-ups it recorded (the bin-40 ablation and the `l1.ffn` SVD/rank
+trajectory). Two headlines. First, the
 fossil record had been lost to worktree pruning a *third* time — and the
 replay gate resurrected it again, byte-identical, from the config line alone.
 Second, the frequency picture is crisp: **the plateau is a
@@ -23,7 +25,13 @@ small-number-of-Fourier-modes approximation whose own best projection is
 nearly twice as accurate as the model's argmax; the transition is not a
 frequency swap but a global sharpening that jumps the effective complexity
 k\* from ~7 to ~35 bins — and it removes, specifically and completely, an
-elevated k=40 ripple that rides the plateau readout.**
+elevated k=40 ripple that rides the plateau readout.** The follow-ups then
+sharpened the story: the ripple turns out to be *functional* structure (its
+removal hurts the plateau readout; the ±40/±41 lobes it co-varied with are
+independent of it), and the transition is *diffuse* at every level the SVD
+could measure — rank-stable weights equalizing, activation change spread
+across ~45 directions, with the answer modes and the ripple both visible in
+the `l1.ffn` output's own singular directions.
 
 ## The replay gate, again
 
@@ -158,55 +166,150 @@ The elevated k = 40 ripple is a third, previously invisible signature: the
 positional lobes (visible in the mean wave), a frequency-localized ripple
 (visible only in the spectrum), and their common rise-and-fall.
 
+## The bin-40 ablation: the ripple is functional, the lobes are independent
+
+The round's first follow-up asked the ablation question directly: reconstruct
+the plateau answer wave with bin k = 40 zeroed (plus controls: the neighbors
+k = 39/k = 41 and a deterministic mid-magnitude bin) and measure what breaks.
+The ablation arithmetic is pinned two ways — zeroing a bin then transforming
+back is bitwise-identical to excluding it from the keep set, and the result
+matches an independently computed projection-complement formula — and the
+whole analysis is deterministic (two runs byte-identical).
+
+| arm (step 30k) | argmax acc | restricted CE | lobe mass ±40/41 |
+|---|---:|---:|---:|
+| model / full reconstruction | 44.0% | 2.370 | 0.158 |
+| drop k=39 | 44.0% | 2.350 | 0.158 |
+| **drop k=40** | **42.0%** | **2.514** | 0.156 |
+| drop k=41 | 43.8% | 2.341 | 0.136 |
+| drop control (k=47) | 44.2% | 2.340 | 0.150 |
+| best-10 projection | 81.4% | 1.649 | 0.082 |
+| best-10 without k=40 | 78.6% | 1.782 | 0.094 |
+
+Two verdicts. **First: the k = 40 ripple is load-bearing structure, not
+corruption.** Removing it WORSENS the plateau reconstruction (−2 points of
+accuracy, +0.14 nats at 30k; −2.4 points, +0.19 nats at 37.5k) while removing
+any control bin leaves CE slightly better — deleting noise trivially helps CE,
+and only bin 40's deletion hurts. Inside the best-10-bin projection, k = 40
+ranks 4th–7th among the checkpoint's bins and excluding it costs the
+projection −2.8 to −3.2 points; the control bins are not in the top-10 at all.
+The ripple is a genuine component of the plateau's approximate-sum readout —
+the transition removes a functional part, it does not clean up noise.
+
+**Second: the ±40/±41 lobes are confirmed independent of the ripple.**
+Dropping bin 40 leaves the lobe mass untouched (0.158 → 0.156 at 30k; 0.146 →
+0.134 at 37.5k, inside the control scatter). The per-offset breakdown shows
+the four lobe bins reshuffle by ±0.6–1.6 probes (the ripple's phase
+interaction) but the total persists — the lobes live in the broad ~39-bin
+residue that the best-10 projection deletes, not in bin 40. And the 45k null
+control behaved: with the ripple gone, the ablation is a near-no-op (ΔCE
++0.005, lobes unchanged). The corrupting residue that costs the plateau model
+half its argmax accuracy is DIFFUSE — the one bin that looked like a smoking
+gun is the one bin that is innocent.
+
+## The l1.ffn SVD/rank trajectory: a diffuse transition
+
+The second follow-up connected the readout picture to the 79–83% l1.ffn
+localization: singular-value spectra of the down-projection weights, the
+rank/energy concentration of the output-activation deltas between consecutive
+checkpoints, and a projection of the FFN's top feature-space directions
+through each checkpoint's own lm_head into the Fourier basis. Singular values
+come from the Gram matrix of the smaller dimension plus hand-rolled cyclic
+Jacobi rotations (f64, fixed sweep order; the exit residual — 7.7e-14 relative
+at worst — is reported, and the top singular value is cross-checked against
+power iteration in the test suite).
+
+**Weight side: shape, not rank.** The down-projection's effective rank is flat
+through the transition — 62–65 directions for 90% of cumulative energy
+(102–104 for 99%), with the l0 control flat at 91–93. What changes is the
+spectrum's SHAPE: σ₁ falls 3.18 → 2.21 (−30%) while σ₂/σ₁ rises 0.80 → 0.99.
+The weight matrix equalizes — the same equalization the readout spectrum
+shows, one layer down. No rank-1 circuit flip.
+
+**Activation side: distributed sharpening.** The response-position l1.ffn
+output deltas carry a top-1 energy share of just 5% and an effective rank of
+43–47 (of 128) at every interval — the change the inspection round localized
+is spread across dozens of directions, not concentrated in one. The
+all-position deltas are dominated by a position common mode (top-1 share
+0.63–0.80), and the mid-transition windows are the MOST diffuse (effective
+rank 8 at 90% vs 2–3 before and after): the reorganization temporarily
+spreads, then re-compresses. A corroborating signature: the FFN's
+response-position output energy DIPS 40% at the 42.5k transition midpoint
+(σ₀: 9.1 → 5.8 → 11.4 across 40k → 42.5k → 45k).
+
+**Fourier alignment: the answer modes and the ripple pass through the FFN
+subspace.** k = 12 and k = 24 are the recurring top bins of the FFN output's
+top directions at every checkpoint (shares 0.03–0.23 — mixtures, not pure
+modes). The k = 40 ripple is visible in the FFN's own basis exactly at
+transition onset: at 37.5k the FOURTH singular direction of the
+response-position output writes 18.1% of its readout power at k = 40, and k =
+40 stays elevated in the delta directions through 42.5k as the transition
+removes it. The ripple is not a readout-side artifact.
+
 ## What the data does not say
 
-- **No mechanism.** This is the readout, not the circuit. The inspection
-  round's `l1.ffn` concentration is *upstream* of everything decomposed
-  here; whether the k = 40 ripple is created in `l1.ffn` (or merely
-  survives to the logits through it) is open.
-- **The k = 40 ripple's origin is unexplained.** It is present from early
-  training (step 2,000) at ~1.5× background and grows through the plateau —
-  it is not created by the transition; it is *removed* by it.
+- **No mechanism for the corrupting residue.** The ablation proves it is
+  diffuse (not bin-40), and the SVD proves the activation change is diffuse
+  (not rank-1-ish) — but WHAT writes the ~39 noise bins that the best-10
+  projection deletes remains open.
+- **The ±40/±41 positional lobes remain unexplained** — this round confirmed
+  they are NOT the k = 40 ripple (removing the bin leaves them intact), so
+  the fixed-position bump picture stands, with no circuit identified.
+- **The k = 40 ripple's ORIGIN is still unexplained.** It is functional
+  (removing it hurts the plateau readout), present from early training, and
+  visible in the l1.ffn output's own basis at transition onset — but whether
+  it is CREATED there or merely survives through is open. The whole-bin
+  ablation cannot separate its 2-3× neighbor excess from its baseline share.
 - **The persistent ±41 residue is unexplained** — 0.4 logits at δ = ±41 at
   step 50,000 while every other off-peak position sits at ~0.03.
+- **The direction–Fourier projections are linear approximations.** They map
+  feature-space directions through lm_head WITHOUT the final RMSNorm (a
+  direction has no meaningful RMS) and use uncentered activations (σ₀ absorbs
+  the probe mean). The alignment conclusions rest on bin-share patterns, not
+  on exact per-direction attributions.
 - **The global frequency ranking is a simplification.** k\* uses one
   checkpoint-wide best-k set; per-probe best-k would only lower the
   restricted losses. The k\* *jump* is robust to this (it is driven by the
   delta-sharpening, not the ranking), but the plateau's "6-7" is an upper
   bound on per-probe complexity.
 - **Probe noise** (±2% per cell, 500 probes) applies to every accuracy
-  number; the wave shapes are probe-means and smoother.
+  number; the wave shapes are probe-means and smoother. The SVD's probe set
+  is the inspection round's 128 pairs — smaller, and its spectra carry the
+  corresponding sampling noise.
 
 ## The honest read and the next experiments
 
 The plateau is a **low-rank Fourier summation** — roughly six bins of
-mid-frequency content, k = 24/12/7 carrying the answer — wearing a
-corrupting residue that costs it half its argmax accuracy. The transition
-**does not discover new fundamental frequencies**: it sharpens the existing
-ones into a delta (spectrum equalization, k\* 7 → 35), removes the k = 40
-ripple's excess, and deflates the fixed ±40/±41 bumps (±41 lingering). The
-±40/±41 story the inspection round recorded is real but composite:
-positional bumps plus a frequency-localized companion, rising and falling
-together through the reorganization.
+mid-frequency content, k = 24/12/7 carrying the answer — wearing a **diffuse
+corrupting residue** that costs it half its argmax accuracy. The k = 40 ripple
+that rides the plateau readout is **functional structure, not the corruption**
+— a genuine component of the approximate-sum circuit that the transition
+removes along with everything else it sharpens. The transition itself is
+**diffuse at every level this round could measure**: the readout sharpens
+globally (k\* 7 → 35, spectrum equalization), the l1.ffn weights equalize
+without changing rank, and the activation change spreads over ~45 directions
+with a 40% mid-transition energy dip. The ±40/±41 lobes stand as their own
+unexplained object — position-fixed, Fourier-delocalized, untouched by the
+ripple's ablation.
 
 Next, in order of leverage:
 
-1. **Ablate the ripple.** Reconstruct the plateau wave *without* bin 40
-   (a one-line extension of the existing ladder) and measure argmax
-   accuracy: if the k = 40 component is load-bearing for the plateau's
-   error pattern, deleting it should move the ±40/±41 mass; if not, the
-   ripple is an epiphenomenon. Pure analysis, minutes, same gates.
-2. **Decompose `l1.ffn` itself.** The logits are downstream; the
-   concentration result wants an SVD/rank trajectory of the 128-dim `l1.ffn`
-   output across the window — does its effective rank jump with k\*, and is
-   the k = 40 ripple visible in the FFN's own basis?
-3. **Denser checkpoints through 39.5k-43.5k.** The k\* jump is bracketed at
-   500-step granularity; determinism makes re-running with checkpoint-every-
-   100 a pure cost decision.
-4. **The parked arm's spectrum.** `grok-b512` (no transition through 10k
-   steps) — does its readout show the same plateau spectrum with the k = 40
-   excess, or a different parked signature? One `fourier` run on its
-   committed stream answers it.
+1. **Shrink-to-parity ablation.** Scale bin 40's coefficients to
+   neighbor-level magnitude (preserving phase): the whole-bin ablation shows
+   the bin is load-bearing, but cannot isolate the 2-3× EXCESS — the
+   component the transition specifically removes.
+2. **Denser SVD through 39.5k-43.5k** (checkpoint-every-100): the
+   mid-transition diffusion spike (all-scope delta rank 8 vs 2-3 before and
+   after) is bracketed at 500-step granularity; determinism makes the re-run
+   a pure cost decision.
+3. **The parked arm's spectrum.** `grok-b512` (no transition through 10k
+   steps) — does its readout show the k = 40 excess and the same FFN-basis
+   alignment, or a different parked signature? One `fourier` + `svd` run on
+   its committed stream answers it.
+4. **Decompose the ±41 residue.** Project the 45k-50k readout's residual ±41
+   shoulders into the FFN direction basis (invert the direction–Fourier
+   projection) — the one lobe component the model never finishes removing.
 
-All four reuse this round's harness unchanged — the stream, the replay gate,
-and the alignment discipline are in place.
+All four reuse this round's harnesses unchanged — the stream, the replay gate,
+the alignment discipline, and now the ablation and SVD machinery are in
+place.

@@ -29,16 +29,19 @@ fn main() {
         }
         Some("inspect") => inspect_cmd(&args[2..]),
         Some("fourier") => fourier_cmd(&args[2..]),
+        Some("ablate") => ablate_cmd(&args[2..]),
+        Some("svd") => svd_cmd(&args[2..]),
         _ => {
             eprintln!(
-                "usage: dashi-exp <smoke|det-gate|run|analyze|inspect|fourier|fingerprint> \
+                "usage: dashi-exp <smoke|det-gate|run|analyze|inspect|fourier|ablate|svd|fingerprint> \
                  [--steps N] [--wd F] [--frac F] [--lr F] \
                  [--lr-schedule constant|cosine|halving] [--lr-min F] [--warmup N] \
                  [--halve-every N] [--batch-size N] [--eval-every N] \
                  [--model tiny|tinymlm] [--tag NAME]  \
                  (det-gate defaults to 500 steps; analyze takes a CSV path; inspect takes \
                  --ckpt-dir/--out-dir/--recorded-csv/--replay-csv/--allow-host-mismatch; \
-                 fourier takes the inspect-style checkpoint args)"
+                 fourier takes the inspect-style checkpoint args; ablate/svd take the \
+                 inspect-style checkpoint args without --allow-host-mismatch)"
             );
             std::process::exit(2);
         }
@@ -358,6 +361,88 @@ fn fourier_cmd(flags: &[String]) {
             std::process::exit(1);
         }
     }
+}
+
+/// The bin-40 ablation of the plateau readout: zero Fourier bins of the
+/// aligned answer wave (k=40 plus controls), reconstruct, measure.
+fn ablate_cmd(flags: &[String]) {
+    let (ckpt_dir, out_dir, recorded, replay) = parse_stream_flags(flags, "ablate");
+    let plan = dashi_exp::fourier::AblationPlan::grok_long(&ckpt_dir);
+    println!("ablate: config: {}", plan.cfg.one_line());
+    println!("ablate: checkpoint stream: {}", ckpt_dir.display());
+    match dashi_exp::fourier::write_ablation_outputs(
+        &plan,
+        &out_dir,
+        Some(&recorded),
+        replay.as_deref(),
+    ) {
+        Ok(()) => {
+            for name in ["bin40-ablation.csv", "bin40-ablation-offsets.csv", "bin40-ablation-summary.md"] {
+                println!("ablate: wrote {}", out_dir.join(name).display());
+            }
+        }
+        Err(e) => {
+            eprintln!("ablate: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// The l1.ffn SVD/rank trajectory across the transition: weight spectra,
+/// activation-delta rank, top-direction Fourier projections.
+fn svd_cmd(flags: &[String]) {
+    let (ckpt_dir, out_dir, recorded, replay) = parse_stream_flags(flags, "svd");
+    let plan = dashi_exp::svd::SvdPlan::grok_long(&ckpt_dir);
+    println!("svd: config: {}", plan.cfg.one_line());
+    println!("svd: checkpoint stream: {}", ckpt_dir.display());
+    match dashi_exp::svd::write_svd_outputs(&plan, &out_dir, Some(&recorded), replay.as_deref()) {
+        Ok(()) => {
+            for name in ["svd-trajectory.csv", "svd-trajectory-dirfourier.csv", "svd-trajectory-summary.md"] {
+                println!("svd: wrote {}", out_dir.join(name).display());
+            }
+        }
+        Err(e) => {
+            eprintln!("svd: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// The inspect-style checkpoint flags shared by the fourier/ablate/svd
+/// subcommands: `--ckpt-dir`, `--out-dir`, `--recorded-csv`,
+/// `--replay-csv` (`--allow-host-mismatch` is inspect-only — these
+/// subcommands run the plain replay gate).
+fn parse_stream_flags(
+    flags: &[String],
+    cmd: &str,
+) -> (PathBuf, PathBuf, PathBuf, Option<PathBuf>) {
+    let mut ckpt_dir = PathBuf::from("results/checkpoints-grok-long");
+    let mut out_dir = PathBuf::from("results");
+    let mut recorded = PathBuf::from("results/grok-long.csv");
+    let mut replay: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < flags.len() {
+        let key = flags[i].as_str();
+        let mut val = || {
+            i += 1;
+            flags.get(i).map(String::as_str).unwrap_or_else(|| {
+                eprintln!("missing value for {key}");
+                std::process::exit(2);
+            })
+        };
+        match key {
+            "--ckpt-dir" => ckpt_dir = PathBuf::from(val()),
+            "--out-dir" => out_dir = PathBuf::from(val()),
+            "--recorded-csv" => recorded = PathBuf::from(val()),
+            "--replay-csv" => replay = Some(PathBuf::from(val())),
+            _ => {
+                eprintln!("unknown {cmd} flag {key}");
+                std::process::exit(2);
+            }
+        }
+        i += 1;
+    }
+    (ckpt_dir, out_dir, recorded, replay)
 }
 
 fn run_pilot(cfg: &GrokConfig, stem: &Path) {

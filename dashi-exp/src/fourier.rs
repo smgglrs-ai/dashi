@@ -22,6 +22,12 @@
 //! 3. ERROR MODES — DFT of the argmax-offset distribution: the frequency
 //!    content of the error pattern itself.
 //! 4. The mean aligned wave per checkpoint (the raw material of 1-3).
+//!
+//! The `ablate` subcommand (feat/fourier2) runs the bin ablation on the
+//! same aligned waves: zero one Fourier bin per arm (the recorded k=40
+//! ripple plus k=39/k=41 neighbor and mid-magnitude controls), reconstruct,
+//! and measure what breaks — argmax accuracy, restricted CE, and the
+//! ±40/±41 lobe mass of the error histogram.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -116,6 +122,15 @@ impl DftTable {
 
 pub fn power(bins: &[(f32, f32)]) -> Vec<f32> {
     bins.iter().map(|&(re, im)| re * re + im * im).collect()
+}
+
+/// Bin indices sorted by power, descending, ties toward the lower bin —
+/// the global best-k order shared by the progress ladder and the
+/// ablation's best-k arms.
+pub fn power_ranking(power: &[f32]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..power.len()).collect();
+    order.sort_by(|&x, &y| power[y].partial_cmp(&power[x]).unwrap().then(x.cmp(&y)));
+    order
 }
 
 // ---------------------------------------------------------------------------
@@ -228,16 +243,7 @@ pub fn analyze_checkpoint(
         *x /= n as f32;
     }
 
-    let ranking: Vec<usize> = {
-        let mut order: Vec<usize> = (0..bins).collect();
-        order.sort_by(|&x, &y| {
-            incoh_power[y]
-                .partial_cmp(&incoh_power[x])
-                .unwrap()
-                .then(x.cmp(&y))
-        });
-        order
-    };
+    let ranking = power_ranking(&incoh_power);
 
     let mut progress = Vec::with_capacity(bins);
     for k in 1..=bins {
@@ -483,6 +489,370 @@ pub fn write_outputs(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// The bin ablation (feat/fourier2): is the k=40 ripple load-bearing for
+// the plateau's error pattern, and is it coupled to the ±40/±41 lobes?
+// ---------------------------------------------------------------------------
+
+/// The ablation checkpoints: plateau 20k/30k/37.5k plus the 45k
+/// post-transition null control (the ripple is gone there — ablating it
+/// should be a near-no-op).
+pub const ABLATION_STEPS: [u64; 4] = [20_000, 30_000, 37_500, 45_000];
+
+/// Every knob that can change an output byte.
+#[derive(Debug, Clone)]
+pub struct AblationPlan {
+    pub cfg: GrokConfig,
+    pub ckpt_dir: PathBuf,
+    pub steps: Vec<u64>,
+    /// Bins zeroed one at a time (the recorded ripple k=40 plus controls).
+    pub targets: Vec<usize>,
+    pub probe_n: usize,
+}
+
+impl AblationPlan {
+    /// The grok-long bin-40 ablation: the recorded config against the
+    /// fossil stream, zeroing k=40 with the k=39/k=41 neighbors and a
+    /// deterministic mid-magnitude control bin.
+    pub fn grok_long(ckpt_dir: impl Into<PathBuf>) -> Self {
+        let mut cfg = GrokConfig::default();
+        cfg.weight_decay = 0.1;
+        cfg.steps = 60_000;
+        AblationPlan {
+            cfg,
+            ckpt_dir: ckpt_dir.into(),
+            steps: ABLATION_STEPS.to_vec(),
+            targets: vec![39, 40, 41],
+            probe_n: FOURIER_PROBE_N,
+        }
+    }
+}
+
+pub struct AblationOutput {
+    pub table: String,
+    pub offsets: String,
+    pub summary: String,
+}
+
+/// The deterministic control bin: the median-incoherent-power bin among
+/// k = 1..bins−1 excluding the ablation targets, ties toward the lower
+/// bin — the fixed stand-in for "a random mid-magnitude bin" (a pure
+/// function of the checkpoint's spectrum).
+fn control_bin(power: &[f32], exclude: &[usize]) -> usize {
+    let mut cands: Vec<usize> = (1..power.len()).filter(|k| !exclude.contains(k)).collect();
+    assert!(!cands.is_empty(), "no candidate control bin");
+    cands.sort_by(|&x, &y| power[x].partial_cmp(&power[y]).unwrap().then(x.cmp(&y)));
+    cands[(cands.len() - 1) / 2]
+}
+
+fn keep_all_except(bins: usize, target: usize) -> Vec<usize> {
+    (0..bins).filter(|&k| k != target).collect()
+}
+
+/// The first `k` entries of `ranking` with `target` skipped — the best-k
+/// projection at FIXED k with the target bin excluded (when the target is
+/// not in the top k this degenerates to the plain top-k, which is itself
+/// the informative control).
+fn keep_best_excluding(ranking: &[usize], k: usize, target: usize) -> Vec<usize> {
+    let mut out = Vec::with_capacity(k.min(ranking.len()));
+    for &b in ranking {
+        if b == target {
+            continue;
+        }
+        out.push(b);
+        if out.len() == k {
+            break;
+        }
+    }
+    out
+}
+
+struct ArmStats {
+    acc: f32,
+    ce: f32,
+    hist: Vec<u32>,
+}
+
+/// Restricted CE + argmax accuracy + offset histogram of the
+/// reconstruction that keeps exactly `keep` (the ablation arithmetic:
+/// zeroing a bin IS excluding it from the keep set — gated bitwise by
+/// test).
+fn arm_stats(table: &DftTable, all_bins: &[Vec<(f32, f32)>], keep: &[usize]) -> ArmStats {
+    let mut ce = 0.0f32;
+    let mut correct = 0usize;
+    let mut hist = vec![0u32; table.p()];
+    for bins_p in all_bins {
+        let rec = table.reconstruct(bins_p, keep);
+        ce += restricted_ce(&rec);
+        let am = argmax_index(&rec);
+        if am == 0 {
+            correct += 1;
+        }
+        hist[am] += 1;
+    }
+    let n = all_bins.len() as f32;
+    ArmStats { acc: correct as f32 / n, ce: ce / n, hist }
+}
+
+/// The argmax-error mass at the ±40/±41 lobes of the offset histogram
+/// (0 outside p = 97 — the recorded signature is p-specific).
+fn lobe_mass(hist: &[u32], p: usize) -> f32 {
+    if p != 97 {
+        return 0.0;
+    }
+    let total: u32 = hist.iter().sum();
+    (hist[40] + hist[41] + hist[56] + hist[57]) as f32 / total.max(1) as f32
+}
+
+const NO_TARGET: usize = usize::MAX;
+
+pub fn run_ablation(plan: &AblationPlan) -> Result<AblationOutput, String> {
+    let pairs = mixed_probe_pairs(&plan.cfg, plan.probe_n);
+    if pairs.len() != plan.probe_n {
+        return Err(format!(
+            "probe draw returned {} pairs, expected {}",
+            pairs.len(),
+            plan.probe_n
+        ));
+    }
+    let p = plan.cfg.p as usize;
+    let table = DftTable::new(p);
+    let bins = table.bins();
+    for &t in &plan.targets {
+        if t >= bins {
+            return Err(format!(
+                "ablation target k={t} is not a bin of p={p} (bins are 0..={})",
+                bins - 1
+            ));
+        }
+    }
+    let config = plan.cfg.tiny_config();
+
+    struct StepArms {
+        step: u64,
+        ctrl: usize,
+        rank_of_target: Vec<Option<usize>>,
+        raw: ArmStats,
+        rows: Vec<(&'static str, usize, ArmStats)>,
+    }
+    let mut out_steps = Vec::with_capacity(plan.steps.len());
+    for &step in &plan.steps {
+        let model = StreamCheckpoint::load_step(&plan.ckpt_dir, step)?.model(config.clone());
+        let mut all_bins: Vec<Vec<(f32, f32)>> = Vec::with_capacity(pairs.len());
+        let mut incoh = vec![0.0f32; bins];
+        let mut raw_ce = 0.0f32;
+        let mut raw_correct = 0usize;
+        let mut raw_hist = vec![0u32; p];
+        for &(a, b) in &pairs {
+            let wave = aligned_wave(&model, a, b, plan.cfg.p);
+            raw_ce += restricted_ce(&wave);
+            let am = argmax_index(&wave);
+            if am == 0 {
+                raw_correct += 1;
+            }
+            raw_hist[am] += 1;
+            let pb = table.analyze(&wave);
+            let pw = power(&pb);
+            for (acc, &x) in incoh.iter_mut().zip(&pw) {
+                *acc += x;
+            }
+            all_bins.push(pb);
+        }
+        let n = pairs.len() as f32;
+        for x in incoh.iter_mut() {
+            *x /= n;
+        }
+        let ranking = power_ranking(&incoh);
+        let ctrl = control_bin(&incoh, &plan.targets);
+        let rank_of_target = plan
+            .targets
+            .iter()
+            .map(|&t| ranking.iter().position(|&k| k == t))
+            .collect();
+        let all: Vec<usize> = (0..bins).collect();
+        let best: Vec<usize> = ranking[..10.min(bins)].to_vec();
+
+        let mut rows = Vec::new();
+        rows.push(("full", NO_TARGET, arm_stats(&table, &all_bins, &all)));
+        for &t in plan.targets.iter().chain(std::iter::once(&ctrl)) {
+            rows.push(("drop", t, arm_stats(&table, &all_bins, &keep_all_except(bins, t))));
+        }
+        rows.push(("best10", NO_TARGET, arm_stats(&table, &all_bins, &best)));
+        for &t in plan.targets.iter().chain(std::iter::once(&ctrl)) {
+            rows.push((
+                "best10drop",
+                t,
+                arm_stats(&table, &all_bins, &keep_best_excluding(&ranking, 10.min(bins), t)),
+            ));
+        }
+        out_steps.push(StepArms {
+            step,
+            ctrl,
+            rank_of_target,
+            raw: ArmStats { acc: raw_correct as f32 / n, ce: raw_ce / n, hist: raw_hist },
+            rows,
+        });
+    }
+
+    let mut table_csv = String::from("step,mode,target,rest_acc,rest_ce,lobe_mass\n");
+    let mut offsets = String::from("step,mode,target,offset,share\n");
+    let target_label = |t: usize| if t == NO_TARGET { "none".to_string() } else { t.to_string() };
+    for s in &out_steps {
+        table_csv.push_str(&format!(
+            "{},model,none,{:.6},{:.6},{:.6}\n",
+            s.step,
+            s.raw.acc,
+            s.raw.ce,
+            lobe_mass(&s.raw.hist, p)
+        ));
+        for &(mode, target, ref st) in &s.rows {
+            table_csv.push_str(&format!(
+                "{},{},{},{:.6},{:.6},{:.6}\n",
+                s.step,
+                mode,
+                target_label(target),
+                st.acc,
+                st.ce,
+                lobe_mass(&st.hist, p)
+            ));
+        }
+        let hist_rows: Vec<(String, &ArmStats)> =
+            std::iter::once((String::from("model:none"), &s.raw))
+            .chain(
+                s.rows
+                    .iter()
+                    .filter(|(mode, _, _)| *mode == "full" || *mode == "drop")
+                    .map(|(mode, target, st)| (format!("{mode}:{}", target_label(*target)), st)),
+            )
+            .collect();
+        for (tag, st) in &hist_rows {
+            let (mode, target) = tag.split_once(':').unwrap();
+            for (off, &c) in st.hist.iter().enumerate() {
+                if c > 0 {
+                    let signed = off as i64;
+                    let signed = if signed > plan.cfg.p as i64 / 2 {
+                        signed - plan.cfg.p as i64
+                    } else {
+                        signed
+                    };
+                    offsets.push_str(&format!(
+                        "{},{},{},{},{:.6}\n",
+                        s.step,
+                        mode,
+                        target,
+                        signed,
+                        c as f32 / plan.probe_n as f32
+                    ));
+                }
+            }
+        }
+    }
+
+    let mut summary = String::new();
+    summary.push_str("# Bin-40 ablation — grok-long readout\n\n");
+    summary.push_str(&format!("config: {}\n\n", plan.cfg.one_line()));
+    summary.push_str(&format!(
+        "Probe set: {} val pairs (probe seed {:#x}), the fourier round's own draw; arms per \
+         checkpoint:\n\
+          `model` = the raw aligned wave; `full` = all-bin reconstruction (the round-trip \
+          baseline);\n\
+          `drop<K>` = every bin except K; `best10` = the checkpoint's globally best 10 bins; \
+          `best10drop<K>` = the\n\
+          best 10 bins with K excluded. The control bin is the median-incoherent-power bin \
+          among k=1..{}\n\
+          excluding the targets (per checkpoint, stated below). Lobe mass = argmax-error mass \
+          at offsets ±40/±41.\n\n",
+        pairs.len(),
+        crate::inspect::PROBE_SEED,
+        bins - 1,
+    ));
+    for s in out_steps.iter() {
+        summary.push_str(&format!("## Step {}\n\n", s.step));
+        summary.push_str(&format!("control bin: k={}\n\n", s.ctrl));
+        summary.push_str("incoherent power at the target bins and their neighbors");
+        for (ti, &t) in plan.targets.iter().enumerate() {
+            let rank = s.rank_of_target[ti].map(|r| r + 1).unwrap_or(bins);
+            summary.push_str(&format!("; k={t}: rank {rank} of {bins}"));
+        }
+        summary.push_str("\n\n");
+        summary.push_str(
+            "| mode | target | acc | Δacc | rest CE | ΔCE | lobe mass | Δlobe |\n\
+             |---|---:|---:|---:|---:|---:|---:|---:|\n",
+        );
+        let mut full_acc = 0.0;
+        let mut full_ce = 0.0;
+        let mut full_lobe = 0.0;
+        let mut best_acc = 0.0;
+        let mut best_ce = 0.0;
+        let mut best_lobe = 0.0;
+        for &(mode, _, ref st) in &s.rows {
+            if mode == "full" {
+                full_acc = st.acc;
+                full_ce = st.ce;
+                full_lobe = lobe_mass(&st.hist, p);
+            }
+            if mode == "best10" {
+                best_acc = st.acc;
+                best_ce = st.ce;
+                best_lobe = lobe_mass(&st.hist, p);
+            }
+        }
+        summary.push_str(&format!(
+            "| model | none | {:.4} | | {:.4} | | {:.4} | |\n",
+            s.raw.acc,
+            s.raw.ce,
+            lobe_mass(&s.raw.hist, p)
+        ));
+        for &(mode, target, ref st) in &s.rows {
+            let (b_acc, b_ce, b_lobe) = match mode {
+                "full" | "best10" => (s.raw.acc, s.raw.ce, lobe_mass(&s.raw.hist, p)),
+                "drop" => (full_acc, full_ce, full_lobe),
+                _ => (best_acc, best_ce, best_lobe),
+            };
+            let lobe = lobe_mass(&st.hist, p);
+            summary.push_str(&format!(
+                "| {} | {} | {:.4} | {:+.4} | {:.4} | {:+.4} | {:.4} | {:+.4} |\n",
+                mode,
+                target_label(target),
+                st.acc,
+                st.acc - b_acc,
+                st.ce,
+                st.ce - b_ce,
+                lobe,
+                lobe - b_lobe
+            ));
+        }
+        summary.push('\n');
+    }
+
+    Ok(AblationOutput { table: table_csv, offsets, summary })
+}
+
+/// The `ablate` subcommand: the replay gate first (shared with the
+/// fourier round), then the plan, then the output files.
+pub fn write_ablation_outputs(
+    plan: &AblationPlan,
+    out_dir: &Path,
+    recorded_csv: Option<&Path>,
+    replay_csv: Option<&Path>,
+) -> Result<(), String> {
+    let gate = replay_gate(recorded_csv, replay_csv)?;
+    let out = run_ablation(plan)?;
+    fs::create_dir_all(out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
+    let mut summary = out.summary;
+    summary.insert_str(
+        summary.find("# Bin-40 ablation").unwrap() + "# Bin-40 ablation — grok-long readout\n\n".len(),
+        &gate,
+    );
+    let write = |name: &str, text: &str| -> Result<(), String> {
+        fs::write(out_dir.join(name), text).map_err(|e| format!("write {}: {e}", out_dir.join(name).display()))
+    };
+    write("bin40-ablation.csv", &out.table)?;
+    write("bin40-ablation-offsets.csv", &out.offsets)?;
+    write("bin40-ablation-summary.md", &summary)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -714,6 +1084,181 @@ mod tests {
         let mut broken = plan.clone();
         broken.steps.push(999);
         assert!(run_plan(&broken).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ablation_zeroed_bin_equals_keep_set_exclusion_bitwise() {
+        let p = 97usize;
+        let t = DftTable::new(p);
+        let wave: Vec<f32> = (0..p)
+            .map(|s| ((s * 7 % p) as f32).sin() * 3.0 + ((s * 31 % p) as f32).cos() * 0.5 + s as f32 * 0.01)
+            .collect();
+        let bins = t.analyze(&wave);
+        let via_keep = t.reconstruct(&bins, &keep_all_except(t.bins(), 40));
+        let mut zeroed = bins.clone();
+        zeroed[40] = (0.0, 0.0);
+        let all: Vec<usize> = (0..t.bins()).collect();
+        let via_zero = t.reconstruct(&zeroed, &all);
+        for (a, b) in via_keep.iter().zip(&via_zero) {
+            assert_eq!(a.to_bits(), b.to_bits(), "zeroing a bin must equal excluding it");
+        }
+    }
+
+    /// The ablation arithmetic against an INDEPENDENT formula computed
+    /// straight from the wave: ablated(s) = wave(s) − P_k wave(s), where
+    /// P_k is the projection onto the k-th frequency pair.
+    #[test]
+    fn ablated_reconstruction_is_the_projection_complement() {
+        let p = 97usize;
+        let t = DftTable::new(p);
+        let wave: Vec<f32> = (0..p)
+            .map(|s| ((s * s % p) as f32).sin() * 2.0 + ((s * 31 % p) as f32).cos() + 1.5)
+            .collect();
+        let bins = t.analyze(&wave);
+        let target = 40usize;
+        let ablated = t.reconstruct(&bins, &keep_all_except(t.bins(), target));
+        let (re, im) = bins[target];
+        let inv_p = 1.0f32 / p as f32;
+        for s in 0..p {
+            let theta = 2.0 * std::f32::consts::PI * ((target * s) % p) as f32 / p as f32;
+            let proj = 2.0 * inv_p * (re * theta.cos() - im * theta.sin());
+            let expect = wave[s] - proj;
+            assert!(
+                (ablated[s] - expect).abs() < 1e-3,
+                "s={s}: ablated {} vs wave−proj {}",
+                ablated[s],
+                expect
+            );
+        }
+    }
+
+    /// The hand-check on pure-frequency vectors: dropping k=40 deletes a
+    /// pure k=40 wave and leaves any other pure frequency untouched.
+    #[test]
+    fn ablation_hand_check_on_pure_frequencies() {
+        let p = 97usize;
+        let t = DftTable::new(p);
+        let wave: Vec<f32> = (0..p)
+            .map(|s| (2.0 * std::f32::consts::PI * ((40 * s) % p) as f32 / p as f32).cos() * 5.0)
+            .collect();
+        let bins = t.analyze(&wave);
+        let ablated = t.reconstruct(&bins, &keep_all_except(t.bins(), 40));
+        assert!(
+            ablated.iter().all(|&x| x.abs() < 1e-3),
+            "dropping k=40 must delete the pure k=40 wave (max {})",
+            ablated.iter().fold(0.0f32, |m, &x| m.max(x.abs()))
+        );
+        let untouched = t.reconstruct(&bins, &keep_all_except(t.bins(), 39));
+        for (a, b) in wave.iter().zip(&untouched) {
+            assert!((a - b).abs() < 1e-3, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn best_k_exclusion_skips_the_target_and_keeps_k() {
+        let ranking = vec![24, 12, 40, 7, 14, 15, 17, 3, 5, 9, 11, 2];
+        let keep = keep_best_excluding(&ranking, 10, 40);
+        assert_eq!(keep.len(), 10);
+        assert!(!keep.contains(&40));
+        assert_eq!(keep[..9], [24, 12, 7, 14, 15, 17, 3, 5, 9]);
+        assert_eq!(keep[9], 11);
+        // a target outside the top-k leaves the plain top-k unchanged
+        assert_eq!(keep_best_excluding(&ranking, 10, 11), ranking[..10].to_vec());
+        // a k larger than the ranking takes everything but the target
+        let all_but = keep_best_excluding(&ranking, 20, 12);
+        assert_eq!(all_but.len(), 11);
+        assert!(!all_but.contains(&12));
+    }
+
+    #[test]
+    fn control_bin_is_deterministic_mid_power_and_excluded() {
+        let power: Vec<f32> = (0..49).map(|k| ((k * 37 % 49) as f32) + 0.5).collect();
+        let c = control_bin(&power, &[39, 40, 41]);
+        assert_eq!(c, control_bin(&power, &[39, 40, 41]), "control bin not pure");
+        assert!(c != 39 && c != 40 && c != 41 && c > 0);
+        let mut cands: Vec<f32> = (1..49)
+            .filter(|k| ![39usize, 40, 41].contains(k))
+            .map(|k| power[k])
+            .collect();
+        cands.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert!((power[c] - cands[(cands.len() - 1) / 2]).abs() < 1e-6, "not the median");
+        // tiny-p guard: the draw must still exist when every low bin is a target
+        let tiny: Vec<f32> = (0..7).map(|k| k as f32).collect();
+        let tc = control_bin(&tiny, &[1, 2, 3]);
+        assert!(tc >= 4 && tc <= 6);
+    }
+
+    /// End-to-end on a tiny synthetic stream: TWO runs produce
+    /// byte-identical outputs (the determinism gate), the schemas hold,
+    /// and the loader fails loudly on missing checkpoints and
+    /// out-of-range targets.
+    #[test]
+    fn ablation_plan_runs_and_is_bit_deterministic() {
+        let dir = scratch_dir("ablate");
+        let stem = dir.join("run");
+        let cfg = small_cfg();
+        let mut out = Some(RunOutput::create(&stem, &cfg).unwrap());
+        run(&cfg, &mut out);
+        let ckpt_dir = dir.join("run-checkpoints");
+        assert!(ckpt_dir.is_dir());
+
+        let plan = AblationPlan {
+            cfg: cfg.clone(),
+            ckpt_dir: ckpt_dir.clone(),
+            steps: vec![10, 20, 30],
+            targets: vec![2, 3, 4],
+            probe_n: 16,
+        };
+        let a = run_ablation(&plan).unwrap();
+        let b = run_ablation(&plan).unwrap();
+        assert_eq!(a.table, b.table);
+        assert_eq!(a.offsets, b.offsets);
+        assert_eq!(a.summary, b.summary);
+        assert!(a.table.starts_with("step,mode,target,rest_acc,rest_ce,lobe_mass\n"));
+        assert!(a.offsets.starts_with("step,mode,target,offset,share\n"));
+        // per step: model + full + 4 drops + best10 + 4 best10drops = 11 rows
+        assert_eq!(a.table.lines().count(), 1 + 3 * 11);
+        // the offsets cover the model/full/drop arms, share sums to 1 per arm
+        for (step, mode, target) in [("10", "model", "none"), ("20", "drop", "2"), ("30", "full", "none")] {
+            let total: f32 = a
+                .offsets
+                .lines()
+                .skip(1)
+                .filter_map(|l| {
+                    let f: Vec<&str> = l.split(',').collect();
+                    (f[0] == step && f[1] == mode && f[2] == target).then(|| f[4].parse::<f32>().unwrap())
+                })
+                .sum();
+            assert!((total - 1.0).abs() < 1e-4, "{step} {mode} {target}: shares sum to {total}");
+        }
+
+        // write path + replay gate
+        let out_dir = dir.join("results");
+        write_ablation_outputs(&plan, &out_dir, None, None).unwrap();
+        let summary = fs::read_to_string(out_dir.join("bin40-ablation-summary.md")).unwrap();
+        assert!(summary.contains("REPLAY GATE: SKIPPED"));
+        assert!(fs::read_to_string(out_dir.join("bin40-ablation.csv")).unwrap() == a.table);
+        fs::write(dir.join("recorded.csv"), "chronology").unwrap();
+        fs::write(dir.join("same.csv"), "chronology").unwrap();
+        fs::write(dir.join("diff.csv"), "chronologz").unwrap();
+        let out2 = dir.join("results2");
+        write_ablation_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")))
+            .unwrap();
+        assert!(fs::read_to_string(out2.join("bin40-ablation-summary.md"))
+            .unwrap()
+            .contains("REPLAY GATE: PASS"));
+        let err = write_ablation_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("diff.csv")))
+            .unwrap_err();
+        assert!(err.contains("REPLAY GATE: FAIL"), "{err}");
+
+        // a missing checkpoint and an out-of-range target fail loudly
+        let mut broken = plan.clone();
+        broken.steps.push(999);
+        assert!(run_ablation(&broken).is_err());
+        let mut bad_target = plan.clone();
+        bad_target.targets.push(99);
+        assert!(run_ablation(&bad_target).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

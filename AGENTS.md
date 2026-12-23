@@ -194,7 +194,48 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     mode decomposition, the same replay gate
                     (extracted into inspect::replay_gate); probe set
                     = the inspection round's mixed_probe_pairs (500
-                    val pairs, seed 0x1AF_D05E)
+                    val pairs, seed 0x1AF_D05E); ablate + svd
+                    (2026-12-23, feat/fourier2): THE TWO RECORDED
+                    FOLLOW-UPS, both pure functions of (recorded
+                    seeds, checkpoint bytes), both replay-gated —
+                    `ablate` (fourier.rs): the bin-40 ablation, zero
+                    Fourier bins of the aligned wave (k=40 + k=39/41
+                    neighbor controls + a deterministic
+                    median-incoherent-power control bin) and
+                    reconstruct per checkpoint (plateau 20k/30k/37.5k
+                    + 45k null), measuring argmax accuracy, restricted
+                    CE and the ±40/±41 lobe mass of the ablated
+                    reconstructions, with best-10-bin
+                    exclusion arms at fixed k; gates:
+                    zero-a-bin == keep-set-exclusion bitwise, ablated
+                    == wave − independent projection formula,
+                    pure-frequency hand-checks, end-to-end
+                    determinism; VERDICT: the k=40 ripple is
+                    FUNCTIONAL (removing it hurts the plateau; it
+                    ranks 4th-7th and is load-bearing inside the
+                    best-10 projection) and the ±40/±41 lobes are
+                    INDEPENDENT of it (lobe mass untouched by
+                    drop-40); `svd` (NEW svd.rs): the l1.ffn SVD/rank
+                    trajectory — hand-rolled f64 Gram matrix of the
+                    smaller dimension + cyclic Jacobi (fixed sweep
+                    order, reported exit residual; top-σ cross-checked
+                    against power iteration), weight spectra (l1.w_down
+                    + l0 control) + activation-delta rank between
+                    consecutive checkpoints (resp + all scopes,
+                    effective rank at 0.9/0.99 cumulative energy), and
+                    the top feature-space directions projected through
+                    each checkpoint's own lm_head into the Fourier
+                    basis (final RMSNorm skipped by design); VERDICT:
+                    rank-stable weights that EQUALIZE (σ₂/σ₁
+                    0.80→0.99), a DIFFUSE ~45-direction activation
+                    change with a 40% mid-transition output-energy dip
+                    (distributed sharpening, not a directional flip),
+                    and the answer modes k=12/24 + the k=40 ripple
+                    visible in the FFN output's own singular
+                    directions (18.1% readout share at k=40 on the 4th
+                    direction at transition onset); outputs
+                    results/bin40-ablation*.csv +
+                    svd-trajectory*.csv + analysis-summary.md
 tla/                TLC models: DpStep.tla — the DP training step as a
                     state machine (ring reduce-scatter/allgather at chunk
                     level, nondeterministic interleavings + one-step
