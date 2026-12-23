@@ -337,12 +337,112 @@ a smaller-p dataset (the Power et al. regime proper). Artifacts:
 `results/grok-b512.{csv,log}` + the 10,000-step checkpoint stream
 (git-ignored, 43 MB) + `results/grok-detgate-b512.txt`.
 
+## Round 4 — the batch-scaling arms (B = 128, 256, and lr-rescaled 512)
+
+Round 3's two recorded follow-ups ran together as one round, on the
+program's default experiment host (fishtank — the laptop is dev + smoke
+gates only). Three arms, same split/seeds/wd = 0.1/frac = 0.4 as every
+arm since round 1, changing only the batch size and, in one arm, lr:
+
+- `grok-b128` — B = 128, lr 1e-3, 45,000 steps (1,532 epochs) — brackets
+  the scaling law between B = 64 and B = 512;
+- `grok-b256` — B = 256, lr 1e-3, 22,000 steps (1,496 epochs);
+- `grok-b512-lrsqrt8` — B = 512, lr 2.83e-3 (the √8 batch-scaling
+  recipe), 12,000 steps (1,633 epochs).
+
+Host-class discipline: these arms are **fishtank-class** (x86_64,
+glibc 2.44, rustc 1.99.1 — recorded in every CSV header comment since
+this round; the fingerprint canary does not exist yet, so the raw facts
+are the record). Their comparisons to the B = 64/512 laptop arms are
+band-class — "does the transition fire, at roughly what step/epoch" —
+never bit-equality. Each arm's config was det-gated ON fishtank first
+(2 × 300 steps, per-step losses + eval records bit-identical: PASS × 3,
+~0.31 / 0.58 / 1.33 s/step at B = 128 / 256 / 512).
+
+**Both intermediate batches transitioned — and the scaling law bends.**
+
+| B | lr | transition step | transition epochs | vs B = 64's 723 |
+|:-:|:-:|:-:|:-:|:-:|
+| 64 (laptop) | 1e-3 | 42,500 | 723 | 1.00× |
+| 128 | 1e-3 | **21,000** | 714 | 0.99× |
+| 256 | 1e-3 | **17,500** | 1,190 | 1.65× |
+| 512 (laptop) | 1e-3 | none ≥ 10,000 | (1,361) | parked |
+
+The fixed-lr answer is *neither a step law nor an epoch law*: from
+B = 64 to B = 128 the transition is epoch-driven almost exactly (local
+exponent 1.02 — 42,500 → 21,000 steps for 2× the batch, 723 vs 714
+epochs, a 1.2% agreement that happens *across host classes*), then it
+bends hard: 128 → 256 drops the local exponent to 0.26 (steps fall only
+1.2× for 2× the batch; the arm needs 1.65× the epochs), and at 512 the
+transition is gone. The precursor tells the same story progressively:
+B = 64 and B = 128 show the monotone val-loss decline from the
+memorization plateau onward, at B = 256 the val loss sits FLAT at
+~3.8-3.9 for the first ~11,000 steps (748 post-memorization epochs)
+before the decline begins, and at B = 512 fixed-lr it never begins.
+**Growing the batch at fixed lr stretches the parked phase until it
+engulfs the budget** — a critical batch sits between 256 and 512 at
+this lr/wd operating point.
+
+| arm | memorization | val @ plateau | precursor | S-curve | final val |
+|:-|:-:|:-:|:-|:-|:-:|
+| b128 | step 1,000 (34 ep) | 41-42%, loss 3.86→3.32 falling | present from start | 47.8% @ 17.5k → 97.9% @ 21k | 99.9% @ 45k |
+| b256 | step 500 (34 ep) | 41-42%, loss flat ~3.9 to 11k, then falling | **delayed 748 ep** | 65.9% @ 16k → 91.1% @ 17.5k | 98.8% @ 22k |
+| b512-lrsqrt8 | step 500 (68 ep) | 41-42%, loss 4.93 → 3.20 falling | **restored** (vs flat 4.00 fixed-lr) | none by cutoff | 41.4% @ 12k |
+
+**The lr-rescale answer: the batch-scaling recipe revives the
+precursor, not (yet) the transition.** At B = 512 with lr 2.83e-3, the
+val loss falls monotonely 4.93 → 3.20 from step 1,000 — the exact
+B = 64-class precursor that fixed-lr B = 512 lacks (flat at ~4.00 for
+9,500 steps). But the S-curve had not fired by the 12,000-step cutoff
+= 1,633 epochs, 2.26× the 723-epoch mark where B = 64 crossed. The arm
+is *en route, not parked* — qualitatively the third regime in the
+round-3 trichotomy. Honest scope: at the late-phase decline slope
+(~0.13 val-loss per 1,000 steps) and the val-loss level where the
+other arms' S-curves ignite (~2.4-3.1), extrapolation puts the
+transition ~5-7k steps past the cutoff; that is a recorded follow-up
+(extend the arm), not a claim.
+
+Memorization moves the same way round 3 found at B = 512: step 1,500
+(B = 64) → 1,000 (B = 128) → 500 (B = 256 and 512) — earlier per step,
+later per epoch (25.5 → 34 → 34 → 68 epochs). Batch size accelerates
+memorization sub-linearly while it *retards* generalization — the two
+dynamics respond to the noise-to-weight-decay operating point in
+opposite directions.
+
+Fishtank per-step calibration (all three arms concurrent, niced, 4 GB
+caps; ~2.6-2.7 ms per pair fwd+bwd with eval amortized in):
+
+| arm | steps | wall | s/step |
+|:-|:-:|:-:|:-:|
+| b128 | 45,000 | 4h18m | 0.342 |
+| b256 | 22,000 | 4h08m | 0.670 |
+| b512-lrsqrt8 | 12,000 | 4h26m | 1.306 |
+
+That is ~1.5× the laptop's per-core rate on this workload (256 vs
+~380 pairs/s) — a first real data point for the capacity planner's
+host-class table.
+
+The recorded next follow-ups: extend `b512-lrsqrt8` to ~20,000 steps
+(the transition is extrapolated inside that budget); the linear 8× lr
+rescale as the other branch of the recipe; a B = 384 arm to bisect the
+critical batch at fixed lr; the wd sweep and full-batch-on-smaller-p
+arms unchanged from round 3. Artifacts: `results/grok-b128.*`,
+`grok-b256.*`, `grok-b512-lrsqrt8.*` (CSV + log + stdout verdict each),
+`results/grok-detgate-b{128,256}.txt` +
+`grok-detgate-b512-lrsqrt8.txt`, and the fishtank driver
+(`results/grok-scaling-driver.sh`) + its log; the three checkpoint
+streams (every 500 steps, ~350 MB) stay on fishtank — regenerable from
+the config lines, and the b128/b256 streams pass through both
+transition windows for future inspection.
+
 ## What the deterministic record buys
 
 Whatever the verdict, the artifact is the same: a chronology whose every
 point replays bit-for-bit from its recorded config line
 (`results/grok-pilot.csv`, `grok-wd01.csv`, `grok-tf03.csv`,
-`grok-long.csv`, `grok-b512.csv`), plus a dense checkpoint stream (every
+`grok-long.csv`, `grok-b512.csv`, `grok-b128.csv`, `grok-b256.csv`,
+`grok-b512-lrsqrt8.csv` — the last three with their host class in the
+header), plus a dense checkpoint stream (every
 500 steps) through the whole transition. That is the [fossil
 record](reproducible-formation/) the program calls for at the one moment
 worth fossilizing: a phase transition. Because the run is deterministic:
