@@ -1,6 +1,6 @@
 +++
 title = "The trajectory store"
-description = "DSHK v2, the host-class fingerprint, and driver-emitted BOM manifests — the first components of a store where a trajectory is a fact you can resume, replay, and trust across hosts."
+description = "DSHK v2, the host-class fingerprint, driver-emitted BOM manifests, the grokking arms' v2 stream, and the step-N branch primitive — a store where a trajectory is a fact you can resume, branch, replay, and trust across hosts."
 weight = 60
 template = "docs/page.html"
 
@@ -120,23 +120,125 @@ resumed segment writes its own manifest
 (`manifest-resume-<from>.txt`) — the seam itself becomes part of the
 record.
 
+## The grokking arms' v2 stream
+
+The science harness wrote its own minimal checkpoint stream
+(`step-<n>.bin`: step, param count, raw f32 bits — no moments, no
+manifest linkage, no resume). It now writes the **DSHK v2 store** through
+the same `dashi-model` machinery `train_with_capture` uses: the
+append-only `chronology.dshl` sidecar (one record per training step,
+carrying exactly the losses the run reports — the record IS the
+measurement, never a recomputation), dense model-only `step-<n>.dshk`
+every `checkpoint_every`, sparse resume-grade `resume-<n>.dshk` (AdamW
+moments as raw f32 bits) every `resume_every` (default 5,000), all under
+`<stem>-store/run-<seed>/`. The CSV chronology keeps its exact
+historical format — the v2 artifacts are strictly additive, so every
+recorded CSV's replay gate keeps passing (unit-gated: the v2-writing
+run's CSV data rows are byte-identical to a silent run's).
+
+Resume is the headline gate, grokking arm: the batch at step `s` is a
+pure function of `(s, batch_seed)`, so a run stopped at `N` and resumed
+from `resume-N.dshk` lands on *exactly* the batches the uninterrupted
+run trained on. Gated in-process (sidecar bytes, every checkpoint past
+the resume point, eval records) and through the real binary in a fresh
+process — the segment shares no memory with the parent; everything it
+knows comes from disk.
+
+**Backward compat is a load-bearing promise**: the recorded grok-long
+fossil (120 × `.bin`, the stream the inspection and Fourier rounds
+consumed) and the fishtank `.bin` streams must keep loading. The
+inspection harness's `StreamCheckpoint` now dispatches on the file
+magic — `DSHK` routes to the dashi-model parser, everything else is the
+minimal `.bin` format — and `load_step` tries both file layouts, so a
+directory may mix them freely. The fossil is READ-ONLY; only the loader
+changed. Gated on synthetic `.bin` fixtures and on the real fossil
+stream (`dashi-exp/tests/fossil_load.rs`, env-gated because it reads
+the main checkout's git-ignored artifacts).
+
+## The branch primitive
+
+Within one run, determinism makes the trajectory a **line** — there is
+no possibility tree, and re-running the config reproduces the same
+bits. Across runs a **DAG** emerges, and the branch primitive is its
+scientific edge:
+
+> **branch = (parent resume checkpoint, config delta, branch step)**
+
+Load a run's `resume-<n>.dshk`, continue training under a *modified*
+config — say `wd: 0 -> 0.1` at step 37,500, on the eve of the
+grok-long transition — and record where the segment came from. The
+branch is a **new experiment identity** (a new family root): its
+manifest carries `parent_run`, `parent_step`, `parent_fingerprint`,
+the parent's config line, the `delta`, and its own `family_root`, so
+the DAG is reconstructible from the artifacts alone.
+
+Semantics worth pinning:
+
+- **The delta is a field-level diff** of the parent's and the segment's
+  config lines, excluding `steps` (the segment's horizon is the
+  continuation target, not a trajectory-shaping difference). An empty
+  delta is a pure *resume* (`kind: grok-resume`); any non-empty delta
+  makes the segment a *branch* (`kind: grok-branch`). Honest limit: under
+  a *scheduled* lr the horizon IS trajectory-shaping (the cosine's
+  `total_steps` is the run's own `steps`), so branching a cosine arm to
+  a longer horizon changes the decay curve past the branch point —
+  constant-lr arms are exact, and the science-scale round must pin or
+  record the horizon change.
+- **The segment's sidecar shares the parent's line**: it is seeded with
+  the parent's records `0..step` (bit-identical by determinism — the
+  branch's trajectory from step 0 IS the parent's until the branch
+  point) and appends its own tail, so the branch artifact is the
+  branch's *full* trajectory, self-contained and contiguous. The
+  parent's files are never touched.
+- **A branch may not change model shape**: the parameter vector is
+  manifest-addressed, so a `d_model` change or an architecture swap is
+  refused loudly (a shape change would silently scramble every weight);
+  optimizer hyperparameters (`wd`, `lr`, schedule) are exactly the
+  branch's free variables — the moments restore bit-exactly and the
+  delta applies from the first post-branch update.
+
+The **machinery demo** (the first step-N branch experiment, smoke
+scale, `results/branchdemo-driver.sh`): mod-13 TinyMLM, run to 40 steps
+at wd 0, branch with wd 0.1, continue to 80. Three gates:
+
+- **(a) correctness**: the *unbranched* continuation is bit-identical to
+  a plain 80-step run — sidecar bytes, every dense and resume-grade
+  checkpoint past the branch point, CSV tail. Resume does not fork a
+  trajectory.
+- **(b) citation**: the branch's manifest cites the parent (run, step,
+  fingerprint, config, delta) and names its family root.
+- **(c) anti-vacuity**: the branch's sidecar *prefix* is the parent's
+  byte-for-byte, and its tail *diverges* from the parent's continuation
+  — a delta that changes nothing would be a bug, not a finding.
+
+All three are gated in `dashi-exp/tests/branch_demo.rs`, which drives
+the real binary in fresh processes (the resume-gate pattern), and by
+the committed demo artifacts under `results/grok-branchdemo-*`.
+
 ## What the gates prove
 
 - **Resume**: fresh-process continuation bit-identical (losses, params,
   sidecar bytes, next checkpoint bytes); in-process arm and
-  crashed-tail arm gated the same way.
+  crashed-tail arm gated the same way. The grokking arm adds its own
+  resume gate (the batch schedule is a pure function of the step) plus
+  the branch divergence gate.
 - **Formats**: v2 roundtrips bit-exactly; the v1 fixture decodes
   unchanged; truncation/bad-magic/bad-version/trailing-garbage/lying-
   count classes all error, never panic; the sidecar rejects torn tails
-  and non-contiguous records.
+  and non-contiguous records; the stream loader dispatches on the magic
+  (synthetic `.bin` fixture + the real fossil stream).
 - **Fingerprint**: deterministic on the same host (two calls, two
   process invocations); FNV-1a pinned against reference vectors.
 - **Manifest**: strict parse fails closed on truncation, duplicates,
   garbage; atomic save leaves no `tmp` residue; the replay gate
   refuses on mismatch and missing provenance, and the override is
-  recorded in the output.
+  recorded in the output; the branch citation round-trips through the
+  same strict parser.
 
-What is deliberately next: the **branch primitive** (branch from
-checkpoint X, change one variable — resume makes it cheap), the
-content-addressed chunk store and recipe ledger for the store proper,
-and wiring the grokking arms' own stream to the resume machinery.
+What is deliberately next: the **science-scale branch round** (branch
+grok-long at 37.5k from its pre-transition fossil — the streams on
+fishtank are `.bin`, so that round first regenerates or re-records
+them at a resume point; a v2-recorded long arm makes every step a
+branch point), the content-addressed chunk store and recipe ledger for
+the store proper, and branching the TinyMLM wd-sweep arms at their
+recorded transition windows.

@@ -1,6 +1,15 @@
 # dashi status — current
 
-Last updated: 2026-12-23 (feat/fourier2 — THE TWO RECORDED FOURIER
+Last updated: 2026-12-23 (feat/store2 — **THE DSHK-v2 PORT + THE BRANCH
+PRIMITIVE**: the grokking arms now write resume-grade v2 streams
+(sidecar + dense + resume checkpoints through the train_with_capture
+machinery, the recorded .bin fossils still loading behind a
+magic-dispatch gate), resume is bit-identical through the real binary,
+and THE FIRST STEP-N BRANCH EXPERIMENT ran at smoke scale — mod-13
+TinyMLM, wd 0 → 0.1 at step 40, the continuation bit-identical to a
+plain 80-step run while the branch shares the parent's byte-identical
+prefix and diverges, its manifest citing the full parent DAG edge;
+feat/fourier2 — THE TWO RECORDED FOURIER
 FOLLOW-UPS: the bin-40 ablation (the ripple is FUNCTIONAL, the ±40/±41
 lobes INDEPENDENT) and the l1.ffn SVD/rank trajectory (a DIFFUSE
 transition: rank-stable equalizing weights, ~45-direction activation
@@ -380,6 +389,116 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     inspect-load-bearing and stays for now — grok arms have no resume
     capability yet); the content-addressed chunk store + recipe ledger
     (the store proper) once the branch primitive exists.
+- **TRAJECTORY STORE ROUND 2 (feat/store2, 2026-12-23): THE GROKKING
+  ARMS' V2 STREAM + THE BRANCH PRIMITIVE + THE FIRST STEP-N BRANCH
+  EXPERIMENT.** Round 1's two recorded follow-ups, CLOSED.
+  - **The v2 port** (`dashi-exp/src/grokking.rs`): `run` now writes the
+    full DSHK v2 store through the `train_with_capture` machinery
+    (`CheckpointSchedule`/`ChronologyLog`/`Checkpoint` — reused, not
+    reimplemented): the append-only `chronology.dshl` sidecar (one
+    record per training step, the record carrying EXACTLY the loss the
+    run reports in `step_losses` — bit-identical, unit-gated, never a
+    recomputation), dense model-only `step-<n>.dshk` every
+    `checkpoint_every`, sparse resume-grade `resume-<n>.dshk` (AdamW
+    moments as raw f32 bits) every `resume_every` (a new GrokConfig
+    field, default 5,000; the one_line trick keeps the default config's
+    line byte-identical so recorded CSVs' replay gates keep passing),
+    all under `<stem>-store/run-<seed>/`. The CSV chronology is
+    UNTOUCHED — gated: a v2-writing run's eval records, step-loss bits,
+    and CSV data rows are byte-identical to a silent run's (and the
+    pinned pre-port trajectory bits all still pass); a 200-step replay
+    of the recorded grok-smoke config reproduced its step-0 row exactly.
+  - **Resume** (`start_resumed`/`run_resumed`): load a resume-grade
+    checkpoint, rebuild `(model, AdamW)` (moments + step_count exact;
+    hyperparameters from the SEGMENT's config — that IS the branch
+    semantics), continue to the target. The batch schedule is a pure
+    function of the step, so the segment lands on exactly the
+    uninterrupted run's batches. GATED: in-process 0→40 + resume→80 ==
+    0→80 (per-step losses, the FULL sidecar bytes, every dense +
+    resume-grade checkpoint past the resume point, eval records at
+    steps 50/60/70/80 — all bit-identical) AND through the real binary
+    in fresh processes (tests/branch_demo.rs, the resume_gate pattern).
+    A resumed segment does NOT re-evaluate the resume step — its eval
+    records are exactly the uninterrupted run's records for steps past
+    it.
+  - **Backward compat (load-bearing)**: the recorded grok-long `.bin`
+    fossil (120 files, main checkout) and the fishtank `.bin` streams
+    still load — `inspect::StreamCheckpoint` dispatches on the file
+    magic (`DSHK` → the dashi-model parser, v1+v2; else the pre-v2
+    minimal `.bin` layout) and `load_step` tries both file layouts, so
+    a directory may mix them. The `.bin` writer is GONE from new runs;
+    the fossil streams are read-only. Gated on synthetic `.bin`
+    fixtures (inspect's roundtrip + the new dispatch test) AND on the
+    REAL fossil stream (env-gated tests/fossil_load.rs: five steps
+    spanning memorization→transition→final all load, 550,016 params,
+    finite). A real `.bin`-corruption bug class was fixed on the way
+    (`n * 4` could overflow usize on a lying header — now checked).
+  - **The branch primitive** (`dashi-exp/src/branch.rs`): branch =
+    (parent resume checkpoint, config delta, branch step). A segment
+    under a modified config is a NEW experiment identity — its manifest
+    carries `parent_run`, `parent_step`, `parent_fingerprint`,
+    `parent_config`, the field-level `delta`, and (for a true branch)
+    its own `family_root`; kind = `grok-resume` (empty delta) vs
+    `grok-branch`. The delta excludes `steps` (the continuation
+    horizon, not a trajectory-shaping field). The segment's sidecar is
+    SEEDED with the parent's records `0..step` — the branch artifact is
+    the branch's FULL trajectory, prefix bit-identical to the parent's
+    by determinism (the trajectory-DAG stance; the parent's own files
+    are never touched). Model-shape and architecture changes are
+    refused loudly (the param vector is manifest-addressed — a shape
+    change would silently scramble it; the parent's model kind is
+    cross-checked against the segment's). HONEST LIMIT (recorded in
+    branch.rs + the article): under a SCHEDULED lr the horizon is
+    trajectory-shaping (cosine's `total_steps` is the run's own
+    `steps`) — branching a cosine arm to a longer horizon changes the
+    decay curve past the branch point; constant-lr arms (every recorded
+    grok arm so far) are exact. The science-scale round must pin or
+    record the horizon.
+  - **THE DEMO — the first step-N branch experiment** (mod-13, TinyMLM
+    the lattice, B=8, d16/l1/ff32, smoke scale on the laptop, capped
+    MemoryMax=2G): plain-80 @ wd 0 / parent-40 @ wd 0 / continuation
+    40→80 @ wd 0 / branch 40→80 @ wd 0.1, four real binary runs.
+    GATES: (a) the unbranched continuation is BIT-IDENTICAL to the
+    plain 80-step run — sidecar bytes, dense + resume-grade checkpoints
+    at steps 50/60/70/80, CSV tails; (b) the branch manifest carries
+    the full parent citation (`parent_run: grok-branchdemo-parent`,
+    `parent_step: 40`, `parent_fingerprint: 0x4558c3d239152736`,
+    `parent_config`, `delta: wd: 0 -> 0.1`, `family_root`); (c)
+    ANTI-VACUITY — the branch's sidecar PREFIX is the parent's
+    byte-for-byte and its tail DIVERGES from the continuation (the
+    eval rows differ: train_loss 2.547158 vs 2.546755 at step 50,
+    etc.). The committed artifacts are results/grok-branchdemo-*
+    (csv/log/manifest + branchdemo-driver.sh, which reproduces them
+    from scratch and re-checks all three gates; the stores are
+    git-ignored + regenerable). The same gates run in
+    tests/branch_demo.rs through fresh child processes.
+  - **Verification**: 3 staged Kani harnesses for the magic-dispatch
+    parser (inspect.rs `kani_proofs`: the .bin arm total over arbitrary
+    non-DSHK bytes with a bounded param count; the DSHK v2 and v1 arms
+    total over arbitrary tails with concrete headers — the round-9
+    bounded-integer pattern; staged count 22 → 25, NOT run locally, the
+    fishtank/GB10 window next). Verus: SKIPPED by tier decision — the
+    branch-manifest citation fields are string-content reasoning (the
+    documented view_by_name tier boundary: names → ghost keys); the
+    integer-heavy side of the dispatch is the Kani tier above. No
+    dashi-model struct drifted (only `RunManifest::payload_get` added,
+    a reader for the citation lines; run-verus drift clean).
+  - Gates: cargo test green workspace-wide (201 tests: 41 in dashi-exp
+    incl. the 7 new + the binary-driven demo; dashi-model 57 incl. the
+    unchanged resume gates; the pinned trajectory bits all still
+    pass); zola build green. Article:
+    docs/content/docs/science/trajectory-store.md gained the
+    grokking-v2-stream + branch-primitive sections (weight 60).
+  - Recorded next: **the SCIENCE-SCALE branch round** — branch
+    grok-long at 37.5k (the pre-transition fossil): the recorded
+    streams are `.bin` (no moments), so the round needs a v2-recorded
+    long arm first (a fresh 0→37.5k+ fishtank run at resume_every=500
+    makes EVERY step a branch point) or a branch from a fresh v2
+    re-record; branch the TinyMLM wd-sweep arms at their recorded
+    transition windows (the wd01 collapse at 29.75k is a recorded
+    branch point); the cosine-horizon pinning above; then the
+    content-addressed chunk store + recipe ledger (the store proper)
+    now that branches exist.
 - **dashi-model capture layer** (feat/corpus, 2026-12-21): the fossil
   record + dense checkpoints. `chronology.rs`: `LossChronology`/
   `StepRecord { step, batch_index, loss, per_position }` — per-step,
@@ -1225,10 +1344,11 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
   an operational deliverable (fleet packing with provable memory
   envelopes, replay-based infra regression gates, retry economics).
   Depends on the item below.
-- **The store proper: branch primitive + content-addressed chunks (backlog,
-  2026-12-22; DSHK v2 + fingerprint + BOM manifests — the round-1
-  components — LANDED feat/store, see the TRAJECTORY STORE ROUND 1
-  entry)**: what remains builds on resume. The branch primitive:
+- **The store proper: content-addressed chunks (backlog, 2026-12-22;
+  DSHK v2 + fingerprint + BOM manifests — the round-1 components —
+  LANDED feat/store; the BRANCH PRIMITIVE + the grokking arms' v2
+  stream LANDED feat/store2, 2026-12-23, see the TRAJECTORY STORE
+  ROUND 2 entry)**: what remains builds on resume AND branching. The branch primitive:
   within one run determinism makes the trajectory a LINE (no possibility
   tree); across runs a DAG emerges — identity edges (re-runs are
   bit-identical, dedup for free under content addressing), step-1
@@ -1238,7 +1358,10 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
   step-37.5k pre-transition fossil; RESUME makes this cheap now).
   Branch = (parent checkpoint, config delta, branch step), provenance
   carried in every artifact; prefix-sharing dedup only pays once step-N
-  ablations exist. Needed for the capacity planner's retry economics,
+  ablations exist — **the primitive itself is now LIVE (feat/store2):
+  `--resume <resume-N.dshk> --parent-manifest <manifest>` plus changed
+  flags, the citation in the segment's manifest, the demo gated
+  end-to-end**. Needed for the capacity planner's retry economics,
   long arms on preemptible hosts, and the transition-branching
   experiments the inspection round will motivate.
   REFINEMENT (2026-12-22, git-for-trajectories design): content-addressed

@@ -24,8 +24,19 @@ fn main() {
         Some("run") => {
             let mut cfg = GrokConfig::default();
             let mut stem = PathBuf::from("results/grok-pilot");
-            parse_flags(&args[2..], &mut cfg, &mut stem);
-            run_pilot(&cfg, &stem);
+            let mut resume: Option<PathBuf> = None;
+            let mut parent_manifest: Option<PathBuf> = None;
+            parse_flags(&args[2..], &mut cfg, &mut stem, &mut resume, &mut parent_manifest);
+            match resume {
+                None => run_pilot(&cfg, &stem),
+                Some(rp) => {
+                    let pm = parent_manifest.unwrap_or_else(|| {
+                        eprintln!("--resume requires --parent-manifest (the BOM discipline: a segment without parent provenance is a broken record)");
+                        std::process::exit(2);
+                    });
+                    run_segment(&cfg, &stem, &rp, &pm);
+                }
+            }
         }
         Some("inspect") => inspect_cmd(&args[2..]),
         Some("fourier") => fourier_cmd(&args[2..]),
@@ -37,11 +48,16 @@ fn main() {
                  [--steps N] [--wd F] [--frac F] [--lr F] \
                  [--lr-schedule constant|cosine|halving] [--lr-min F] [--warmup N] \
                  [--halve-every N] [--batch-size N] [--eval-every N] \
-                 [--model tiny|tinymlm] [--tag NAME]  \
+                 [--checkpoint-every N] [--resume-every N] [--p N] [--d-model N] \
+                 [--n-layers N] [--d-ff N] [--model tiny|tinymlm] [--tag NAME] \
+                 [--resume resume-N.dshk --parent-manifest run.manifest] \
                  (det-gate defaults to 500 steps; analyze takes a CSV path; inspect takes \
                  --ckpt-dir/--out-dir/--recorded-csv/--replay-csv/--allow-host-mismatch; \
                  fourier takes the inspect-style checkpoint args; ablate/svd take the \
-                 inspect-style checkpoint args without --allow-host-mismatch)"
+                 inspect-style checkpoint args without --allow-host-mismatch; \
+                 --resume + changed flags = the step-N BRANCH: the run continues \
+                 from the checkpoint under the modified config and cites the \
+                 parent in its manifest)"
             );
             std::process::exit(2);
         }
@@ -72,7 +88,13 @@ fn parse_flag_value<T: std::str::FromStr>(key: &str, val: &str) -> T {
     }
 }
 
-fn parse_flags(flags: &[String], cfg: &mut GrokConfig, stem: &mut PathBuf) {
+fn parse_flags(
+    flags: &[String],
+    cfg: &mut GrokConfig,
+    stem: &mut PathBuf,
+    resume: &mut Option<PathBuf>,
+    parent_manifest: &mut Option<PathBuf>,
+) {
     let mut i = 0;
     while i < flags.len() {
         let key = flags[i].as_str();
@@ -100,6 +122,12 @@ fn parse_flags(flags: &[String], cfg: &mut GrokConfig, stem: &mut PathBuf) {
             "--halve-every" => cfg.halve_every = parse_flag_value(key, val()),
             "--batch-size" => cfg.batch = parse_flag_value(key, val()),
             "--eval-every" => cfg.eval_every = parse_flag_value(key, val()),
+            "--checkpoint-every" => cfg.checkpoint_every = parse_flag_value(key, val()),
+            "--resume-every" => cfg.resume_every = parse_flag_value(key, val()),
+            "--p" => cfg.p = parse_flag_value(key, val()),
+            "--d-model" => cfg.d_model = parse_flag_value(key, val()),
+            "--n-layers" => cfg.n_layers = parse_flag_value(key, val()),
+            "--d-ff" => cfg.d_ff = parse_flag_value(key, val()),
             "--model" => {
                 let m = val();
                 cfg.model = ModelKind::parse(&m).unwrap_or_else(|e| {
@@ -107,6 +135,8 @@ fn parse_flags(flags: &[String], cfg: &mut GrokConfig, stem: &mut PathBuf) {
                     std::process::exit(2);
                 });
             }
+            "--resume" => *resume = Some(PathBuf::from(val())),
+            "--parent-manifest" => *parent_manifest = Some(PathBuf::from(val())),
             "--tag" => {
                 let tag = val().to_string();
                 *stem = PathBuf::from(format!("results/grok-{tag}"));
@@ -155,7 +185,7 @@ fn det_gate(flags: &[String]) {
     cfg.steps = 500;
     cfg.eval_every = 250;
     let mut stem = PathBuf::from("results/grok-detgate");
-    parse_flags(flags, &mut cfg, &mut stem);
+    parse_flags(flags, &mut cfg, &mut stem, &mut None, &mut None);
     println!("det-gate: {}", grokking::host_provenance());
     let t0 = Instant::now();
     let a = grokking::run(&cfg, &mut None);
@@ -458,14 +488,65 @@ fn run_pilot(cfg: &GrokConfig, stem: &Path) {
         o.log_line(&format!("[done] wall {}", grokking::format_duration(elapsed)));
         o.finish().expect("finish");
     }
+    print_verdict(cfg, stem, &result, elapsed);
+}
 
+/// A continuation/branch segment: load the parent's resume checkpoint,
+/// continue under `cfg` (identical = a bit-identical resume; modified =
+/// a step-N branch), and record the parent citation in the segment's
+/// manifest.
+fn run_segment(cfg: &GrokConfig, stem: &Path, resume_path: &Path, parent_manifest: &Path) {
+    let prov = dashi_exp::branch::ParentProvenance::load(cfg, resume_path, parent_manifest)
+        .unwrap_or_else(|e| {
+            eprintln!("segment: {e}");
+            std::process::exit(2);
+        });
+    let start = grokking::start_resumed(cfg, resume_path).unwrap_or_else(|e| {
+        eprintln!("segment: {e}");
+        std::process::exit(2);
+    });
+    println!("=== {} from step {} of run {:?} ===", prov.kind(), prov.step, prov.run);
+    println!("parent fingerprint: {:#018x}", prov.fingerprint);
+    println!("parent config: {}", prov.config_line);
+    if prov.delta.is_empty() {
+        println!("delta: - (a pure resume — the continuation must be bit-identical)");
+    } else {
+        println!("delta: {}", prov.delta);
+    }
+
+    let mut out = Some(RunOutput::create_segment(stem, cfg, &prov).expect("output"));
+    if let Some(o) = out.as_mut() {
+        o.log_line(&format!("[start] {}", cfg.one_line()));
+        o.log_line(&format!(
+            "[{}] from step {} of run {:?} (parent fingerprint {:#018x})",
+            prov.kind(),
+            prov.step,
+            prov.run,
+            prov.fingerprint
+        ));
+        if !prov.delta.is_empty() {
+            o.log_line(&format!("[delta] {}", prov.delta));
+        }
+        o.log_line(&format!("[host] {}", grokking::host_provenance()));
+    }
+    let t0 = Instant::now();
+    let result = grokking::run_resumed(cfg, start, &mut out);
+    let elapsed = t0.elapsed();
+    if let Some(o) = out.as_mut() {
+        o.log_line(&format!("[done] wall {}", grokking::format_duration(elapsed)));
+        o.finish().expect("finish");
+    }
+    print_verdict(cfg, stem, &result, elapsed);
+}
+
+fn print_verdict(cfg: &GrokConfig, stem: &Path, result: &grokking::RunResult, elapsed: std::time::Duration) {
     let v = &result.verdict;
     println!("=== grokking pilot: {} ===", stem.display());
     println!("config: {}", cfg.one_line());
     println!(
         "wall: {} ({:.1} steps/s)",
         grokking::format_duration(elapsed),
-        cfg.steps as f32 / elapsed.as_secs_f32()
+        result.step_losses.len().max(1) as f32 / elapsed.as_secs_f32()
     );
     match (v.memorization_step, v.val_acc_at_memorization) {
         (Some(s), Some(va)) => println!("memorization step: {s} (val_acc {va:.4} there)"),

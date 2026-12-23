@@ -138,6 +138,12 @@ impl RunManifest {
         self
     }
 
+    /// The first payload value recorded under `key` (segments read the
+    /// parent's citation lines through this — one writer, one reader).
+    pub fn payload_get(&self, key: &str) -> Option<&str> {
+        self.payload.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         s.push_str(HEADER);

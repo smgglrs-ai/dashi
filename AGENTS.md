@@ -140,24 +140,73 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     modular arithmetic (Power et al. 2022 class) —
                     deterministic dataset/split/batch (pure functions of
                     recorded seeds), mini-batch training through dp_step,
-                    eval chronology as CSV + checkpoint stream with the
-                    run's HOST+ARCH PROVENANCE (uname -n -m, glibc, rustc)
-                    in the CSV header comment and every det-gate/run log
-                    (2026-12-23: bit-replay is per host class and the class
-                    must be identifiable from the artifact alone; the
-                    fingerprint canary is still backlog), smoke /
+                    eval chronology as CSV + the DSHK v2 STORE
+                    (feat/store2, 2026-12-23): the append-only
+                    chronology.dshl sidecar (one record per step, the
+                    same losses the run reports), dense model-only
+                    step-<n>.dshk every checkpoint_every, sparse
+                    resume-<n>.dshk with the AdamW moments every
+                    resume_every (default 5k), all under
+                    <stem>-store/run-<seed>/ via the dashi-model
+                    train_with_capture machinery; the CSV chronology
+                    keeps its exact recorded format (the v2 artifacts
+                    are additive — every recorded CSV's replay gate
+                    still passes); the pre-v2 .bin streams (the
+                    grok-long fossil, the fishtank arms) still load:
+                    StreamCheckpoint dispatches on the DSHK magic and
+                    load_step tries both file layouts (synthetic .bin
+                    fixtures + the env-gated real-fossil gate,
+                    tests/fossil_load.rs); RESUME: start_resumed/
+                    run_resumed continue a run BIT-IDENTICALLY (the
+                    batch schedule is a pure function of the step, so
+                    the segment lands on the uninterrupted run's
+                    batches; gated in-process + through the real
+                    binary in fresh processes, tests/branch_demo.rs);
+                    the BRANCH PRIMITIVE (feat/store2, branch.rs):
+                    branch = (parent resume checkpoint, config delta,
+                    branch step) — a segment under a MODIFIED config
+                    is a NEW experiment identity whose manifest cites
+                    parent_run/parent_step/parent_fingerprint/
+                    parent_config/delta/family_root; the segment's
+                    sidecar is seeded with the parent's records (the
+                    branch's FULL trajectory, prefix bit-identical by
+                    determinism); empty delta = pure resume (kind
+                    grok-resume), non-empty = branch (kind
+                    grok-branch); model-shape changes are refused (the
+                    param vector is manifest-addressed); HONEST LIMIT:
+                    a scheduled lr's horizon (cosine total_steps) is
+                    trajectory-shaping — branch a cosine arm only with
+                    the horizon pinned or the change recorded; the
+                    MACHINERY DEMO: the first step-N branch experiment
+                    at smoke scale (mod-13 tinymlm, wd 0 -> 0.1 at
+                    step 40; tests/branch_demo.rs drives the real
+                    binary through all four arms — plain/parent/cont/
+                    branch — and gates (a) bit-identical continuation,
+                    (b) parent citation, (c) prefix-sharing +
+                    divergence; results/branchdemo-driver.sh
+                    reproduces the committed results/grok-branchdemo-*
+                    artifacts); the run's HOST+ARCH PROVENANCE (uname
+                    -n -m, glibc, rustc) in the CSV header comment and
+                    every det-gate/run log (2026-12-23: bit-replay is
+                    per host class and the class must be identifiable
+                    from the artifact alone; the fingerprint canary is
+                    still backlog), smoke /
                     det-gate / run / analyze subcommands (det-gate takes
                     the same flags as run, defaults 2x500 steps; flags:
                     --steps --wd --frac --lr --lr-schedule
                     constant|cosine|halving --lr-min --warmup
                     --halve-every --batch-size --eval-every
-                    --model tiny|tinymlm --tag; the schedule flags build
+                    --checkpoint-every --resume-every --p --d-model
+                    --n-layers --d-ff --model tiny|tinymlm --resume
+                    <resume-N.dshk> --parent-manifest <manifest> --tag;
+                    the schedule flags build
                     LrSchedule from the discrete fields (cosine's horizon
                     = the run's own steps); the model flag switches
                     the harness between TinyModel (default — every
                     recorded trajectory byte-identical) and TinyMLM; the
                     default config's one_line() carries no model field so
                     replay gates on recorded CSVs keep passing;
+                    --resume + changed flags = the step-N branch;
                     analyze re-runs the signature analyzer on a
                     recorded CSV — the deadline-truncation path);
                     fingerprint subcommand prints the host-class
@@ -177,8 +226,11 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     current host or the gate refuses; missing/corrupt
                     manifests fail closed the same way;
                     --allow-host-mismatch is the recorded band-class
-                    override; loads the run's step-NNNNNN.bin stream via
-                    StreamCheckpoint, rebuilds models via
+                    override; loads the run's checkpoint stream via
+                    StreamCheckpoint (MAGIC DISPATCH: the pre-v2
+                    step-NNNNNN.bin fossil format AND the v2
+                    step-<n>.dshk files a v2 run writes — both arms
+                    gated), rebuilds models via
                     TinyModel::from_params; every output is a pure
                     function of (recorded seeds, checkpoint bytes) —
                     two runs write identical files (unit-gated);

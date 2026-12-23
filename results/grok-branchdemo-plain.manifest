@@ -1,0 +1,12 @@
+dashi-manifest: 1
+tag: grok-branchdemo-plain
+resume_from: -
+fingerprint: 0x4558c3d239152736
+host_arch: x86_64
+host_uname_m: x86_64
+host_glibc: ldd (GNU libc) 2.44
+host_rustc: rustc 1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)
+kind: grok
+config: p=13 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=8 steps=80 eval_every=10 ckpt_every=10 eval_train=2000 eval_val=3000 d_model=16 n_heads=4 n_layers=1 d_ff=32 lr=0.01 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0 model=tinymlm resume_every=20
+dataset_hash: 0x6ba0707e701ee9c5
+config_hash: 0xba67a7ca51e32c9a

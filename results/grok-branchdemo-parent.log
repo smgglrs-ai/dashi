@@ -1,0 +1,14 @@
+[start] p=13 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=8 steps=40 eval_every=10 ckpt_every=10 eval_train=2000 eval_val=3000 d_model=16 n_heads=4 n_layers=1 d_ff=32 lr=0.01 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0 model=tinymlm resume_every=20
+[host] host: fdupont-thinkpadx1carbongen13.rmtfr.csb x86_64 | glibc: ldd (GNU libc) 2.44 | rustc: rustc 1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)
+[eval      0] train_loss=2.743690 train_acc=0.1176 val_loss=2.692189 val_acc=0.0495 (+0.1s)
+[checkpoint     10] results/grok-branchdemo-parent-store/run-2416795373/step-10.dshk
+[eval     10] train_loss=2.615132 train_acc=0.0735 val_loss=2.690245 val_acc=0.0792 (+0.1s)
+[checkpoint     20] results/grok-branchdemo-parent-store/run-2416795373/step-20.dshk
+[resume-ckpt     20] results/grok-branchdemo-parent-store/run-2416795373/resume-20.dshk
+[eval     20] train_loss=2.584445 train_acc=0.0735 val_loss=2.712881 val_acc=0.0792 (+0.1s)
+[checkpoint     30] results/grok-branchdemo-parent-store/run-2416795373/step-30.dshk
+[eval     30] train_loss=2.540354 train_acc=0.0882 val_loss=2.712045 val_acc=0.0693 (+0.1s)
+[checkpoint     40] results/grok-branchdemo-parent-store/run-2416795373/step-40.dshk
+[resume-ckpt     40] results/grok-branchdemo-parent-store/run-2416795373/resume-40.dshk
+[eval     40] train_loss=2.545349 train_acc=0.1176 val_loss=2.751323 val_acc=0.0495 (+0.1s)
+[done] wall 0h00m00s
