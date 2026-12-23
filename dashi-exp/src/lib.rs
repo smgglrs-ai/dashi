@@ -5,5 +5,6 @@
 //! trajectory recorded as a deterministic chronology — every eval point a
 //! pure function of the recorded seeds.
 
+pub mod fourier;
 pub mod grokking;
 pub mod inspect;

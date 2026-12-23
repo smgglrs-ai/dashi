@@ -681,6 +681,33 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
     })
 }
 
+/// The replay gate: bit-equality of a regenerated chronology against the
+/// recorded one — a mismatch is a determinism BUG and aborts loudly.
+/// `None` on either side skips the gate (the summary says so).
+pub fn replay_gate(recorded_csv: Option<&Path>, replay_csv: Option<&Path>) -> Result<String, String> {
+    if let (Some(recorded), Some(replay)) = (recorded_csv, replay_csv) {
+        let a = fs::read(recorded).map_err(|e| format!("read {}: {e}", recorded.display()))?;
+        let b = fs::read(replay).map_err(|e| format!("read {}: {e}", replay.display()))?;
+        if a == b {
+            Ok(format!(
+                "REPLAY GATE: PASS — {} and {} are byte-identical ({} bytes); the recorded \
+                 trajectory is proven replayable at full scale from its config line.\n\n",
+                recorded.display(),
+                replay.display(),
+                a.len()
+            ))
+        } else {
+            Err(format!(
+                "REPLAY GATE: FAIL — {} and {} differ. THIS IS A DETERMINISM BUG — stop and report it.",
+                recorded.display(),
+                replay.display()
+            ))
+        }
+    } else {
+        Ok(String::from("REPLAY GATE: SKIPPED (no replay CSV supplied).\n\n"))
+    }
+}
+
 /// The `inspect` subcommand: the host-class gate first (the recorded run's
 /// manifest must license a bit-class replay on THIS host — a fingerprint
 /// mismatch or a missing/corrupt manifest fails closed unless the
@@ -695,6 +722,7 @@ pub fn write_outputs(
     replay_csv: Option<&Path>,
     allow_host_mismatch: bool,
 ) -> Result<(), String> {
+<<<<<<< HEAD
     let mut gate = String::from("REPLAY GATE: SKIPPED (no replay CSV supplied).\n\n");
     if let (Some(recorded), Some(replay)) = (recorded_csv, replay_csv) {
         // host-class gate: the manifest sits next to the recorded CSV
@@ -751,6 +779,9 @@ pub fn write_outputs(
             ));
         }
     }
+=======
+    let gate = replay_gate(recorded_csv, replay_csv)?;
+>>>>>>> feat/fourier
 
     let out = run_plan(plan)?;
     fs::create_dir_all(out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;

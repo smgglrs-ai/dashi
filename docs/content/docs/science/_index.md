@@ -34,3 +34,8 @@ at a scale where every hypothesis is affordable.
   token mixer + ternary FFN (arXiv:2406.02528), the architecture that
   makes the weight path integer-decidable — and the rung-0 control
   experiment on mod-97.
+- [The readout in Fourier space](fourier-decomposition/) — the second
+  round: Nanda-style progress measures on the fossil stream. The plateau
+  is a six-mode approximation whose own projection beats the model; the
+  transition is a global sharpening that jumps the effective complexity
+  7 → 35 and removes a discrete k = 40 ripple.

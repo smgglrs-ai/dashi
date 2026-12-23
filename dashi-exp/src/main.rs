@@ -28,14 +28,17 @@ fn main() {
             run_pilot(&cfg, &stem);
         }
         Some("inspect") => inspect_cmd(&args[2..]),
+        Some("fourier") => fourier_cmd(&args[2..]),
         _ => {
             eprintln!(
-                "usage: dashi-exp <smoke|det-gate|run|analyze|inspect|fingerprint> [--steps N] \
-                 [--wd F] [--frac F] [--lr F] [--lr-schedule constant|cosine|halving] \
-                 [--lr-min F] [--warmup N] [--halve-every N] [--batch-size N] [--eval-every N] \
+                "usage: dashi-exp <smoke|det-gate|run|analyze|inspect|fourier|fingerprint> \
+                 [--steps N] [--wd F] [--frac F] [--lr F] \
+                 [--lr-schedule constant|cosine|halving] [--lr-min F] [--warmup N] \
+                 [--halve-every N] [--batch-size N] [--eval-every N] \
                  [--model tiny|tinymlm] [--tag NAME]  \
                  (det-gate defaults to 500 steps; analyze takes a CSV path; inspect takes \
-                 --ckpt-dir/--out-dir/--recorded-csv/--replay-csv/--allow-host-mismatch)"
+                 --ckpt-dir/--out-dir/--recorded-csv/--replay-csv/--allow-host-mismatch; \
+                 fourier takes the inspect-style checkpoint args)"
             );
             std::process::exit(2);
         }
@@ -294,6 +297,64 @@ fn inspect_cmd(flags: &[String]) {
         }
         Err(e) => {
             eprintln!("inspect: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// The Fourier-mode decomposition of the readout through the transition:
+/// mode spectra, Nanda-style restricted-loss progress measures, and the
+/// error-mode decomposition over a recorded checkpoint stream — plus the
+/// replay gate when a regenerated chronology is supplied.
+fn fourier_cmd(flags: &[String]) {
+    let mut ckpt_dir = PathBuf::from("results/checkpoints-grok-long");
+    let mut out_dir = PathBuf::from("results");
+    let mut recorded = PathBuf::from("results/grok-long.csv");
+    let mut replay: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < flags.len() {
+        let key = flags[i].as_str();
+        let mut val = || {
+            i += 1;
+            flags.get(i).map(String::as_str).unwrap_or_else(|| {
+                eprintln!("missing value for {key}");
+                std::process::exit(2);
+            })
+        };
+        match key {
+            "--ckpt-dir" => ckpt_dir = PathBuf::from(val()),
+            "--out-dir" => out_dir = PathBuf::from(val()),
+            "--recorded-csv" => recorded = PathBuf::from(val()),
+            "--replay-csv" => replay = Some(PathBuf::from(val())),
+            _ => {
+                eprintln!("unknown fourier flag {key}");
+                std::process::exit(2);
+            }
+        }
+        i += 1;
+    }
+    let plan = dashi_exp::fourier::FourierPlan::grok_long(&ckpt_dir);
+    println!("fourier: config: {}", plan.cfg.one_line());
+    println!("fourier: checkpoint stream: {}", ckpt_dir.display());
+    match dashi_exp::fourier::write_outputs(
+        &plan,
+        &out_dir,
+        Some(&recorded),
+        replay.as_deref(),
+    ) {
+        Ok(()) => {
+            for name in [
+                "fourier-modes.csv",
+                "fourier-error-modes.csv",
+                "fourier-progress.csv",
+                "fourier-waves.csv",
+                "fourier-summary.md",
+            ] {
+                println!("fourier: wrote {}", out_dir.join(name).display());
+            }
+        }
+        Err(e) => {
+            eprintln!("fourier: {e}");
             std::process::exit(1);
         }
     }
