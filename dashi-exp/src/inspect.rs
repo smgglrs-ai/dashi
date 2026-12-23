@@ -722,7 +722,6 @@ pub fn write_outputs(
     replay_csv: Option<&Path>,
     allow_host_mismatch: bool,
 ) -> Result<(), String> {
-<<<<<<< HEAD
     let mut gate = String::from("REPLAY GATE: SKIPPED (no replay CSV supplied).\n\n");
     if let (Some(recorded), Some(replay)) = (recorded_csv, replay_csv) {
         // host-class gate: the manifest sits next to the recorded CSV
@@ -779,9 +778,6 @@ pub fn write_outputs(
             ));
         }
     }
-=======
-    let gate = replay_gate(recorded_csv, replay_csv)?;
->>>>>>> feat/fourier
 
     let out = run_plan(plan)?;
     fs::create_dir_all(out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;

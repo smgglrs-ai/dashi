@@ -486,11 +486,12 @@ pub fn write_outputs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grokking::{run, GrokConfig, RunOutput};
+    use crate::grokking::{run, GrokConfig, ModelKind, RunOutput, SchedKind};
     use crate::inspect::offset_histogram;
 
     fn small_cfg() -> GrokConfig {
         GrokConfig {
+            model: ModelKind::Tiny,
             p: 13,
             train_frac: 0.4,
             split_seed: 0x5EED_5411,
@@ -507,6 +508,10 @@ mod tests {
             n_layers: 1,
             d_ff: 32,
             lr: 1e-2,
+            lr_schedule: SchedKind::Constant,
+            lr_min: 1e-8,
+            warmup_steps: 0,
+            halve_every: 10,
             beta1: 0.9,
             beta2: 0.999,
             eps: 1e-8,
