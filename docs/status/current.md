@@ -1,6 +1,13 @@
 # dashi status — current
 
-Last updated: 2026-12-23 (feat/arms10 — **THE B512 CROSSING + TINYMLM
+Last updated: 2026-12-24 (probe90k, dashi #1 — **THE 90k WD-0.01
+IGNITION PROBE: NEGATIVE** — the drift never ignites; the wd bracket's
+negative is FINAL at this recipe, no schedule search: val 22.83%/CE
+7.22 @ 90k (peak 23.13% @ 88k), memorization 19,750, no S-curve (max
+250-step val-acc jump 4.67 pts vs the 10-45-pt ignition jumps), no
+collapse, an ASYMPTOTING memorizer-drift at the 1e-5 lr floor — NOT
+the en-route signature; the bridge (#2) is the ladder's next move;
+feat/arms10 — **THE B512 CROSSING + TINYMLM
 RUNG 2**: the √8-lr arm's transition captured in full (ignition at
 15,375 = 2,090 epochs = 2.9× B=64's mark; a three-stage S-curve with
 a CONSOLIDATION phase 53-63% between ignition and the final climb
@@ -820,6 +827,62 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     and B=256?) — inspect's plan loader is grok-long-specific today
     (generalizing it is the prerequisite).
 
+- **PROBE90K RESULT (dashi #1, 2026-12-24): THE 90k WD-0.01 IGNITION
+  PROBE — NEGATIVE. The drift never ignites; the wd bracket's negative
+  is FINAL at this recipe.** The rung-2 recorded follow-up (d), run on
+  fishtank as a deadline-capped overnight arm: the recorded arms10
+  `grok-tinymlm-wd001` arm EXACTLY, with the single intended delta
+  steps 45000 → 90000 (the cosine horizon = the run's own steps, so lr
+  decays over 90k — the recorded "90k-step cosine at wd 0.01" probe).
+  Protocol replicated in full: release binary @ main ca6d065 (the only
+  .rs delta vs the fc88de7-era 45k arm is `#[kani::unwind]` bounds
+  inside `mod kani_proofs` — zero release behavior, verified by diff),
+  det-gate at the probe config PASS (2×300 steps bit-identical,
+  138.4s), the step-0 eval row BIT-IDENTICAL to the 45k arm's (the
+  shared-prefix cross-run check), fingerprint 0x4558c3d239152736 (the
+  bit-class pair), Nice=15 + MemoryMax=4G under a transient systemd
+  user SERVICE (survives ssh death — the Kani-round lesson; PID
+  recorded, watched by active polling at the eval cadence, no
+  blind sleeps), hard timeout 08:48 CET. The run COMPLETED 90,000
+  steps in 4h23m10s (5.7 steps/s = 0.176 s/step — a new TinyMLM-B64
+  fishtank point, lone CPU arm co-tenant with the #39 GPU battery vs
+  0.199-0.200 under four-way load), no truncation.
+  - **VERDICT — NO IGNITION, NO COLLAPSE, DRIFT-TO-ASYMPTOTE**:
+    memorization at 19,750 (vs 16,250 @ 45k — the sustained higher lr
+    delays lattice lock-in ~3.5k steps); final train 100%/CE 0.000194,
+    val 22.83%/CE 7.2246; peak val 23.13% @ 88,000. The max 250-step
+    val-acc jump over the whole run is 4.67 pts (vs the 10-45-pt
+    one-interval jumps of every recorded transition — no S-curve
+    anywhere); the wd01 arm's step-30k collapse never comes (the basin
+    is stable). Val CE declines monotonely 9.29 → 8.60 @ 45k → 7.22 @
+    90k with a DECELERATING tail (−0.88/−0.36/−0.14 nats per 15k
+    window), ending at 1.58× uniform — an asymptote at a ~23-24%
+    memorizer-with-drift, NOT the b512-lrsqrt8 "en route" signature
+    (that arm sat at CE 2.31, the 2.4-3.1 ignition-band edge, with lr
+    1.7e-3 of decay remaining; this one ends at CE 7.22 = 2.3-3× the
+    band, at the 1e-5 lr floor where an extension runs at frozen
+    dynamics).
+  - **THE BRACKET'S NEGATIVE IS FINAL at wd 0.01** — the cosine family
+    is exhausted there: 45k cosine 20.6% drift, 90k cosine 22.8%
+    drift, halving 13.1% negative; the only calibrated 20% any TinyMLM
+    arm reached (wd01's 20.4% @ CE 2.20) collapsed rather than
+    igniting. Matched-step the 90k arm sits BEHIND the 45k arm through
+    45k (val 17.5% vs 20.6% @ 45,000 — the doubled horizon trades
+    matched-step drift for total drift, +2.2 pts past the 45k
+    endpoint). No schedule search at this wd (three negative points,
+    zero positives); the ladder's next move is the re-scoped bridge
+    (#2), with collapse-window inspection + int8 activation quant +
+    wd-warmup as the recorded alternates. Analyzer: "memorization
+    step: 19750", "generalization step: none", "GROKKING SIGNATURE:
+    NOT observed" (run stdout + the analyze re-run agree).
+  - Artifacts: results/grok-tinymlm-wd001-90k.{csv,log,manifest},
+    results/probe90k-tinymlm-wd001-90k.stdout.log,
+    results/detgate-probe90k-tinymlm-wd001.txt,
+    results/probe90k-driver.{sh,log}; the v2 store (180 dense @500 +
+    18 resume-grade @5000 + sidecar, 497 MB) stays on fishtank
+    (regenerable from the config line; every 500-step boundary of the
+    drift is a resume/branch point). Issue #1 carries the launch +
+    verdict comments with the full run fingerprint.
 - **ROUND 6 RESULT (feat/arms10, 2026-12-23): THE B512 CROSSING + THE
   RECIPE — the √8-lr arm's transition captured in full (timeout at
   18,875 steps, 80.7% val / CE 0.83; ignition at 15,375 = 2,090
@@ -1372,11 +1435,11 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
   regenerable): checkpoints-grok-long (253 MB, the fossil record —
   every-500-steps through the transition), checkpoints-tinymlm-{smoke,
   lr1e2,wd0} (39 MB). Verus works here (capped); Kani BANNED here.
-- **fishtank**: dashi clone at fc88de7 (ONE BEHIND main — pull before
-  use). Untracked dirs: results-fishtank/ (1.4 GB — the round-10 arm
-  CSVs+logs, regenerable; the committed copies are in the repo's
-  results/), arms10-work/ and rung1-arms/ (agent scratch —
-  regenerable). Kani toolchain at ~/kani-0.68-root/ (isolated;
+- **fishtank**: dashi clone at ca6d065 (== main, pulled + rebuilt for
+  the probe90k arm; scratch dirs arms10-work/, rung1-arms/,
+  probe90k-work/ + results-fishtank/ hold the arm CSVs/logs/stores —
+  regenerable; the committed copies are in the repo's results/, the
+  90k store adds 497 MB). Kani toolchain at ~/kani-0.68-root/ (isolated;
   tempura's 0.67 driver untouched at ~/.cargo/bin/cargo-kani).
 - **gx10-a772**: dashi clone at ~/kani-dashi/dashi @ fc88de7 (pull
   before use; sibling tempura clone at ~/kani-dashi/tempura —
@@ -1475,7 +1538,9 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
   halving CLOSED (feat/arms10, see the RUNG 2 entry), collapse-window
   inspection of the wd01 fossil record (plus wd001's memorize-drift
   stream as the stable-basin control), int8 activation quantization,
-  wd-warmup, the 90k-step wd-0.01 ignition probe — the bin-40 ablation, the l1.ffn SVD/rank
+  wd-warmup, ~~the 90k-step wd-0.01 ignition probe~~ CLOSED 2026-12-24 (probe90k,
+   dashi #1 — NEGATIVE: the drift never ignites; the bracket's negative
+   is final at this recipe, see the PROBE90K RESULT entry) — the bin-40 ablation, the l1.ffn SVD/rank
   trajectory, full-batch on
   smaller-p, and a wd sweep.
 - ~~TLA+ model of the DP step protocol (conservation: each gradient batch

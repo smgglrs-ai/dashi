@@ -1,0 +1,562 @@
+[start] p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=90000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.004 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tinymlm lr_schedule=cosine lr_min=0.00001 warmup=500
+[host] host: fishtank.home.local x86_64 | glibc: ldd (GNU libc) 2.44 | rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)
+[eval      0] train_loss=4.631209 train_acc=0.0110 val_loss=4.638121 val_acc=0.0100 (+8.6s)
+[eval    250] train_loss=4.583670 train_acc=0.0130 val_loss=4.605361 val_acc=0.0087 (+44.1s)
+[checkpoint    500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-500.dshk
+[eval    500] train_loss=4.590381 train_acc=0.0105 val_loss=4.612379 val_acc=0.0100 (+49.6s)
+[eval    750] train_loss=4.585930 train_acc=0.0135 val_loss=4.600353 val_acc=0.0083 (+55.7s)
+[checkpoint   1000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-1000.dshk
+[eval   1000] train_loss=4.579688 train_acc=0.0090 val_loss=4.601519 val_acc=0.0110 (+55.0s)
+[eval   1250] train_loss=4.579759 train_acc=0.0125 val_loss=4.596972 val_acc=0.0087 (+55.5s)
+[checkpoint   1500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-1500.dshk
+[eval   1500] train_loss=4.575718 train_acc=0.0115 val_loss=4.602743 val_acc=0.0070 (+55.8s)
+[eval   1750] train_loss=4.565800 train_acc=0.0190 val_loss=4.610414 val_acc=0.0083 (+51.0s)
+[checkpoint   2000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-2000.dshk
+[eval   2000] train_loss=4.559498 train_acc=0.0185 val_loss=4.650437 val_acc=0.0083 (+45.7s)
+[eval   2250] train_loss=4.527334 train_acc=0.0215 val_loss=4.695060 val_acc=0.0057 (+45.1s)
+[checkpoint   2500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-2500.dshk
+[eval   2500] train_loss=4.498473 train_acc=0.0270 val_loss=4.775845 val_acc=0.0060 (+45.1s)
+[eval   2750] train_loss=4.418864 train_acc=0.0350 val_loss=4.999199 val_acc=0.0030 (+50.9s)
+[checkpoint   3000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-3000.dshk
+[eval   3000] train_loss=4.351929 train_acc=0.0490 val_loss=4.947465 val_acc=0.0047 (+55.9s)
+[eval   3250] train_loss=4.074079 train_acc=0.0950 val_loss=5.327738 val_acc=0.0073 (+54.7s)
+[checkpoint   3500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-3500.dshk
+[eval   3500] train_loss=3.580303 train_acc=0.1770 val_loss=5.644128 val_acc=0.0080 (+56.0s)
+[eval   3750] train_loss=2.761935 train_acc=0.3350 val_loss=6.156575 val_acc=0.0170 (+55.9s)
+[checkpoint   4000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-4000.dshk
+[eval   4000] train_loss=2.013454 train_acc=0.4970 val_loss=6.777656 val_acc=0.0270 (+47.8s)
+[eval   4250] train_loss=1.371058 train_acc=0.6310 val_loss=7.423891 val_acc=0.0357 (+52.0s)
+[checkpoint   4500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-4500.dshk
+[eval   4500] train_loss=0.993149 train_acc=0.7270 val_loss=8.098789 val_acc=0.0430 (+43.7s)
+[eval   4750] train_loss=0.632136 train_acc=0.8170 val_loss=8.435157 val_acc=0.0527 (+43.7s)
+[checkpoint   5000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-5000.dshk
+[resume-ckpt   5000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-5000.dshk
+[eval   5000] train_loss=0.514410 train_acc=0.8455 val_loss=8.676250 val_acc=0.0590 (+43.7s)
+[eval   5250] train_loss=0.436833 train_acc=0.8785 val_loss=9.060023 val_acc=0.0570 (+43.6s)
+[checkpoint   5500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-5500.dshk
+[eval   5500] train_loss=0.319235 train_acc=0.9035 val_loss=9.187839 val_acc=0.0687 (+43.5s)
+[eval   5750] train_loss=0.326418 train_acc=0.9000 val_loss=9.292243 val_acc=0.0593 (+43.7s)
+[checkpoint   6000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-6000.dshk
+[eval   6000] train_loss=0.375917 train_acc=0.8800 val_loss=9.308324 val_acc=0.0650 (+43.7s)
+[eval   6250] train_loss=0.386972 train_acc=0.8860 val_loss=9.380261 val_acc=0.0657 (+43.5s)
+[checkpoint   6500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-6500.dshk
+[eval   6500] train_loss=0.208896 train_acc=0.9470 val_loss=9.505793 val_acc=0.0770 (+43.6s)
+[eval   6750] train_loss=0.240209 train_acc=0.9285 val_loss=9.038885 val_acc=0.0760 (+43.6s)
+[checkpoint   7000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-7000.dshk
+[eval   7000] train_loss=0.246905 train_acc=0.9245 val_loss=9.384193 val_acc=0.0740 (+43.6s)
+[eval   7250] train_loss=0.251729 train_acc=0.9230 val_loss=9.437415 val_acc=0.0730 (+43.6s)
+[checkpoint   7500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-7500.dshk
+[eval   7500] train_loss=0.246601 train_acc=0.9240 val_loss=9.565417 val_acc=0.0753 (+43.6s)
+[eval   7750] train_loss=0.236840 train_acc=0.9345 val_loss=9.582940 val_acc=0.0873 (+43.6s)
+[checkpoint   8000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-8000.dshk
+[eval   8000] train_loss=0.330549 train_acc=0.9015 val_loss=9.855784 val_acc=0.0750 (+43.6s)
+[eval   8250] train_loss=0.223790 train_acc=0.9395 val_loss=9.468400 val_acc=0.0827 (+43.6s)
+[checkpoint   8500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-8500.dshk
+[eval   8500] train_loss=0.179646 train_acc=0.9530 val_loss=9.579714 val_acc=0.0897 (+43.6s)
+[eval   8750] train_loss=0.114393 train_acc=0.9705 val_loss=9.285875 val_acc=0.0913 (+43.6s)
+[checkpoint   9000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-9000.dshk
+[eval   9000] train_loss=0.154780 train_acc=0.9605 val_loss=9.525114 val_acc=0.0790 (+43.6s)
+[eval   9250] train_loss=0.285115 train_acc=0.9190 val_loss=9.504688 val_acc=0.0973 (+43.6s)
+[checkpoint   9500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-9500.dshk
+[eval   9500] train_loss=0.199328 train_acc=0.9440 val_loss=9.662791 val_acc=0.0913 (+43.5s)
+[eval   9750] train_loss=0.141116 train_acc=0.9620 val_loss=9.663274 val_acc=0.0990 (+43.5s)
+[checkpoint  10000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-10000.dshk
+[resume-ckpt  10000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-10000.dshk
+[eval  10000] train_loss=0.205075 train_acc=0.9435 val_loss=9.847052 val_acc=0.0913 (+43.4s)
+[eval  10250] train_loss=0.115032 train_acc=0.9720 val_loss=9.839414 val_acc=0.0987 (+43.5s)
+[checkpoint  10500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-10500.dshk
+[eval  10500] train_loss=0.199035 train_acc=0.9500 val_loss=9.794974 val_acc=0.0877 (+43.4s)
+[eval  10750] train_loss=0.192166 train_acc=0.9470 val_loss=9.664513 val_acc=0.0957 (+43.4s)
+[checkpoint  11000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-11000.dshk
+[eval  11000] train_loss=0.098267 train_acc=0.9770 val_loss=9.561724 val_acc=0.1033 (+43.4s)
+[eval  11250] train_loss=0.099277 train_acc=0.9760 val_loss=9.659762 val_acc=0.1023 (+43.5s)
+[checkpoint  11500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-11500.dshk
+[eval  11500] train_loss=0.138417 train_acc=0.9645 val_loss=9.597783 val_acc=0.0990 (+43.4s)
+[eval  11750] train_loss=0.127245 train_acc=0.9645 val_loss=9.510032 val_acc=0.1120 (+43.4s)
+[checkpoint  12000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-12000.dshk
+[eval  12000] train_loss=0.158798 train_acc=0.9620 val_loss=9.604349 val_acc=0.1060 (+43.5s)
+[eval  12250] train_loss=0.203841 train_acc=0.9415 val_loss=9.550508 val_acc=0.1020 (+43.4s)
+[checkpoint  12500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-12500.dshk
+[eval  12500] train_loss=0.156853 train_acc=0.9570 val_loss=9.437618 val_acc=0.1073 (+43.4s)
+[eval  12750] train_loss=0.080956 train_acc=0.9790 val_loss=9.592167 val_acc=0.1180 (+43.4s)
+[checkpoint  13000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-13000.dshk
+[eval  13000] train_loss=0.269932 train_acc=0.9170 val_loss=8.251808 val_acc=0.0907 (+43.4s)
+[eval  13250] train_loss=0.060399 train_acc=0.9865 val_loss=8.697936 val_acc=0.1163 (+43.4s)
+[checkpoint  13500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-13500.dshk
+[eval  13500] train_loss=0.063387 train_acc=0.9890 val_loss=8.918742 val_acc=0.1183 (+43.4s)
+[eval  13750] train_loss=0.135669 train_acc=0.9625 val_loss=9.027710 val_acc=0.1043 (+43.4s)
+[checkpoint  14000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-14000.dshk
+[eval  14000] train_loss=0.155541 train_acc=0.9615 val_loss=9.256879 val_acc=0.1123 (+43.4s)
+[eval  14250] train_loss=0.119499 train_acc=0.9680 val_loss=9.330621 val_acc=0.1163 (+43.4s)
+[checkpoint  14500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-14500.dshk
+[eval  14500] train_loss=0.216459 train_acc=0.9355 val_loss=9.420545 val_acc=0.1007 (+43.4s)
+[eval  14750] train_loss=0.191853 train_acc=0.9495 val_loss=9.421954 val_acc=0.1050 (+43.4s)
+[checkpoint  15000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-15000.dshk
+[resume-ckpt  15000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-15000.dshk
+[eval  15000] train_loss=0.084886 train_acc=0.9765 val_loss=9.241769 val_acc=0.1247 (+43.4s)
+[eval  15250] train_loss=0.074750 train_acc=0.9795 val_loss=9.321563 val_acc=0.1153 (+43.5s)
+[checkpoint  15500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-15500.dshk
+[eval  15500] train_loss=0.145348 train_acc=0.9600 val_loss=9.304421 val_acc=0.1117 (+43.5s)
+[eval  15750] train_loss=0.153261 train_acc=0.9545 val_loss=8.978717 val_acc=0.1177 (+43.5s)
+[checkpoint  16000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-16000.dshk
+[eval  16000] train_loss=0.101548 train_acc=0.9715 val_loss=9.094469 val_acc=0.1243 (+43.5s)
+[eval  16250] train_loss=0.115777 train_acc=0.9710 val_loss=9.263736 val_acc=0.1143 (+43.5s)
+[checkpoint  16500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-16500.dshk
+[eval  16500] train_loss=0.077469 train_acc=0.9800 val_loss=9.176777 val_acc=0.1283 (+43.4s)
+[eval  16750] train_loss=0.086690 train_acc=0.9750 val_loss=9.234715 val_acc=0.1290 (+43.4s)
+[checkpoint  17000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-17000.dshk
+[eval  17000] train_loss=0.104878 train_acc=0.9750 val_loss=9.369946 val_acc=0.1240 (+43.5s)
+[eval  17250] train_loss=0.087341 train_acc=0.9805 val_loss=9.189907 val_acc=0.1247 (+43.5s)
+[checkpoint  17500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-17500.dshk
+[eval  17500] train_loss=0.097707 train_acc=0.9705 val_loss=9.399735 val_acc=0.1283 (+43.4s)
+[eval  17750] train_loss=0.129949 train_acc=0.9645 val_loss=9.403227 val_acc=0.1150 (+43.4s)
+[checkpoint  18000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-18000.dshk
+[eval  18000] train_loss=0.114214 train_acc=0.9680 val_loss=9.298093 val_acc=0.1220 (+43.4s)
+[eval  18250] train_loss=0.087883 train_acc=0.9765 val_loss=9.315578 val_acc=0.1263 (+43.4s)
+[checkpoint  18500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-18500.dshk
+[eval  18500] train_loss=0.111883 train_acc=0.9690 val_loss=9.448457 val_acc=0.1250 (+43.6s)
+[eval  18750] train_loss=0.087621 train_acc=0.9785 val_loss=9.491304 val_acc=0.1263 (+43.5s)
+[checkpoint  19000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-19000.dshk
+[eval  19000] train_loss=0.089318 train_acc=0.9810 val_loss=9.540031 val_acc=0.1267 (+43.5s)
+[eval  19250] train_loss=0.100745 train_acc=0.9745 val_loss=9.475836 val_acc=0.1307 (+43.5s)
+[checkpoint  19500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-19500.dshk
+[eval  19500] train_loss=0.064555 train_acc=0.9810 val_loss=8.927405 val_acc=0.1333 (+43.5s)
+[eval  19750] train_loss=0.044386 train_acc=0.9910 val_loss=9.045545 val_acc=0.1333 (+43.6s)
+[checkpoint  20000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-20000.dshk
+[resume-ckpt  20000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-20000.dshk
+[eval  20000] train_loss=0.109389 train_acc=0.9705 val_loss=9.261049 val_acc=0.1237 (+43.5s)
+[eval  20250] train_loss=0.063698 train_acc=0.9810 val_loss=9.297509 val_acc=0.1377 (+43.5s)
+[checkpoint  20500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-20500.dshk
+[eval  20500] train_loss=0.051070 train_acc=0.9885 val_loss=9.340644 val_acc=0.1463 (+43.4s)
+[eval  20750] train_loss=0.074644 train_acc=0.9850 val_loss=9.360513 val_acc=0.1347 (+43.6s)
+[checkpoint  21000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-21000.dshk
+[eval  21000] train_loss=0.099954 train_acc=0.9755 val_loss=9.377003 val_acc=0.1417 (+43.5s)
+[eval  21250] train_loss=0.086180 train_acc=0.9770 val_loss=9.333918 val_acc=0.1370 (+44.5s)
+[checkpoint  21500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-21500.dshk
+[eval  21500] train_loss=0.062324 train_acc=0.9785 val_loss=9.284537 val_acc=0.1403 (+43.8s)
+[eval  21750] train_loss=0.059691 train_acc=0.9860 val_loss=9.342118 val_acc=0.1297 (+43.7s)
+[checkpoint  22000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-22000.dshk
+[eval  22000] train_loss=0.073076 train_acc=0.9780 val_loss=9.303945 val_acc=0.1460 (+44.0s)
+[eval  22250] train_loss=0.039444 train_acc=0.9890 val_loss=9.236208 val_acc=0.1533 (+43.6s)
+[checkpoint  22500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-22500.dshk
+[eval  22500] train_loss=0.115242 train_acc=0.9670 val_loss=9.453810 val_acc=0.1233 (+43.6s)
+[eval  22750] train_loss=0.110508 train_acc=0.9710 val_loss=9.444406 val_acc=0.1357 (+43.6s)
+[checkpoint  23000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-23000.dshk
+[eval  23000] train_loss=0.067014 train_acc=0.9845 val_loss=9.027206 val_acc=0.1420 (+43.5s)
+[eval  23250] train_loss=0.049843 train_acc=0.9885 val_loss=9.100788 val_acc=0.1383 (+43.5s)
+[checkpoint  23500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-23500.dshk
+[eval  23500] train_loss=0.097043 train_acc=0.9705 val_loss=9.194584 val_acc=0.1393 (+43.4s)
+[eval  23750] train_loss=0.068634 train_acc=0.9835 val_loss=9.095898 val_acc=0.1397 (+43.4s)
+[checkpoint  24000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-24000.dshk
+[eval  24000] train_loss=0.161231 train_acc=0.9515 val_loss=9.316262 val_acc=0.1283 (+43.4s)
+[eval  24250] train_loss=0.059981 train_acc=0.9825 val_loss=9.285541 val_acc=0.1413 (+43.4s)
+[checkpoint  24500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-24500.dshk
+[eval  24500] train_loss=0.052682 train_acc=0.9850 val_loss=9.209171 val_acc=0.1493 (+43.4s)
+[eval  24750] train_loss=0.087339 train_acc=0.9765 val_loss=9.309295 val_acc=0.1440 (+43.4s)
+[checkpoint  25000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-25000.dshk
+[resume-ckpt  25000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-25000.dshk
+[eval  25000] train_loss=0.053027 train_acc=0.9855 val_loss=9.384225 val_acc=0.1470 (+43.4s)
+[eval  25250] train_loss=0.175047 train_acc=0.9540 val_loss=9.274087 val_acc=0.1220 (+43.4s)
+[checkpoint  25500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-25500.dshk
+[eval  25500] train_loss=0.029523 train_acc=0.9925 val_loss=9.261905 val_acc=0.1547 (+43.4s)
+[eval  25750] train_loss=0.017771 train_acc=0.9965 val_loss=9.236951 val_acc=0.1610 (+43.4s)
+[checkpoint  26000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-26000.dshk
+[eval  26000] train_loss=0.050202 train_acc=0.9870 val_loss=9.191014 val_acc=0.1463 (+43.4s)
+[eval  26250] train_loss=0.073390 train_acc=0.9805 val_loss=9.302628 val_acc=0.1430 (+43.4s)
+[checkpoint  26500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-26500.dshk
+[eval  26500] train_loss=0.134629 train_acc=0.9660 val_loss=8.750364 val_acc=0.1253 (+43.4s)
+[eval  26750] train_loss=0.011460 train_acc=0.9980 val_loss=8.730305 val_acc=0.1577 (+43.4s)
+[checkpoint  27000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-27000.dshk
+[eval  27000] train_loss=0.012822 train_acc=0.9975 val_loss=8.779634 val_acc=0.1547 (+43.4s)
+[eval  27250] train_loss=0.107495 train_acc=0.9710 val_loss=9.004229 val_acc=0.1440 (+43.5s)
+[checkpoint  27500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-27500.dshk
+[eval  27500] train_loss=0.098048 train_acc=0.9730 val_loss=9.122733 val_acc=0.1400 (+43.5s)
+[eval  27750] train_loss=0.043255 train_acc=0.9865 val_loss=9.103620 val_acc=0.1550 (+43.4s)
+[checkpoint  28000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-28000.dshk
+[eval  28000] train_loss=0.070606 train_acc=0.9825 val_loss=8.977846 val_acc=0.1610 (+43.4s)
+[eval  28250] train_loss=0.089919 train_acc=0.9795 val_loss=9.148490 val_acc=0.1500 (+43.4s)
+[checkpoint  28500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-28500.dshk
+[eval  28500] train_loss=0.020473 train_acc=0.9965 val_loss=8.980979 val_acc=0.1620 (+43.4s)
+[eval  28750] train_loss=0.053966 train_acc=0.9880 val_loss=9.097026 val_acc=0.1487 (+43.5s)
+[checkpoint  29000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-29000.dshk
+[eval  29000] train_loss=0.052928 train_acc=0.9885 val_loss=8.696059 val_acc=0.1587 (+43.5s)
+[eval  29250] train_loss=0.031738 train_acc=0.9915 val_loss=8.770794 val_acc=0.1603 (+43.5s)
+[checkpoint  29500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-29500.dshk
+[eval  29500] train_loss=0.048601 train_acc=0.9870 val_loss=8.837334 val_acc=0.1463 (+43.5s)
+[eval  29750] train_loss=0.125839 train_acc=0.9675 val_loss=9.073235 val_acc=0.1423 (+43.5s)
+[checkpoint  30000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-30000.dshk
+[resume-ckpt  30000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-30000.dshk
+[eval  30000] train_loss=0.031209 train_acc=0.9905 val_loss=9.037255 val_acc=0.1533 (+43.4s)
+[eval  30250] train_loss=0.139230 train_acc=0.9610 val_loss=9.032351 val_acc=0.1377 (+43.5s)
+[checkpoint  30500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-30500.dshk
+[eval  30500] train_loss=0.093445 train_acc=0.9790 val_loss=9.014545 val_acc=0.1557 (+43.5s)
+[eval  30750] train_loss=0.045082 train_acc=0.9920 val_loss=9.050345 val_acc=0.1613 (+43.5s)
+[checkpoint  31000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-31000.dshk
+[eval  31000] train_loss=0.036837 train_acc=0.9910 val_loss=9.185776 val_acc=0.1483 (+43.5s)
+[eval  31250] train_loss=0.077133 train_acc=0.9820 val_loss=9.117128 val_acc=0.1467 (+43.5s)
+[checkpoint  31500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-31500.dshk
+[eval  31500] train_loss=0.047330 train_acc=0.9910 val_loss=9.082109 val_acc=0.1620 (+43.5s)
+[eval  31750] train_loss=0.081691 train_acc=0.9795 val_loss=9.135889 val_acc=0.1490 (+43.5s)
+[checkpoint  32000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-32000.dshk
+[eval  32000] train_loss=0.023427 train_acc=0.9960 val_loss=8.285901 val_acc=0.1593 (+43.5s)
+[eval  32250] train_loss=0.004863 train_acc=1.0000 val_loss=8.299120 val_acc=0.1750 (+43.5s)
+[checkpoint  32500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-32500.dshk
+[eval  32500] train_loss=0.003715 train_acc=1.0000 val_loss=8.225546 val_acc=0.1753 (+43.5s)
+[eval  32750] train_loss=0.059750 train_acc=0.9875 val_loss=8.323254 val_acc=0.1520 (+43.5s)
+[checkpoint  33000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-33000.dshk
+[eval  33000] train_loss=0.070770 train_acc=0.9835 val_loss=8.519979 val_acc=0.1503 (+43.5s)
+[eval  33250] train_loss=0.031978 train_acc=0.9920 val_loss=8.580482 val_acc=0.1643 (+43.5s)
+[checkpoint  33500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-33500.dshk
+[eval  33500] train_loss=0.023464 train_acc=0.9960 val_loss=8.619061 val_acc=0.1617 (+43.5s)
+[eval  33750] train_loss=0.061516 train_acc=0.9835 val_loss=8.729225 val_acc=0.1600 (+43.5s)
+[checkpoint  34000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-34000.dshk
+[eval  34000] train_loss=0.047094 train_acc=0.9865 val_loss=8.602818 val_acc=0.1663 (+43.5s)
+[eval  34250] train_loss=0.053548 train_acc=0.9880 val_loss=8.851961 val_acc=0.1470 (+43.5s)
+[checkpoint  34500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-34500.dshk
+[eval  34500] train_loss=0.034215 train_acc=0.9950 val_loss=8.856008 val_acc=0.1620 (+43.5s)
+[eval  34750] train_loss=0.057165 train_acc=0.9835 val_loss=8.761083 val_acc=0.1487 (+43.5s)
+[checkpoint  35000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-35000.dshk
+[resume-ckpt  35000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-35000.dshk
+[eval  35000] train_loss=0.024942 train_acc=0.9955 val_loss=8.734400 val_acc=0.1577 (+43.5s)
+[eval  35250] train_loss=0.002720 train_acc=1.0000 val_loss=8.620327 val_acc=0.1787 (+43.5s)
+[checkpoint  35500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-35500.dshk
+[eval  35500] train_loss=0.002571 train_acc=1.0000 val_loss=8.588064 val_acc=0.1820 (+43.5s)
+[eval  35750] train_loss=0.033246 train_acc=0.9945 val_loss=8.565834 val_acc=0.1753 (+43.5s)
+[checkpoint  36000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-36000.dshk
+[eval  36000] train_loss=0.088189 train_acc=0.9745 val_loss=8.862536 val_acc=0.1473 (+43.5s)
+[eval  36250] train_loss=0.074281 train_acc=0.9805 val_loss=8.782713 val_acc=0.1540 (+43.5s)
+[checkpoint  36500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-36500.dshk
+[eval  36500] train_loss=0.015609 train_acc=0.9980 val_loss=8.622024 val_acc=0.1783 (+43.5s)
+[eval  36750] train_loss=0.004689 train_acc=0.9980 val_loss=8.683536 val_acc=0.1773 (+43.5s)
+[checkpoint  37000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-37000.dshk
+[eval  37000] train_loss=0.018213 train_acc=0.9965 val_loss=8.532167 val_acc=0.1713 (+43.5s)
+[eval  37250] train_loss=0.070535 train_acc=0.9835 val_loss=8.670098 val_acc=0.1670 (+43.5s)
+[checkpoint  37500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-37500.dshk
+[eval  37500] train_loss=0.043881 train_acc=0.9940 val_loss=8.712501 val_acc=0.1670 (+43.5s)
+[eval  37750] train_loss=0.036786 train_acc=0.9905 val_loss=8.812435 val_acc=0.1613 (+43.5s)
+[checkpoint  38000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-38000.dshk
+[eval  38000] train_loss=0.022654 train_acc=0.9970 val_loss=8.794342 val_acc=0.1700 (+43.4s)
+[eval  38250] train_loss=0.026443 train_acc=0.9960 val_loss=8.781501 val_acc=0.1737 (+43.4s)
+[checkpoint  38500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-38500.dshk
+[eval  38500] train_loss=0.030211 train_acc=0.9940 val_loss=8.662128 val_acc=0.1717 (+43.4s)
+[eval  38750] train_loss=0.027319 train_acc=0.9935 val_loss=8.569334 val_acc=0.1737 (+43.4s)
+[checkpoint  39000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-39000.dshk
+[eval  39000] train_loss=0.027651 train_acc=0.9945 val_loss=8.670691 val_acc=0.1667 (+43.4s)
+[eval  39250] train_loss=0.053856 train_acc=0.9880 val_loss=8.653740 val_acc=0.1617 (+43.4s)
+[checkpoint  39500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-39500.dshk
+[eval  39500] train_loss=0.046338 train_acc=0.9895 val_loss=8.666501 val_acc=0.1640 (+43.4s)
+[eval  39750] train_loss=0.059029 train_acc=0.9840 val_loss=8.663135 val_acc=0.1590 (+43.4s)
+[checkpoint  40000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-40000.dshk
+[resume-ckpt  40000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-40000.dshk
+[eval  40000] train_loss=0.015703 train_acc=0.9965 val_loss=8.657076 val_acc=0.1733 (+43.4s)
+[eval  40250] train_loss=0.058131 train_acc=0.9875 val_loss=8.789910 val_acc=0.1637 (+43.4s)
+[checkpoint  40500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-40500.dshk
+[eval  40500] train_loss=0.026541 train_acc=0.9940 val_loss=8.673462 val_acc=0.1720 (+43.4s)
+[eval  40750] train_loss=0.030413 train_acc=0.9920 val_loss=8.712947 val_acc=0.1657 (+43.4s)
+[checkpoint  41000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-41000.dshk
+[eval  41000] train_loss=0.059095 train_acc=0.9865 val_loss=8.755707 val_acc=0.1700 (+43.4s)
+[eval  41250] train_loss=0.030317 train_acc=0.9925 val_loss=8.488227 val_acc=0.1700 (+43.4s)
+[checkpoint  41500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-41500.dshk
+[eval  41500] train_loss=0.004419 train_acc=0.9995 val_loss=8.482479 val_acc=0.1947 (+43.4s)
+[eval  41750] train_loss=0.008442 train_acc=0.9995 val_loss=8.426702 val_acc=0.1877 (+43.4s)
+[checkpoint  42000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-42000.dshk
+[eval  42000] train_loss=0.010602 train_acc=0.9985 val_loss=8.463161 val_acc=0.1763 (+43.4s)
+[eval  42250] train_loss=0.058829 train_acc=0.9845 val_loss=8.581015 val_acc=0.1597 (+43.4s)
+[checkpoint  42500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-42500.dshk
+[eval  42500] train_loss=0.019181 train_acc=0.9975 val_loss=8.449490 val_acc=0.1827 (+43.5s)
+[eval  42750] train_loss=0.003134 train_acc=1.0000 val_loss=8.423287 val_acc=0.1840 (+43.4s)
+[checkpoint  43000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-43000.dshk
+[eval  43000] train_loss=0.021754 train_acc=0.9960 val_loss=8.513550 val_acc=0.1813 (+43.4s)
+[eval  43250] train_loss=0.067007 train_acc=0.9845 val_loss=8.558258 val_acc=0.1687 (+43.4s)
+[checkpoint  43500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-43500.dshk
+[eval  43500] train_loss=0.027537 train_acc=0.9950 val_loss=8.523818 val_acc=0.1730 (+43.4s)
+[eval  43750] train_loss=0.035087 train_acc=0.9920 val_loss=8.625730 val_acc=0.1637 (+43.4s)
+[checkpoint  44000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-44000.dshk
+[eval  44000] train_loss=0.018983 train_acc=0.9960 val_loss=8.522635 val_acc=0.1817 (+43.4s)
+[eval  44250] train_loss=0.029293 train_acc=0.9940 val_loss=8.627382 val_acc=0.1683 (+43.5s)
+[checkpoint  44500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-44500.dshk
+[eval  44500] train_loss=0.022922 train_acc=0.9945 val_loss=8.544898 val_acc=0.1733 (+43.5s)
+[eval  44750] train_loss=0.025347 train_acc=0.9965 val_loss=8.629186 val_acc=0.1833 (+43.5s)
+[checkpoint  45000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-45000.dshk
+[resume-ckpt  45000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-45000.dshk
+[eval  45000] train_loss=0.011791 train_acc=0.9970 val_loss=8.602880 val_acc=0.1750 (+43.5s)
+[eval  45250] train_loss=0.033609 train_acc=0.9935 val_loss=8.630634 val_acc=0.1757 (+43.4s)
+[checkpoint  45500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-45500.dshk
+[eval  45500] train_loss=0.018424 train_acc=0.9960 val_loss=8.594019 val_acc=0.1697 (+43.5s)
+[eval  45750] train_loss=0.015429 train_acc=0.9965 val_loss=8.599651 val_acc=0.1803 (+43.5s)
+[checkpoint  46000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-46000.dshk
+[eval  46000] train_loss=0.011150 train_acc=0.9975 val_loss=8.709448 val_acc=0.1780 (+43.4s)
+[eval  46250] train_loss=0.034111 train_acc=0.9895 val_loss=8.376999 val_acc=0.1657 (+43.5s)
+[checkpoint  46500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-46500.dshk
+[eval  46500] train_loss=0.004044 train_acc=0.9995 val_loss=8.383779 val_acc=0.1873 (+43.5s)
+[eval  46750] train_loss=0.001487 train_acc=1.0000 val_loss=8.299423 val_acc=0.1930 (+43.5s)
+[checkpoint  47000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-47000.dshk
+[eval  47000] train_loss=0.000966 train_acc=1.0000 val_loss=8.301047 val_acc=0.1920 (+43.4s)
+[eval  47250] train_loss=0.001078 train_acc=1.0000 val_loss=8.238920 val_acc=0.1900 (+43.4s)
+[checkpoint  47500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-47500.dshk
+[eval  47500] train_loss=0.000779 train_acc=1.0000 val_loss=8.166393 val_acc=0.1983 (+43.4s)
+[eval  47750] train_loss=0.076419 train_acc=0.9820 val_loss=8.425053 val_acc=0.1573 (+43.4s)
+[checkpoint  48000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-48000.dshk
+[eval  48000] train_loss=0.040259 train_acc=0.9905 val_loss=8.403608 val_acc=0.1657 (+43.4s)
+[eval  48250] train_loss=0.001835 train_acc=1.0000 val_loss=8.323798 val_acc=0.1890 (+43.4s)
+[checkpoint  48500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-48500.dshk
+[eval  48500] train_loss=0.001451 train_acc=1.0000 val_loss=8.299157 val_acc=0.1917 (+43.5s)
+[eval  48750] train_loss=0.001231 train_acc=1.0000 val_loss=8.272059 val_acc=0.1947 (+43.4s)
+[checkpoint  49000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-49000.dshk
+[eval  49000] train_loss=0.000920 train_acc=1.0000 val_loss=8.208608 val_acc=0.1987 (+43.4s)
+[eval  49250] train_loss=0.088758 train_acc=0.9775 val_loss=8.410964 val_acc=0.1620 (+43.4s)
+[checkpoint  49500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-49500.dshk
+[eval  49500] train_loss=0.025198 train_acc=0.9940 val_loss=8.316097 val_acc=0.1807 (+43.4s)
+[eval  49750] train_loss=0.033055 train_acc=0.9950 val_loss=8.307249 val_acc=0.1703 (+43.5s)
+[checkpoint  50000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-50000.dshk
+[resume-ckpt  50000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-50000.dshk
+[eval  50000] train_loss=0.006517 train_acc=0.9985 val_loss=8.366068 val_acc=0.1860 (+43.4s)
+[eval  50250] train_loss=0.002487 train_acc=0.9995 val_loss=8.324483 val_acc=0.1923 (+43.4s)
+[checkpoint  50500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-50500.dshk
+[eval  50500] train_loss=0.005479 train_acc=0.9990 val_loss=7.950440 val_acc=0.1963 (+43.4s)
+[eval  50750] train_loss=0.032860 train_acc=0.9920 val_loss=8.123560 val_acc=0.1660 (+43.4s)
+[checkpoint  51000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-51000.dshk
+[eval  51000] train_loss=0.009283 train_acc=0.9995 val_loss=8.117676 val_acc=0.1953 (+43.4s)
+[eval  51250] train_loss=0.002535 train_acc=0.9995 val_loss=8.042368 val_acc=0.1977 (+43.4s)
+[checkpoint  51500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-51500.dshk
+[eval  51500] train_loss=0.000882 train_acc=1.0000 val_loss=7.954092 val_acc=0.2047 (+43.4s)
+[eval  51750] train_loss=0.001345 train_acc=1.0000 val_loss=8.020452 val_acc=0.1957 (+43.4s)
+[checkpoint  52000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-52000.dshk
+[eval  52000] train_loss=0.013952 train_acc=0.9980 val_loss=8.086459 val_acc=0.1883 (+43.4s)
+[eval  52250] train_loss=0.037559 train_acc=0.9935 val_loss=8.172933 val_acc=0.1693 (+43.5s)
+[checkpoint  52500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-52500.dshk
+[eval  52500] train_loss=0.038556 train_acc=0.9910 val_loss=8.176953 val_acc=0.1713 (+43.5s)
+[eval  52750] train_loss=0.001274 train_acc=1.0000 val_loss=8.033904 val_acc=0.2053 (+43.5s)
+[checkpoint  53000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-53000.dshk
+[eval  53000] train_loss=0.001154 train_acc=1.0000 val_loss=8.055491 val_acc=0.2010 (+43.5s)
+[eval  53250] train_loss=0.001968 train_acc=1.0000 val_loss=8.001689 val_acc=0.2000 (+43.5s)
+[checkpoint  53500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-53500.dshk
+[eval  53500] train_loss=0.001053 train_acc=1.0000 val_loss=7.928321 val_acc=0.2113 (+43.5s)
+[eval  53750] train_loss=0.068575 train_acc=0.9865 val_loss=8.175035 val_acc=0.1640 (+43.4s)
+[checkpoint  54000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-54000.dshk
+[eval  54000] train_loss=0.003754 train_acc=1.0000 val_loss=8.045873 val_acc=0.1910 (+43.4s)
+[eval  54250] train_loss=0.016353 train_acc=0.9965 val_loss=8.082956 val_acc=0.1933 (+43.5s)
+[checkpoint  54500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-54500.dshk
+[eval  54500] train_loss=0.007030 train_acc=0.9990 val_loss=8.005817 val_acc=0.1910 (+43.4s)
+[eval  54750] train_loss=0.001216 train_acc=1.0000 val_loss=7.923607 val_acc=0.2043 (+43.4s)
+[checkpoint  55000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-55000.dshk
+[resume-ckpt  55000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-55000.dshk
+[eval  55000] train_loss=0.000906 train_acc=1.0000 val_loss=7.904942 val_acc=0.2010 (+43.4s)
+[eval  55250] train_loss=0.001345 train_acc=1.0000 val_loss=7.859249 val_acc=0.2080 (+43.4s)
+[checkpoint  55500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-55500.dshk
+[eval  55500] train_loss=0.029326 train_acc=0.9930 val_loss=7.983104 val_acc=0.1783 (+43.4s)
+[eval  55750] train_loss=0.007978 train_acc=0.9990 val_loss=7.876934 val_acc=0.1933 (+43.4s)
+[checkpoint  56000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-56000.dshk
+[eval  56000] train_loss=0.001153 train_acc=1.0000 val_loss=7.778608 val_acc=0.2087 (+43.4s)
+[eval  56250] train_loss=0.001161 train_acc=1.0000 val_loss=7.793406 val_acc=0.2107 (+43.5s)
+[checkpoint  56500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-56500.dshk
+[eval  56500] train_loss=0.049509 train_acc=0.9895 val_loss=8.014295 val_acc=0.1707 (+43.5s)
+[eval  56750] train_loss=0.039342 train_acc=0.9915 val_loss=8.042752 val_acc=0.1773 (+43.5s)
+[checkpoint  57000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-57000.dshk
+[eval  57000] train_loss=0.023575 train_acc=0.9965 val_loss=7.934734 val_acc=0.1907 (+43.5s)
+[eval  57250] train_loss=0.014586 train_acc=0.9985 val_loss=7.857935 val_acc=0.2010 (+43.5s)
+[checkpoint  57500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-57500.dshk
+[eval  57500] train_loss=0.001334 train_acc=1.0000 val_loss=7.936397 val_acc=0.2113 (+43.5s)
+[eval  57750] train_loss=0.000853 train_acc=1.0000 val_loss=7.819885 val_acc=0.2117 (+43.4s)
+[checkpoint  58000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-58000.dshk
+[eval  58000] train_loss=0.001287 train_acc=1.0000 val_loss=7.796049 val_acc=0.2053 (+43.4s)
+[eval  58250] train_loss=0.002030 train_acc=1.0000 val_loss=7.805926 val_acc=0.2063 (+43.4s)
+[checkpoint  58500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-58500.dshk
+[eval  58500] train_loss=0.028044 train_acc=0.9950 val_loss=7.862547 val_acc=0.1890 (+43.4s)
+[eval  58750] train_loss=0.030425 train_acc=0.9925 val_loss=7.708851 val_acc=0.1920 (+43.4s)
+[checkpoint  59000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-59000.dshk
+[eval  59000] train_loss=0.004846 train_acc=0.9990 val_loss=7.729900 val_acc=0.2017 (+43.4s)
+[eval  59250] train_loss=0.001084 train_acc=1.0000 val_loss=7.684461 val_acc=0.2077 (+43.4s)
+[checkpoint  59500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-59500.dshk
+[eval  59500] train_loss=0.000739 train_acc=1.0000 val_loss=7.680693 val_acc=0.2137 (+43.4s)
+[eval  59750] train_loss=0.000700 train_acc=1.0000 val_loss=7.699206 val_acc=0.2047 (+43.5s)
+[checkpoint  60000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-60000.dshk
+[resume-ckpt  60000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-60000.dshk
+[eval  60000] train_loss=0.000855 train_acc=1.0000 val_loss=7.716698 val_acc=0.2063 (+43.4s)
+[eval  60250] train_loss=0.005943 train_acc=0.9995 val_loss=7.623000 val_acc=0.2037 (+43.4s)
+[checkpoint  60500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-60500.dshk
+[eval  60500] train_loss=0.020204 train_acc=0.9960 val_loss=7.755988 val_acc=0.1830 (+43.5s)
+[eval  60750] train_loss=0.002321 train_acc=0.9995 val_loss=7.664938 val_acc=0.2113 (+43.5s)
+[checkpoint  61000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-61000.dshk
+[eval  61000] train_loss=0.001046 train_acc=1.0000 val_loss=7.657921 val_acc=0.2103 (+43.5s)
+[eval  61250] train_loss=0.000973 train_acc=1.0000 val_loss=7.655756 val_acc=0.2077 (+43.5s)
+[checkpoint  61500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-61500.dshk
+[eval  61500] train_loss=0.000765 train_acc=1.0000 val_loss=7.666272 val_acc=0.2087 (+43.5s)
+[eval  61750] train_loss=0.000753 train_acc=1.0000 val_loss=7.649531 val_acc=0.2137 (+43.5s)
+[checkpoint  62000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-62000.dshk
+[eval  62000] train_loss=0.000657 train_acc=1.0000 val_loss=7.642374 val_acc=0.2143 (+43.5s)
+[eval  62250] train_loss=0.000686 train_acc=1.0000 val_loss=7.671937 val_acc=0.2103 (+43.5s)
+[checkpoint  62500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-62500.dshk
+[eval  62500] train_loss=0.000521 train_acc=1.0000 val_loss=7.567740 val_acc=0.2173 (+43.5s)
+[eval  62750] train_loss=0.000927 train_acc=1.0000 val_loss=7.596065 val_acc=0.2070 (+43.5s)
+[checkpoint  63000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-63000.dshk
+[eval  63000] train_loss=0.000598 train_acc=1.0000 val_loss=7.554406 val_acc=0.2180 (+43.5s)
+[eval  63250] train_loss=0.000784 train_acc=1.0000 val_loss=7.548677 val_acc=0.2120 (+43.5s)
+[checkpoint  63500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-63500.dshk
+[eval  63500] train_loss=0.024579 train_acc=0.9950 val_loss=7.605852 val_acc=0.1853 (+43.5s)
+[eval  63750] train_loss=0.002320 train_acc=1.0000 val_loss=7.655833 val_acc=0.1943 (+43.5s)
+[checkpoint  64000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-64000.dshk
+[eval  64000] train_loss=0.001223 train_acc=1.0000 val_loss=7.535965 val_acc=0.1973 (+43.5s)
+[eval  64250] train_loss=0.001111 train_acc=1.0000 val_loss=7.556972 val_acc=0.2047 (+43.4s)
+[checkpoint  64500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-64500.dshk
+[eval  64500] train_loss=0.000832 train_acc=1.0000 val_loss=7.574520 val_acc=0.2143 (+43.4s)
+[eval  64750] train_loss=0.000926 train_acc=1.0000 val_loss=7.540850 val_acc=0.2157 (+43.4s)
+[checkpoint  65000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-65000.dshk
+[resume-ckpt  65000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-65000.dshk
+[eval  65000] train_loss=0.000936 train_acc=1.0000 val_loss=7.594641 val_acc=0.2133 (+43.4s)
+[eval  65250] train_loss=0.000683 train_acc=1.0000 val_loss=7.477758 val_acc=0.2147 (+43.4s)
+[checkpoint  65500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-65500.dshk
+[eval  65500] train_loss=0.000888 train_acc=1.0000 val_loss=7.506821 val_acc=0.2160 (+43.4s)
+[eval  65750] train_loss=0.000635 train_acc=1.0000 val_loss=7.565722 val_acc=0.2127 (+43.4s)
+[checkpoint  66000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-66000.dshk
+[eval  66000] train_loss=0.031133 train_acc=0.9935 val_loss=7.634131 val_acc=0.1810 (+43.4s)
+[eval  66250] train_loss=0.001432 train_acc=1.0000 val_loss=7.523512 val_acc=0.2050 (+43.4s)
+[checkpoint  66500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-66500.dshk
+[eval  66500] train_loss=0.001100 train_acc=1.0000 val_loss=7.508013 val_acc=0.2080 (+43.4s)
+[eval  66750] train_loss=0.000722 train_acc=1.0000 val_loss=7.458071 val_acc=0.2140 (+43.4s)
+[checkpoint  67000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-67000.dshk
+[eval  67000] train_loss=0.000740 train_acc=1.0000 val_loss=7.491522 val_acc=0.2120 (+43.4s)
+[eval  67250] train_loss=0.000677 train_acc=1.0000 val_loss=7.453341 val_acc=0.2143 (+43.4s)
+[checkpoint  67500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-67500.dshk
+[eval  67500] train_loss=0.002516 train_acc=1.0000 val_loss=7.463240 val_acc=0.2047 (+43.4s)
+[eval  67750] train_loss=0.000607 train_acc=1.0000 val_loss=7.416409 val_acc=0.2140 (+43.4s)
+[checkpoint  68000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-68000.dshk
+[eval  68000] train_loss=0.000695 train_acc=1.0000 val_loss=7.410153 val_acc=0.2173 (+43.4s)
+[eval  68250] train_loss=0.000647 train_acc=1.0000 val_loss=7.375029 val_acc=0.2170 (+43.4s)
+[checkpoint  68500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-68500.dshk
+[eval  68500] train_loss=0.000624 train_acc=1.0000 val_loss=7.340526 val_acc=0.2210 (+43.4s)
+[eval  68750] train_loss=0.000818 train_acc=1.0000 val_loss=7.403230 val_acc=0.2100 (+43.4s)
+[checkpoint  69000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-69000.dshk
+[eval  69000] train_loss=0.000604 train_acc=1.0000 val_loss=7.375835 val_acc=0.2153 (+43.4s)
+[eval  69250] train_loss=0.017701 train_acc=0.9975 val_loss=7.525989 val_acc=0.1877 (+43.4s)
+[checkpoint  69500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-69500.dshk
+[eval  69500] train_loss=0.001058 train_acc=1.0000 val_loss=7.451393 val_acc=0.2040 (+43.4s)
+[eval  69750] train_loss=0.000871 train_acc=1.0000 val_loss=7.419418 val_acc=0.2043 (+43.4s)
+[checkpoint  70000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-70000.dshk
+[resume-ckpt  70000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-70000.dshk
+[eval  70000] train_loss=0.000863 train_acc=1.0000 val_loss=7.424613 val_acc=0.2127 (+43.4s)
+[eval  70250] train_loss=0.000637 train_acc=1.0000 val_loss=7.393792 val_acc=0.2113 (+43.4s)
+[checkpoint  70500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-70500.dshk
+[eval  70500] train_loss=0.000500 train_acc=1.0000 val_loss=7.357371 val_acc=0.2133 (+43.5s)
+[eval  70750] train_loss=0.011277 train_acc=0.9985 val_loss=7.512471 val_acc=0.1863 (+43.4s)
+[checkpoint  71000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-71000.dshk
+[eval  71000] train_loss=0.000672 train_acc=1.0000 val_loss=7.378529 val_acc=0.2110 (+43.5s)
+[eval  71250] train_loss=0.000587 train_acc=1.0000 val_loss=7.407701 val_acc=0.2110 (+43.5s)
+[checkpoint  71500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-71500.dshk
+[eval  71500] train_loss=0.000599 train_acc=1.0000 val_loss=7.394625 val_acc=0.2110 (+43.4s)
+[eval  71750] train_loss=0.000533 train_acc=1.0000 val_loss=7.389030 val_acc=0.2153 (+43.5s)
+[checkpoint  72000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-72000.dshk
+[eval  72000] train_loss=0.000543 train_acc=1.0000 val_loss=7.382399 val_acc=0.2123 (+43.5s)
+[eval  72250] train_loss=0.000494 train_acc=1.0000 val_loss=7.352671 val_acc=0.2177 (+43.5s)
+[checkpoint  72500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-72500.dshk
+[eval  72500] train_loss=0.000425 train_acc=1.0000 val_loss=7.342022 val_acc=0.2157 (+43.5s)
+[eval  72750] train_loss=0.019337 train_acc=0.9980 val_loss=7.412097 val_acc=0.2133 (+43.5s)
+[checkpoint  73000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-73000.dshk
+[eval  73000] train_loss=0.001019 train_acc=1.0000 val_loss=7.350354 val_acc=0.2087 (+43.5s)
+[eval  73250] train_loss=0.000523 train_acc=1.0000 val_loss=7.377101 val_acc=0.2117 (+43.5s)
+[checkpoint  73500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-73500.dshk
+[eval  73500] train_loss=0.000648 train_acc=1.0000 val_loss=7.399070 val_acc=0.2147 (+43.5s)
+[eval  73750] train_loss=0.000452 train_acc=1.0000 val_loss=7.374809 val_acc=0.2120 (+43.5s)
+[checkpoint  74000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-74000.dshk
+[eval  74000] train_loss=0.000448 train_acc=1.0000 val_loss=7.370841 val_acc=0.2117 (+43.4s)
+[eval  74250] train_loss=0.000411 train_acc=1.0000 val_loss=7.319883 val_acc=0.2253 (+43.4s)
+[checkpoint  74500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-74500.dshk
+[eval  74500] train_loss=0.000423 train_acc=1.0000 val_loss=7.350320 val_acc=0.2163 (+43.4s)
+[eval  74750] train_loss=0.000384 train_acc=1.0000 val_loss=7.326454 val_acc=0.2210 (+43.4s)
+[checkpoint  75000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-75000.dshk
+[resume-ckpt  75000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-75000.dshk
+[eval  75000] train_loss=0.000344 train_acc=1.0000 val_loss=7.359926 val_acc=0.2137 (+43.4s)
+[eval  75250] train_loss=0.000488 train_acc=1.0000 val_loss=7.436809 val_acc=0.2127 (+43.4s)
+[checkpoint  75500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-75500.dshk
+[eval  75500] train_loss=0.000387 train_acc=1.0000 val_loss=7.329535 val_acc=0.2190 (+43.4s)
+[eval  75750] train_loss=0.000389 train_acc=1.0000 val_loss=7.329500 val_acc=0.2273 (+43.5s)
+[checkpoint  76000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-76000.dshk
+[eval  76000] train_loss=0.000876 train_acc=1.0000 val_loss=7.327434 val_acc=0.2160 (+43.5s)
+[eval  76250] train_loss=0.000427 train_acc=1.0000 val_loss=7.289757 val_acc=0.2210 (+43.5s)
+[checkpoint  76500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-76500.dshk
+[eval  76500] train_loss=0.317755 train_acc=0.9230 val_loss=7.478113 val_acc=0.1743 (+43.5s)
+[eval  76750] train_loss=0.000954 train_acc=1.0000 val_loss=7.286082 val_acc=0.2210 (+43.4s)
+[checkpoint  77000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-77000.dshk
+[eval  77000] train_loss=0.000512 train_acc=1.0000 val_loss=7.281288 val_acc=0.2187 (+43.4s)
+[eval  77250] train_loss=0.000478 train_acc=1.0000 val_loss=7.258534 val_acc=0.2200 (+43.4s)
+[checkpoint  77500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-77500.dshk
+[eval  77500] train_loss=0.000432 train_acc=1.0000 val_loss=7.310508 val_acc=0.2150 (+43.5s)
+[eval  77750] train_loss=0.000397 train_acc=1.0000 val_loss=7.283732 val_acc=0.2163 (+43.5s)
+[checkpoint  78000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-78000.dshk
+[eval  78000] train_loss=0.000417 train_acc=1.0000 val_loss=7.321588 val_acc=0.2183 (+43.5s)
+[eval  78250] train_loss=0.000487 train_acc=1.0000 val_loss=7.272055 val_acc=0.2160 (+43.4s)
+[checkpoint  78500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-78500.dshk
+[eval  78500] train_loss=0.000342 train_acc=1.0000 val_loss=7.308364 val_acc=0.2207 (+43.4s)
+[eval  78750] train_loss=0.000346 train_acc=1.0000 val_loss=7.253263 val_acc=0.2187 (+43.4s)
+[checkpoint  79000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-79000.dshk
+[eval  79000] train_loss=0.000391 train_acc=1.0000 val_loss=7.282136 val_acc=0.2210 (+43.4s)
+[eval  79250] train_loss=0.000325 train_acc=1.0000 val_loss=7.283278 val_acc=0.2247 (+43.4s)
+[checkpoint  79500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-79500.dshk
+[eval  79500] train_loss=0.000491 train_acc=1.0000 val_loss=7.279803 val_acc=0.2207 (+43.4s)
+[eval  79750] train_loss=0.000352 train_acc=1.0000 val_loss=7.294182 val_acc=0.2147 (+43.4s)
+[checkpoint  80000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-80000.dshk
+[resume-ckpt  80000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-80000.dshk
+[eval  80000] train_loss=0.000316 train_acc=1.0000 val_loss=7.283087 val_acc=0.2193 (+43.4s)
+[eval  80250] train_loss=0.000272 train_acc=1.0000 val_loss=7.271826 val_acc=0.2213 (+43.4s)
+[checkpoint  80500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-80500.dshk
+[eval  80500] train_loss=0.000649 train_acc=1.0000 val_loss=7.291479 val_acc=0.2123 (+43.4s)
+[eval  80750] train_loss=0.000424 train_acc=1.0000 val_loss=7.278608 val_acc=0.2193 (+43.4s)
+[checkpoint  81000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-81000.dshk
+[eval  81000] train_loss=0.000395 train_acc=1.0000 val_loss=7.268783 val_acc=0.2180 (+43.4s)
+[eval  81250] train_loss=0.000314 train_acc=1.0000 val_loss=7.234023 val_acc=0.2187 (+43.4s)
+[checkpoint  81500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-81500.dshk
+[eval  81500] train_loss=0.000351 train_acc=1.0000 val_loss=7.260314 val_acc=0.2203 (+43.4s)
+[eval  81750] train_loss=0.000290 train_acc=1.0000 val_loss=7.221749 val_acc=0.2183 (+43.4s)
+[checkpoint  82000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-82000.dshk
+[eval  82000] train_loss=0.000402 train_acc=1.0000 val_loss=7.255382 val_acc=0.2213 (+43.4s)
+[eval  82250] train_loss=0.000281 train_acc=1.0000 val_loss=7.259863 val_acc=0.2213 (+43.4s)
+[checkpoint  82500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-82500.dshk
+[eval  82500] train_loss=0.000350 train_acc=1.0000 val_loss=7.235041 val_acc=0.2210 (+43.4s)
+[eval  82750] train_loss=0.000290 train_acc=1.0000 val_loss=7.240227 val_acc=0.2233 (+43.4s)
+[checkpoint  83000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-83000.dshk
+[eval  83000] train_loss=0.000312 train_acc=1.0000 val_loss=7.275816 val_acc=0.2180 (+43.5s)
+[eval  83250] train_loss=0.000379 train_acc=1.0000 val_loss=7.238588 val_acc=0.2200 (+43.5s)
+[checkpoint  83500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-83500.dshk
+[eval  83500] train_loss=0.000275 train_acc=1.0000 val_loss=7.232309 val_acc=0.2220 (+43.5s)
+[eval  83750] train_loss=0.000313 train_acc=1.0000 val_loss=7.209640 val_acc=0.2210 (+43.5s)
+[checkpoint  84000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-84000.dshk
+[eval  84000] train_loss=0.000312 train_acc=1.0000 val_loss=7.255158 val_acc=0.2223 (+43.5s)
+[eval  84250] train_loss=0.000342 train_acc=1.0000 val_loss=7.239796 val_acc=0.2210 (+43.5s)
+[checkpoint  84500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-84500.dshk
+[eval  84500] train_loss=0.000288 train_acc=1.0000 val_loss=7.261190 val_acc=0.2197 (+43.5s)
+[eval  84750] train_loss=0.000316 train_acc=1.0000 val_loss=7.235383 val_acc=0.2250 (+43.5s)
+[checkpoint  85000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-85000.dshk
+[resume-ckpt  85000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-85000.dshk
+[eval  85000] train_loss=0.000293 train_acc=1.0000 val_loss=7.217839 val_acc=0.2267 (+43.5s)
+[eval  85250] train_loss=0.000262 train_acc=1.0000 val_loss=7.208371 val_acc=0.2297 (+43.5s)
+[checkpoint  85500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-85500.dshk
+[eval  85500] train_loss=0.000271 train_acc=1.0000 val_loss=7.220299 val_acc=0.2210 (+43.5s)
+[eval  85750] train_loss=0.000224 train_acc=1.0000 val_loss=7.189953 val_acc=0.2223 (+43.5s)
+[checkpoint  86000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-86000.dshk
+[eval  86000] train_loss=0.000313 train_acc=1.0000 val_loss=7.223442 val_acc=0.2203 (+43.5s)
+[eval  86250] train_loss=0.000335 train_acc=1.0000 val_loss=7.194698 val_acc=0.2223 (+43.5s)
+[checkpoint  86500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-86500.dshk
+[eval  86500] train_loss=0.000277 train_acc=1.0000 val_loss=7.219406 val_acc=0.2243 (+43.4s)
+[eval  86750] train_loss=0.000216 train_acc=1.0000 val_loss=7.230758 val_acc=0.2227 (+43.4s)
+[checkpoint  87000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-87000.dshk
+[eval  87000] train_loss=0.000196 train_acc=1.0000 val_loss=7.204957 val_acc=0.2310 (+43.4s)
+[eval  87250] train_loss=0.000225 train_acc=1.0000 val_loss=7.201264 val_acc=0.2240 (+43.4s)
+[checkpoint  87500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-87500.dshk
+[eval  87500] train_loss=0.000229 train_acc=1.0000 val_loss=7.239687 val_acc=0.2203 (+43.4s)
+[eval  87750] train_loss=0.000208 train_acc=1.0000 val_loss=7.189437 val_acc=0.2250 (+43.4s)
+[checkpoint  88000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-88000.dshk
+[eval  88000] train_loss=0.000246 train_acc=1.0000 val_loss=7.197257 val_acc=0.2313 (+43.4s)
+[eval  88250] train_loss=0.000278 train_acc=1.0000 val_loss=7.233356 val_acc=0.2280 (+43.4s)
+[checkpoint  88500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-88500.dshk
+[eval  88500] train_loss=0.000209 train_acc=1.0000 val_loss=7.232208 val_acc=0.2237 (+43.4s)
+[eval  88750] train_loss=0.000212 train_acc=1.0000 val_loss=7.218006 val_acc=0.2270 (+43.4s)
+[checkpoint  89000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-89000.dshk
+[eval  89000] train_loss=0.000247 train_acc=1.0000 val_loss=7.176801 val_acc=0.2280 (+43.4s)
+[eval  89250] train_loss=0.000239 train_acc=1.0000 val_loss=7.194163 val_acc=0.2267 (+43.4s)
+[checkpoint  89500] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-89500.dshk
+[eval  89500] train_loss=0.000247 train_acc=1.0000 val_loss=7.187548 val_acc=0.2273 (+43.4s)
+[eval  89750] train_loss=0.000232 train_acc=1.0000 val_loss=7.198533 val_acc=0.2233 (+43.4s)
+[checkpoint  90000] results/grok-tinymlm-wd001-90k-store/run-2416795373/step-90000.dshk
+[resume-ckpt  90000] results/grok-tinymlm-wd001-90k-store/run-2416795373/resume-90000.dshk
+[eval  90000] train_loss=0.000194 train_acc=1.0000 val_loss=7.224577 val_acc=0.2283 (+43.5s)
+[done] wall 4h23m10s
