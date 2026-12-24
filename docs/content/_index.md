@@ -2,7 +2,7 @@
 title = "dashi"
 
 [extra]
-lead = 'A proven-Rust, deterministic training rig: same seed + world size + sharding = bit-identical runs, replayable and diffable. dashi trains, <a href="https://smgglrs-ai.github.io/tempura">tempura</a> inspects.'
+lead = 'A proven-Rust, deterministic training rig: same seed + world size + sharding = bit-identical runs, replayable and diffable. dashi trains, <a href="https://smgglrs-ai.github.io/tempura">tempura</a> inspects. The verification method taught across the org: <a href="https://smgglrs-ai.github.io/org/docs/method/">smgglrs-ai.github.io/org/docs/method</a>.'
 url = "/docs/getting-started/"
 url_button = "Get started"
 repo_version = "GitHub"
