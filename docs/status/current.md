@@ -1,6 +1,14 @@
 # dashi status — current
 
-Last updated: 2026-12-24 (probe90k, dashi #1 — **THE 90k WD-0.01
+Last updated: 2026-12-25 (tinyternary, dashi #2 rung 1 — **THE TERNARY
+LINEARS LANDED IN TINYMODEL, GATED GREEN**: BitNet b1.58 QAT behind
+`TinyConfig.ternary` (f32 default bit-identical), DSHK v3 carries the
+flag, `--model tiny-ternary` grokking arm wired, fresh-process resume
+gate PASS at ternary, det-gate PASS at the real arm shape — the fishtank
+training window requested; the export/serving format findings recorded
+on the issue: route (a) llama-arch swiglu + TQ2_0 through tempura's
+validated forward_quantized, zero tempura changes);
+also probe90k, dashi #1 — **THE 90k WD-0.01
 IGNITION PROBE: NEGATIVE** — the drift never ignites; the wd bracket's
 negative is FINAL at this recipe, no schedule search: val 22.83%/CE
 7.22 @ 90k (peak 23.13% @ 88k), memorization 19,750, no S-curve (max
@@ -83,6 +91,78 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Verified state
 
+- **TINY-TERNARY (feat/tinyternary, 2026-12-25, dashi #2 rung 1): THE
+  TERNARY ±1/0 LINEARS LANDED IN TINYMODEL — BitNet b1.58 QAT behind a
+  config gate, the f32 default bit-identical.** The owner-GO'd fallback
+  loop's first rung (dashi trains a ternary transformer, tempura serves
+  it). Commit `978601d`.
+  - **The config gate**: `TinyConfig.ternary` (default `false` — the
+    pre-flag model EXACTLY: same manifest order/names/inits, same init
+    draw stream, same forward/backward op sequence; the pinned f32
+    smoke bits, the recorded-CSV replay gates, the f32 det-gate and the
+    f32 resume gates all pass unchanged post-edit). `true` switches the
+    SEVEN per-layer projections (wq/wk/wv/wo/w_gate/w_up/w_down) to QAT
+    latents — absmean-quantized per-forward through the EXISTING
+    `dashi-kernels/ternary` kernels (QuantW moved to tiny.rs as the
+    single definition, tinymlm now imports it), codes cached into the
+    backward (never re-quantized), STE weight grads as outer products
+    against the inputs the accumulates consumed. Embedding + block
+    norms + lm_head stay f32 (the b1.58 paper's split).
+  - **Sub-norm placement = BitNet b1.58 2B4T's** (deliberately NOT
+    TinyMLM's per-projection gains): a learned `attn_sub_norm` [d] on
+    the attention output before wo, a learned `ffn_sub_norm` [f] on the
+    FFN intermediate before w_down — exactly the placement tempura's
+    validated `forward_bitnet_decode` reads (verified read-only: asn
+    pre-o_proj, fsn pre-down_proj, llama tensor names). The ternary
+    manifest INSERTS the two gains adjacent to their projections — a
+    new model identity; param_count = f32 + n_layers·(d+f).
+  - **DSHK v3** (checkpoint.rs): the config carries an 8th u64
+    (`ternary`, 0/1 — corrupted values fail closed); v1/v2 decode to
+    the f32 path (every pre-flag file on disk, asserted by a hand-built
+    v2-body fixture test); `to_bytes` writes v3; the byte-identity
+    gates regenerate fresh arms on both sides; `resume-child` needed
+    ZERO changes (it rebuilds from the checkpoint's own config — the
+    v3 slot is what lets the child rebuild the ternary manifest).
+  - **GATES (all PASS)**: 228 workspace tests (was 201). Ternary model
+    gates: manifest/param-count, forward/backward determinism, loss+grad
+    bit-stability across calls, gradient magnitudes across param types
+    (incl. both sub-norm gains), **end-to-end FD over 12 NON-latent
+    probes** (the STE is a surrogate, not the derivative — latents are
+    pinned by the kernel adjoint gates + the training smoke; TinyMLM
+    precedent), QAT training smoke (loss drops through the bottleneck),
+    per-step bit-determinism across runs, capture-entry bit-identity,
+    from_params round-trip (+ the f32 manifest refusing a ternary
+    vector), anti-vacuity (ternary trajectory ≠ f32 at step 0). The
+    **fresh-process resume gate's TERNARY ARM** (tests/resume_gate.rs,
+    parametrized over the config): 0→2N vs 0→N + child resume → 2N —
+    per-step losses, sidecar bytes, dense + resume checkpoint bytes,
+    manifests, reloaded-model forward outputs all bit-identical. The
+    harness gates: `--model tiny-ternary` one_line carries
+    `model=tiny-ternary` (default line unchanged), build_model/
+    build_model_from arms, the small-task ternary run learns + is
+    bit-deterministic through the REAL harness. **Binary det-gate PASS**
+    at the ternary smoke config AND at the real arm shape (mod-97, B=64,
+    d128/h4/l2/ff512, wd 0.1): 2×100 steps bit-identical, **0.714
+    s/step laptop-side** (f32 ≈ 0.25 — per-forward quantization ×64
+    forwards/step; the known TinyMLM honest-gap class, batching is a
+    follow-up). Verus 161/161, drift clean. Kani: no new harnesses (the
+    ternary kernels' 5 staged harnesses already cover the weight path;
+    the model wiring is the unit/proptest tier, same as TinyMLM's).
+  - **FORMAT FINDINGS recorded on dashi #2** (read-only tempura): the
+    export rung's default route is llama-arch SwiGLU + TQ2_0 typed
+    weights through tempura's validated `forward_quantized` (zero
+    tempura changes; TQ2_0 = 2.06 bpw, 256-elem blocks + fp16 scale,
+    all arm-shape tensors divide evenly); `forward_bitnet_decode` is
+    the relu²/TL2 path and would need a dashi-side activation change —
+    recorded as the alternate. Two measured-seam obligations for the
+    oracle gate: fp16 per-block scale rounding vs dashi's f32 per-tensor
+    absmean, and serving-side activation quantization.
+  - **NEXT (this round)**: the fishtank-cpu coordinated window — det-gate
+    at the arm config (2×300) then the first ternary grokking arm at
+    grok-long's exact recipe (wd 0.1, lr 1e-3 constant, B=64, 60k
+    steps, deadline-capped ~7h, niced, MemoryMax=4G, transient systemd
+    service, PID recorded, active polling) — the one-variable comparison
+    against the f32 baseline's 42.5k transition.
 - **LR SCHEDULES (feat/lrsched, 2026-12-22): the TinyMLM rung-1
   prerequisite LANDED — dashi's AdamW is scheduled, backward-compatible
   bit for bit.**
