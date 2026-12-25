@@ -41,6 +41,7 @@ fn gate_config() -> TinyConfig {
         d_ff: 64,
         max_seq: 64,
         seed: 0xD5_5EED,
+        ternary: false,
     }
 }
 
@@ -71,9 +72,25 @@ const RESUME_EVERY: u64 = 20;
 
 #[test]
 fn fresh_process_resume_is_bit_identical_to_uninterrupted() {
-    let dir = scratch_dir("main");
+    fresh_process_resume_gate(gate_config(), "main");
+}
+
+/// The ternary weight path's resume gate: the SAME fresh-process
+/// discipline, run with `ternary: true` (the #2 rung-1 requirement —
+/// the ternary linears land behind the same determinism gates as every
+/// other layer). The quantized codes are a pure function of the latents
+/// and the latents are checkpointed as exact bits, so a resumed segment
+/// must land on the uninterrupted trajectory bit-for-bit; the v3 config
+/// slot is what lets the child process rebuild the ternary model at all
+/// (the manifest is longer than the f32 one at the same dims).
+#[test]
+fn fresh_process_ternary_resume_is_bit_identical_to_uninterrupted() {
+    fresh_process_resume_gate(TinyConfig { ternary: true, ..gate_config() }, "tern");
+}
+
+fn fresh_process_resume_gate(config: TinyConfig, tag: &str) {
+    let dir = scratch_dir(tag);
     let corpus = gate_corpus(&dir);
-    let config = gate_config();
     let tp = gate_params();
     let seed = config.seed;
 

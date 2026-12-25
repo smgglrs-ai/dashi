@@ -90,7 +90,18 @@ dashi-train/        the rig: dp_step over the ring collective, RingCombine
 dashi-model/        the models: flat ParamStore (one
                     Vec<f32> + named manifest, SplitMix64 init) + TinyModel
                     (pre-norm decoder-only LM wired by hand through the
-                    gated kernels, hand-written backward) + TinyMLM (the
+                    gated kernels, hand-written backward; config flag
+                    `ternary` — the dashi #2 rung-1 loop — switches the
+                    seven per-layer projections (wq/wk/wv/wo/w_gate/
+                    w_up/w_down) to BitNet b1.58 QAT: latent f32 weights
+                    absmean-quantized per-forward through the EXISTING
+                    ternary kernels, codes cached into the backward, STE
+                    latents, wo/w_down each preceded by a learned
+                    attn_sub_norm/ffn_sub_norm gain (the b1.58 placement
+                    tempura's forward_bitnet_decode reads); f32 default
+                    bit-identical to the pre-flag model; embedding/lm_head
+                    stay f32; DSHK v3 carries the flag in config slot 8,
+                    v1/v2 decode to the f32 path) + TinyMLM (the
                     MatMul-free round: MLGRU token mixer + ternary SwiGLU
                     channel mixer, QAT latent weights quantized per-forward
                     with codes cached into the backward —
@@ -197,13 +208,17 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     constant|cosine|halving --lr-min --warmup
                     --halve-every --batch-size --eval-every
                     --checkpoint-every --resume-every --p --d-model
-                    --n-layers --d-ff --model tiny|tinymlm --resume
+                    --n-layers --d-ff --model tiny|tinymlm|tiny-ternary --resume
                     <resume-N.dshk> --parent-manifest <manifest> --tag;
                     the schedule flags build
                     LrSchedule from the discrete fields (cosine's horizon
                     = the run's own steps); the model flag switches
                     the harness between TinyModel (default — every
-                    recorded trajectory byte-identical) and TinyMLM; the
+                    recorded trajectory byte-identical), TinyMLM and
+                    TinyModel-with-ternary-weights (tiny-ternary —
+                    dashi #2 rung 1: the SAME grokking transformer,
+                    ternary QAT linears, one-variable arm vs the f32
+                    baseline); the
                     default config's one_line() carries no model field so
                     replay gates on recorded CSVs keep passing;
                     --resume + changed flags = the step-N branch;

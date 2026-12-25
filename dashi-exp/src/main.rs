@@ -49,7 +49,7 @@ fn main() {
                  [--lr-schedule constant|cosine|halving] [--lr-min F] [--warmup N] \
                  [--halve-every N] [--batch-size N] [--eval-every N] \
                  [--checkpoint-every N] [--resume-every N] [--p N] [--d-model N] \
-                 [--n-layers N] [--d-ff N] [--model tiny|tinymlm] [--tag NAME] \
+                 [--n-layers N] [--d-ff N] [--model tiny|tinymlm|tiny-ternary] [--tag NAME] \
                  [--resume resume-N.dshk --parent-manifest run.manifest] \
                  (det-gate defaults to 500 steps; analyze takes a CSV path; inspect takes \
                  --ckpt-dir/--out-dir/--recorded-csv/--replay-csv/--allow-host-mismatch; \

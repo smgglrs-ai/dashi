@@ -34,12 +34,17 @@
 //! DSHK v1 (unchanged, read-only today):
 //!   "DSHK" | u32 version=1 | u64 step | 7×u64 config | u64 param_count
 //!   | param_count×f32 bits | u64 n_records | n_records× record
-//! DSHK v2:
+//! DSHK v2 (recorded streams decode unchanged):
 //!   "DSHK" | u32 version=2 | u64 step | 7×u64 config | u64 param_count
 //!   | param_count×f32 bits
 //!   | u64 chron_first_step | u64 chron_count      (the sidecar range)
 //!   | u64 has_opt
 //!   [has_opt=1] | u64 opt_step_count | param_count×f32 bits (m) | param_count×f32 bits (v)
+//! DSHK v3 (the writer since the ternary round; identical to v2 except
+//! the config carries an 8th u64 — `ternary`, 0/1 — so a checkpoint
+//! rebuilds the exact weight path it recorded; v1/v2 decode to
+//! ternary=false, which is every file ever recorded before the flag):
+//!   "DSHK" | u32 version=3 | u64 step | 8×u64 config | ... (v2 body)
 //! DSHL v1 (the sidecar log):
 //!   "DSHL" | u32 version=1 | records to EOF
 //! record (shared by v1-embedded and the sidecar):
@@ -58,9 +63,17 @@ use crate::tiny::{TinyConfig, TinyModel};
 const MAGIC: [u8; 4] = *b"DSHK";
 const VERSION_V1: u32 = 1;
 const VERSION_V2: u32 = 2;
+const VERSION_V3: u32 = 3;
 
 const LOG_MAGIC: [u8; 4] = *b"DSHL";
 const LOG_VERSION: u32 = 1;
+
+/// Which config decoder a v2-family body uses (v2 = the 7-field legacy
+/// config, v3 = the 8-field ternary config).
+enum ConfigDecoder {
+    Legacy,
+    V3,
+}
 
 /// Which sidecar records a v2 checkpoint covers: steps
 /// `first_step .. first_step + count` of the run's `chronology.dshl`.
@@ -258,9 +271,13 @@ fn encode_config(b: &mut Vec<u8>, config: &TinyConfig) {
     put_u64(b, config.d_ff as u64);
     put_u64(b, config.max_seq as u64);
     put_u64(b, config.seed);
+    put_u64(b, config.ternary as u64);
 }
 
-fn decode_config(c: &mut Cursor) -> Result<TinyConfig, &'static str> {
+/// The v1/v2 config decoder (7 fields). Files recorded before the
+/// ternary flag exist only in the f32 weight path, so `ternary: false`
+/// is not a default — it is the value every v1/v2 byte on disk asserts.
+fn decode_config_legacy(c: &mut Cursor) -> Result<TinyConfig, &'static str> {
     Ok(TinyConfig {
         vocab: c.usize64()?,
         d_model: c.usize64()?,
@@ -269,16 +286,28 @@ fn decode_config(c: &mut Cursor) -> Result<TinyConfig, &'static str> {
         d_ff: c.usize64()?,
         max_seq: c.usize64()?,
         seed: c.u64le()?,
+        ternary: false,
     })
 }
 
+/// The v3 config decoder (8 fields — the ternary flag in config slot 8).
+fn decode_config_v3(c: &mut Cursor) -> Result<TinyConfig, &'static str> {
+    let mut config = decode_config_legacy(c)?;
+    let ternary = c.u64le()?;
+    if ternary > 1 {
+        return Err("ternary flag must be 0 or 1");
+    }
+    config.ternary = ternary == 1;
+    Ok(config)
+}
+
 impl Checkpoint {
-    /// The exact v2 file bytes — a pure function of the checkpoint content,
+    /// The exact v3 file bytes — a pure function of the checkpoint content,
     /// so identical runs write identical files.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(&MAGIC);
-        b.extend_from_slice(&VERSION_V2.to_le_bytes());
+        b.extend_from_slice(&VERSION_V3.to_le_bytes());
         put_u64(&mut b, self.step);
         encode_config(&mut b, &self.config);
         put_u64(&mut b, self.params.len() as u64);
@@ -304,9 +333,10 @@ impl Checkpoint {
     }
 
     /// Parse file bytes, dispatching on the version: v1 decodes to the
-    /// self-contained [`V1Checkpoint`], v2 to [`Checkpoint`]. Rejects bad
-    /// magic, unknown versions, truncation and trailing garbage — never
-    /// panics.
+    /// self-contained [`V1Checkpoint`], v2/v3 to [`Checkpoint`] (v3
+    /// carries the ternary flag; v1/v2 decode to the f32 path every
+    /// pre-flag file records). Rejects bad magic, unknown versions,
+    /// truncation and trailing garbage — never panics.
     pub fn from_bytes(bytes: &[u8]) -> Result<LoadedCheckpoint, CheckpointError> {
         let bad = |why| CheckpointError::Corrupt(why);
         let mut c = Cursor::new(bytes);
@@ -316,14 +346,15 @@ impl Checkpoint {
         let version = c.u32le().map_err(bad)?;
         match version {
             VERSION_V1 => Self::decode_v1(&mut c).map_err(bad).map(LoadedCheckpoint::V1),
-            VERSION_V2 => Self::decode_v2(&mut c).map_err(bad).map(LoadedCheckpoint::V2),
+            VERSION_V2 => Self::decode_v2(&mut c, ConfigDecoder::Legacy).map_err(bad).map(LoadedCheckpoint::V2),
+            VERSION_V3 => Self::decode_v2(&mut c, ConfigDecoder::V3).map_err(bad).map(LoadedCheckpoint::V2),
             _ => Err(bad("unsupported version")),
         }
     }
 
     fn decode_v1(c: &mut Cursor) -> Result<V1Checkpoint, &'static str> {
         let step = c.u64le()?;
-        let config = decode_config(c)?;
+        let config = decode_config_legacy(c)?;
         let n_params = c.usize64()?;
         let params = c.f32_bits_vec(n_params)?;
         let n_records = c.usize64()?;
@@ -337,9 +368,12 @@ impl Checkpoint {
         Ok(V1Checkpoint { step, config, params, chronology: LossChronology { per_step } })
     }
 
-    fn decode_v2(c: &mut Cursor) -> Result<Checkpoint, &'static str> {
+    fn decode_v2(c: &mut Cursor, cfg: ConfigDecoder) -> Result<Checkpoint, &'static str> {
         let step = c.u64le()?;
-        let config = decode_config(c)?;
+        let config = match cfg {
+            ConfigDecoder::Legacy => decode_config_legacy(c)?,
+            ConfigDecoder::V3 => decode_config_v3(c)?,
+        };
         let n_params = c.usize64()?;
         let params = c.f32_bits_vec(n_params)?;
         let first_step = c.u64le()?;
@@ -656,7 +690,12 @@ mod tests {
             d_ff: 64,
             max_seq: 64,
             seed: 0xA11CE,
+            ternary: false,
         }
+    }
+
+    fn tern_config() -> TinyConfig {
+        TinyConfig { ternary: true, ..tiny_config() }
     }
 
     fn demo_records() -> Vec<StepRecord> {
@@ -676,12 +715,20 @@ mod tests {
 
     /// The v1 wire format, preserved verbatim from the v1 encoder so legacy
     /// files decode unchanged (the fixture writer the compat gate consumes).
+    /// The v1 config is the 7-field legacy layout — the ternary flag does
+    /// not exist in v1/v2 bytes (they decode to the f32 path).
     fn encode_v1(step: u64, config: &TinyConfig, params: &[f32], chronology: &LossChronology) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"DSHK");
         b.extend_from_slice(&1u32.to_le_bytes());
         put_u64(&mut b, step);
-        encode_config(&mut b, config);
+        put_u64(&mut b, config.vocab as u64);
+        put_u64(&mut b, config.d_model as u64);
+        put_u64(&mut b, config.n_heads as u64);
+        put_u64(&mut b, config.n_layers as u64);
+        put_u64(&mut b, config.d_ff as u64);
+        put_u64(&mut b, config.max_seq as u64);
+        put_u64(&mut b, config.seed);
         put_u64(&mut b, params.len() as u64);
         for &p in params {
             b.extend_from_slice(&p.to_bits().to_le_bytes());
@@ -793,6 +840,86 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The v3 writer carries the ternary flag in config slot 8, so a
+    /// checkpoint rebuilds the exact weight path it recorded — the
+    /// manifest-addressed parameter vector is meaningless without it
+    /// (the ternary manifest is longer than the f32 one at the same
+    /// dims, and load_resume's count check would otherwise fire on the
+    /// run's OWN checkpoints).
+    #[test]
+    fn v3_ternary_config_roundtrips() {
+        let mut rng = SplitMix64::new(0x7E2_7E2);
+        let params: Vec<f32> = (0..TinyModel::new(tern_config()).params.param_count())
+            .map(|_| rng.uniform(-0.05, 0.05))
+            .collect();
+        let ck = Checkpoint {
+            step: 4,
+            config: tern_config(),
+            params,
+            chron: ChronRef { first_step: 0, count: 4 },
+            opt: None,
+        };
+        let loaded = match Checkpoint::from_bytes(&ck.to_bytes()).unwrap() {
+            LoadedCheckpoint::V2(c) => c,
+            other => panic!("expected the v2-family, got {other:?}"),
+        };
+        assert!(loaded.config.ternary);
+        assert_eq!(loaded.to_bytes(), ck.to_bytes());
+        // and the f32 flag round-trips through the same v3 writer
+        let ck = Checkpoint {
+            step: 4,
+            config: tiny_config(),
+            params: demo_params(),
+            chron: ChronRef { first_step: 0, count: 4 },
+            opt: None,
+        };
+        let loaded = match Checkpoint::from_bytes(&ck.to_bytes()).unwrap() {
+            LoadedCheckpoint::V2(c) => c,
+            other => panic!("expected the v2-family, got {other:?}"),
+        };
+        assert!(!loaded.config.ternary);
+
+        // a corrupted ternary flag fails closed, never a silent default
+        let mut bad = ck.to_bytes();
+        let flag_off = 4 + 4 + 8 + 7 * 8;
+        bad[flag_off..flag_off + 8].copy_from_slice(&7u64.to_le_bytes());
+        assert!(Checkpoint::from_bytes(&bad).is_err());
+    }
+
+    /// A v2 body (the 7-field legacy config) decodes onto the f32 path:
+    /// every file recorded before the ternary flag asserts ternary=false
+    /// by construction, so old streams keep loading unchanged.
+    #[test]
+    fn v2_body_decodes_to_the_f32_path() {
+        let params = demo_params();
+        let mut b = Vec::new();
+        b.extend_from_slice(b"DSHK");
+        b.extend_from_slice(&2u32.to_le_bytes());
+        put_u64(&mut b, 7);
+        // the legacy 7-field config (tiny_config with ternary stripped)
+        let c = tiny_config();
+        put_u64(&mut b, c.vocab as u64);
+        put_u64(&mut b, c.d_model as u64);
+        put_u64(&mut b, c.n_heads as u64);
+        put_u64(&mut b, c.n_layers as u64);
+        put_u64(&mut b, c.d_ff as u64);
+        put_u64(&mut b, c.max_seq as u64);
+        put_u64(&mut b, c.seed);
+        put_u64(&mut b, params.len() as u64);
+        for &p in &params {
+            b.extend_from_slice(&p.to_bits().to_le_bytes());
+        }
+        put_u64(&mut b, 0);
+        put_u64(&mut b, 7);
+        put_u64(&mut b, 0);
+        let loaded = match Checkpoint::from_bytes(&b).unwrap() {
+            LoadedCheckpoint::V2(c) => c,
+            other => panic!("expected the v2-family, got {other:?}"),
+        };
+        assert!(!loaded.config.ternary);
+        assert_eq!(loaded.params.len(), params.len());
+    }
+
     #[test]
     fn truncated_and_corrupt_files_error_not_panic() {
         let dir = scratch_dir("corrupt");
@@ -844,7 +971,8 @@ mod tests {
         // lying param count (claims more than the buffer holds)
         let mut bad = full.clone();
         let huge = u64::MAX.to_le_bytes();
-        let param_count_off = 4 + 4 + 8 + 7 * 8;
+        // v3 layout: magic(4) + version(4) + step(8) + 8×u64 config
+        let param_count_off = 4 + 4 + 8 + 8 * 8;
         bad[param_count_off..param_count_off + 8].copy_from_slice(&huge);
         assert!(matches!(
             Checkpoint::from_bytes(&bad),

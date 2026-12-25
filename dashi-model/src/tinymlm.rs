@@ -80,10 +80,10 @@ use dashi_kernels::linear::{linear_backward, linear_forward};
 use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
 use dashi_kernels::mlgru::{mlgru_backward, mlgru_forward};
 use dashi_kernels::rmsnorm::{rmsnorm_backward_f32, rmsnorm_forward_f32};
-use dashi_kernels::ternary::{ternarize, ternary_accumulate, ternary_accumulate_transpose, ternary_weight_grad};
+use dashi_kernels::ternary::{ternary_accumulate, ternary_accumulate_transpose, ternary_weight_grad};
 
 use crate::param_store::{Init, ParamSpec, ParamStore};
-use crate::tiny::{add_into, mean_over_positions};
+use crate::tiny::{add_into, mean_over_positions, QuantW};
 
 /// RMSNorm epsilon — matches the kernel fixtures / the paper's 1e-6.
 const EPS: f32 = 1e-6;
@@ -143,21 +143,6 @@ pub struct TinyMLM {
     layers: Vec<LayerIdx>,
     final_norm: usize,
     lm_head: usize,
-}
-
-/// One weight's per-forward quantization: latent → (scale, codes).
-struct QuantW {
-    scale: f32,
-    codes: Vec<i8>,
-}
-
-impl QuantW {
-    fn of(latent: &[f32]) -> Self {
-        let mut scale = 0.0f32;
-        let mut codes = vec![0i8; latent.len()];
-        ternarize(latent, &mut scale, &mut codes);
-        QuantW { scale, codes }
-    }
 }
 
 /// One layer's forward intermediates (cache, not recompute — the backward

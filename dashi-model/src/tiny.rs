@@ -39,6 +39,7 @@ use dashi_kernels::glu::{silu_glu_backward, silu_glu_forward};
 use dashi_kernels::linear::{linear_backward, linear_forward};
 use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
 use dashi_kernels::rmsnorm::{rmsnorm_backward_f32, rmsnorm_forward_f32};
+use dashi_kernels::ternary::{ternary_accumulate, ternary_accumulate_transpose, ternary_weight_grad};
 
 use crate::param_store::{Init, ParamSpec, ParamStore};
 
@@ -54,20 +55,55 @@ pub struct TinyConfig {
     pub d_ff: usize,
     pub max_seq: usize,
     pub seed: u64,
+    /// The ternary ±1/0 weight path (BitNet b1.58 QAT — the #2 rung-1
+    /// loop: dashi trains, tempura serves). `false` (the default) is the
+    /// plain-f32 model, bit-identical to the pre-flag TinyModel; `true`
+    /// makes the seven per-layer projections (wq/wk/wv/wo/w_gate/w_up/
+    /// w_down) carry LATENT f32 weights quantized per-forward by absmean
+    /// into {-1, 0, +1} codes ([`dashi_kernels::ternary`], the same
+    /// kernels TinyMLM uses), with gradients reaching the latents
+    /// through the straight-through estimator. wo and w_down are each
+    /// preceded by their own learned RMSNorm (`attn_sub_norm` /
+    /// `ffn_sub_norm`) — BitNet b1.58's placement, the one tempura's
+    /// `forward_bitnet_decode` reads on the serving side. Embedding,
+    /// the block norms and lm_head stay f32 (the BitNet b1.58 paper
+    /// keeps them full-precision).
+    pub ternary: bool,
 }
 
-/// Manifest indices for one layer's parameters.
+/// Manifest indices for one layer's parameters. `attn_sub_norm` /
+/// `ffn_sub_norm` exist only in the ternary manifest (`None` on the f32
+/// path — the f32 spec list is byte-identical to the pre-flag model's).
 #[derive(Debug, Clone)]
 struct LayerIdx {
     attn_norm: usize,
     wq: usize,
     wk: usize,
     wv: usize,
+    attn_sub_norm: Option<usize>,
     wo: usize,
     ffn_norm: usize,
     w_gate: usize,
     w_up: usize,
+    ffn_sub_norm: Option<usize>,
     w_down: usize,
+}
+
+/// One weight's per-forward quantization: latent → (scale, codes) — the
+/// single definition, shared with [`crate::tinymlm`] (ternarize is pure,
+/// so the same latent always yields the same codes).
+pub(crate) struct QuantW {
+    pub(crate) scale: f32,
+    pub(crate) codes: Vec<i8>,
+}
+
+impl QuantW {
+    pub(crate) fn of(latent: &[f32]) -> Self {
+        let mut scale = 0.0f32;
+        let mut codes = vec![0i8; latent.len()];
+        dashi_kernels::ternary::ternarize(latent, &mut scale, &mut codes);
+        QuantW { scale, codes }
+    }
 }
 
 /// A tiny decoder-only LM over the flat [`ParamStore`].
@@ -125,6 +161,7 @@ struct LayerCache {
     u: Vec<f32>,
     h: Vec<f32>,
     x_out: Vec<f32>,
+    tern: Option<TernCache>,
 }
 
 struct ForwardCache {
@@ -132,6 +169,24 @@ struct ForwardCache {
     x_final: Vec<f32>,
     normed_f: Vec<f32>,
     logits: Vec<f32>,
+}
+
+/// The ternary path's per-layer intermediates: the cached quantized
+/// weights (quantized ONCE per forward — the backward consumes exactly
+/// the forward's codes, never a re-quantization) plus the sub-normed
+/// inputs of wo/w_down (what the accumulates actually consumed — the
+/// STE weight grads are outer products against THESE, matching the
+/// reference backward's `dW = dYᵀ·X_normed`).
+struct TernCache {
+    n_o: Vec<f32>,
+    n_d: Vec<f32>,
+    q_wq: QuantW,
+    q_wk: QuantW,
+    q_wv: QuantW,
+    q_wo: QuantW,
+    q_gate: QuantW,
+    q_up: QuantW,
+    q_down: QuantW,
 }
 
 impl TinyModel {
@@ -163,16 +218,29 @@ impl TinyModel {
 
         let d = config.d_model;
         let f = config.d_ff;
+        // The f32 spec list is the pre-flag model's VERBATIM (same names,
+        // same order, same inits — the init draw stream and the checkpoint
+        // layout are unchanged, so every recorded f32 trajectory replays
+        // bit-identically). The ternary list INSERTS the two BitNet
+        // b1.58 sub-norms (each adjacent to the projection it feeds —
+        // the placement tempura's forward_bitnet_decode reads); it is a
+        // NEW model identity, not a variation of the f32 one.
         let mut specs = vec![ParamSpec::new("tok_emb", vec![config.vocab, d], Init::Constant(0.02))];
         for l in 0..config.n_layers {
             specs.push(ParamSpec::new(format!("l{l}.attn_norm"), vec![d], Init::FanIn(1)));
             specs.push(ParamSpec::new(format!("l{l}.wq"), vec![d, d], Init::FanIn(d)));
             specs.push(ParamSpec::new(format!("l{l}.wk"), vec![d, d], Init::FanIn(d)));
             specs.push(ParamSpec::new(format!("l{l}.wv"), vec![d, d], Init::FanIn(d)));
+            if config.ternary {
+                specs.push(ParamSpec::new(format!("l{l}.attn_sub_norm"), vec![d], Init::FanIn(1)));
+            }
             specs.push(ParamSpec::new(format!("l{l}.wo"), vec![d, d], Init::FanIn(d)));
             specs.push(ParamSpec::new(format!("l{l}.ffn_norm"), vec![d], Init::FanIn(1)));
             specs.push(ParamSpec::new(format!("l{l}.w_gate"), vec![f, d], Init::FanIn(d)));
             specs.push(ParamSpec::new(format!("l{l}.w_up"), vec![f, d], Init::FanIn(d)));
+            if config.ternary {
+                specs.push(ParamSpec::new(format!("l{l}.ffn_sub_norm"), vec![f], Init::FanIn(1)));
+            }
             specs.push(ParamSpec::new(format!("l{l}.w_down"), vec![d, f], Init::FanIn(f)));
         }
         specs.push(ParamSpec::new("final_norm", vec![d], Init::FanIn(1)));
@@ -188,10 +256,12 @@ impl TinyModel {
                 wq: next(&format!("l{l}.wq")),
                 wk: next(&format!("l{l}.wk")),
                 wv: next(&format!("l{l}.wv")),
+                attn_sub_norm: config.ternary.then(|| next(&format!("l{l}.attn_sub_norm"))),
                 wo: next(&format!("l{l}.wo")),
                 ffn_norm: next(&format!("l{l}.ffn_norm")),
                 w_gate: next(&format!("l{l}.w_gate")),
                 w_up: next(&format!("l{l}.w_up")),
+                ffn_sub_norm: config.ternary.then(|| next(&format!("l{l}.ffn_sub_norm"))),
                 w_down: next(&format!("l{l}.w_down")),
             });
         }
@@ -365,6 +435,7 @@ impl TinyModel {
         let mut x = vec![0.0f32; t_len * d];
         embedding_forward(tokens, self.params.view_at(self.tok_emb), c.vocab, d, &mut x);
 
+        let ternary = c.ternary;
         let mut layers = Vec::with_capacity(c.n_layers);
         let mut row_out = vec![0.0f32; d];
         for li in &self.layers {
@@ -375,6 +446,24 @@ impl TinyModel {
             for t in 0..t_len {
                 rmsnorm_forward_f32(&x_in[t * d..(t + 1) * d], w_norm, EPS, &mut normed1[t * d..(t + 1) * d]);
             }
+            // the ternary path quantizes each latent ONCE per forward
+            // (pure function of the params: re-running the forward
+            // reproduces the same codes bit-for-bit)
+            let mut tern = if ternary {
+                Some(TernCache {
+                    n_o: vec![0.0f32; t_len * d],
+                    n_d: vec![0.0f32; t_len * f],
+                    q_wq: QuantW::of(self.params.view_at(li.wq)),
+                    q_wk: QuantW::of(self.params.view_at(li.wk)),
+                    q_wv: QuantW::of(self.params.view_at(li.wv)),
+                    q_wo: QuantW::of(self.params.view_at(li.wo)),
+                    q_gate: QuantW::of(self.params.view_at(li.w_gate)),
+                    q_up: QuantW::of(self.params.view_at(li.w_up)),
+                    q_down: QuantW::of(self.params.view_at(li.w_down)),
+                })
+            } else {
+                None
+            };
             let wq = self.params.view_at(li.wq);
             let wk = self.params.view_at(li.wk);
             let wv = self.params.view_at(li.wv);
@@ -382,20 +471,42 @@ impl TinyModel {
             let mut k = vec![0.0f32; t_len * d];
             let mut v = vec![0.0f32; t_len * d];
             for t in 0..t_len {
-                linear_forward(d, d, &normed1[t * d..(t + 1) * d], wq, &mut q[t * d..(t + 1) * d]);
-                linear_forward(d, d, &normed1[t * d..(t + 1) * d], wk, &mut k[t * d..(t + 1) * d]);
-                linear_forward(d, d, &normed1[t * d..(t + 1) * d], wv, &mut v[t * d..(t + 1) * d]);
+                let n1_row = &normed1[t * d..(t + 1) * d];
+                if let Some(tc) = &tern {
+                    ternary_accumulate(d, n1_row, &tc.q_wq.codes, tc.q_wq.scale, &mut q[t * d..(t + 1) * d]);
+                    ternary_accumulate(d, n1_row, &tc.q_wk.codes, tc.q_wk.scale, &mut k[t * d..(t + 1) * d]);
+                    ternary_accumulate(d, n1_row, &tc.q_wv.codes, tc.q_wv.scale, &mut v[t * d..(t + 1) * d]);
+                } else {
+                    linear_forward(d, d, n1_row, wq, &mut q[t * d..(t + 1) * d]);
+                    linear_forward(d, d, n1_row, wk, &mut k[t * d..(t + 1) * d]);
+                    linear_forward(d, d, n1_row, wv, &mut v[t * d..(t + 1) * d]);
+                }
             }
             let mut attn_raw = vec![0.0f32; t_len * d];
             attention_forward(t_len, c.n_heads, hd, &q, &k, &v, &mut attn_raw);
 
-            let wo = self.params.view_at(li.wo);
+            // BitNet b1.58's attn_sub_norm: the attention output is
+            // normalized (learned gain) BEFORE the o projection — the
+            // serving-side placement tempura's forward_bitnet_decode
+            // reads. The f32 path applies no such norm (unchanged).
             let mut x_attn = x_in.clone();
-            for t in 0..t_len {
-                linear_forward(d, d, &attn_raw[t * d..(t + 1) * d], wo, &mut row_out);
-                // residual add: resid + block_out, residual first operand
-                for e in 0..d {
-                    x_attn[t * d + e] = x_attn[t * d + e] + row_out[e];
+            if let (Some(tc), Some(i_sub)) = (&mut tern, li.attn_sub_norm) {
+                let w_sub = self.params.view_at(i_sub);
+                for t in 0..t_len {
+                    rmsnorm_forward_f32(&attn_raw[t * d..(t + 1) * d], w_sub, EPS, &mut tc.n_o[t * d..(t + 1) * d]);
+                    ternary_accumulate(d, &tc.n_o[t * d..(t + 1) * d], &tc.q_wo.codes, tc.q_wo.scale, &mut row_out);
+                    // residual add: resid + block_out, residual first operand
+                    for e in 0..d {
+                        x_attn[t * d + e] = x_attn[t * d + e] + row_out[e];
+                    }
+                }
+            } else {
+                let wo = self.params.view_at(li.wo);
+                for t in 0..t_len {
+                    linear_forward(d, d, &attn_raw[t * d..(t + 1) * d], wo, &mut row_out);
+                    for e in 0..d {
+                        x_attn[t * d + e] = x_attn[t * d + e] + row_out[e];
+                    }
                 }
             }
 
@@ -409,22 +520,41 @@ impl TinyModel {
             let mut g = vec![0.0f32; t_len * f];
             let mut u = vec![0.0f32; t_len * f];
             for t in 0..t_len {
-                linear_forward(f, d, &normed2[t * d..(t + 1) * d], w_gate, &mut g[t * f..(t + 1) * f]);
-                linear_forward(f, d, &normed2[t * d..(t + 1) * d], w_up, &mut u[t * f..(t + 1) * f]);
+                let n2_row = &normed2[t * d..(t + 1) * d];
+                if let Some(tc) = &tern {
+                    ternary_accumulate(d, n2_row, &tc.q_gate.codes, tc.q_gate.scale, &mut g[t * f..(t + 1) * f]);
+                    ternary_accumulate(d, n2_row, &tc.q_up.codes, tc.q_up.scale, &mut u[t * f..(t + 1) * f]);
+                } else {
+                    linear_forward(f, d, n2_row, w_gate, &mut g[t * f..(t + 1) * f]);
+                    linear_forward(f, d, n2_row, w_up, &mut u[t * f..(t + 1) * f]);
+                }
             }
             let mut h = vec![0.0f32; t_len * f];
             silu_glu_forward(&g, &u, &mut h);
-            let w_down = self.params.view_at(li.w_down);
+            // BitNet b1.58's ffn_sub_norm: the FFN intermediate is
+            // normalized (learned gain) BEFORE the down projection.
             let mut ffn_out = vec![0.0f32; d];
             let mut x_out = x_attn.clone();
-            for t in 0..t_len {
-                linear_forward(d, f, &h[t * f..(t + 1) * f], w_down, &mut ffn_out);
-                for e in 0..d {
-                    x_out[t * d + e] = x_out[t * d + e] + ffn_out[e];
+            if let (Some(tc), Some(i_sub)) = (&mut tern, li.ffn_sub_norm) {
+                let w_sub = self.params.view_at(i_sub);
+                for t in 0..t_len {
+                    rmsnorm_forward_f32(&h[t * f..(t + 1) * f], w_sub, EPS, &mut tc.n_d[t * f..(t + 1) * f]);
+                    ternary_accumulate(f, &tc.n_d[t * f..(t + 1) * f], &tc.q_down.codes, tc.q_down.scale, &mut ffn_out);
+                    for e in 0..d {
+                        x_out[t * d + e] = x_out[t * d + e] + ffn_out[e];
+                    }
+                }
+            } else {
+                let w_down = self.params.view_at(li.w_down);
+                for t in 0..t_len {
+                    linear_forward(d, f, &h[t * f..(t + 1) * f], w_down, &mut ffn_out);
+                    for e in 0..d {
+                        x_out[t * d + e] = x_out[t * d + e] + ffn_out[e];
+                    }
                 }
             }
 
-            layers.push(LayerCache { x_in, normed1, q, k, v, attn_raw, x_attn, normed2, g, u, h, x_out: x_out.clone() });
+            layers.push(LayerCache { x_in, normed1, q, k, v, attn_raw, x_attn, normed2, g, u, h, x_out: x_out.clone(), tern });
             x = x_out;
         }
 
@@ -555,38 +685,71 @@ impl TinyModel {
             let off_up = self.params.entry(li.w_up).offset;
             let off_down = self.params.entry(li.w_down).offset;
             let off_ffn_norm = self.params.entry(li.ffn_norm).offset;
+            // the ternary path's down-projection adjoints (None on f32):
+            // input adjoint through the CACHED codes, latent grad as the
+            // STE outer product against the sub-normed input, then the
+            // sub-norm's own backward
+            let off_ffn_sub = li.ffn_sub_norm.map(|i| self.params.entry(i).offset);
+            let mut d_nd = vec![0.0f32; f];
+            let mut d_gain_sub = vec![0.0f32; f.max(d)];
             for t in 0..t_len {
-                linear_backward(
-                    d,
-                    f,
-                    &lc.h[t * f..(t + 1) * f],
-                    w_down,
-                    &d_resid[t * d..(t + 1) * d],
-                    &mut d_h,
-                    &mut d_w_lin[..d * f],
-                );
-                add_into(&mut grads, off_down, &d_w_lin[..d * f]);
+                if let (Some(tc), Some(i_sub)) = (lc.tern.as_ref(), li.ffn_sub_norm) {
+                    let w_sub = self.params.view_at(i_sub);
+                    let d_row = &d_resid[t * d..(t + 1) * d];
+                    ternary_accumulate_transpose(d, f, d_row, &tc.q_down.codes, tc.q_down.scale, &mut d_nd);
+                    ternary_weight_grad(d, f, d_row, &tc.n_d[t * f..(t + 1) * f], &mut d_w_lin[..d * f]);
+                    add_into(&mut grads, off_down, &d_w_lin[..d * f]);
+                    rmsnorm_backward_f32(
+                        &lc.h[t * f..(t + 1) * f],
+                        w_sub,
+                        EPS,
+                        &d_nd,
+                        &mut d_h,
+                        &mut d_gain_sub[..f],
+                    );
+                    add_into(&mut grads, off_ffn_sub.unwrap(), &d_gain_sub[..f]);
+                } else {
+                    linear_backward(
+                        d,
+                        f,
+                        &lc.h[t * f..(t + 1) * f],
+                        w_down,
+                        &d_resid[t * d..(t + 1) * d],
+                        &mut d_h,
+                        &mut d_w_lin[..d * f],
+                    );
+                    add_into(&mut grads, off_down, &d_w_lin[..d * f]);
+                }
                 silu_glu_backward(&lc.g[t * f..(t + 1) * f], &lc.u[t * f..(t + 1) * f], &d_h, &mut d_g, &mut d_u);
-                linear_backward(
-                    f,
-                    d,
-                    &lc.normed2[t * d..(t + 1) * d],
-                    w_gate,
-                    &d_g,
-                    &mut dg_x,
-                    &mut d_w_lin[..f * d],
-                );
-                add_into(&mut grads, off_gate, &d_w_lin[..f * d]);
-                linear_backward(
-                    f,
-                    d,
-                    &lc.normed2[t * d..(t + 1) * d],
-                    w_up,
-                    &d_u,
-                    &mut du_x,
-                    &mut d_w_lin[..f * d],
-                );
-                add_into(&mut grads, off_up, &d_w_lin[..f * d]);
+                if let Some(tc) = lc.tern.as_ref() {
+                    ternary_accumulate_transpose(f, d, &d_g, &tc.q_gate.codes, tc.q_gate.scale, &mut dg_x);
+                    ternary_weight_grad(f, d, &d_g, &lc.normed2[t * d..(t + 1) * d], &mut d_w_lin[..f * d]);
+                    add_into(&mut grads, off_gate, &d_w_lin[..f * d]);
+                    ternary_accumulate_transpose(f, d, &d_u, &tc.q_up.codes, tc.q_up.scale, &mut du_x);
+                    ternary_weight_grad(f, d, &d_u, &lc.normed2[t * d..(t + 1) * d], &mut d_w_lin[..f * d]);
+                    add_into(&mut grads, off_up, &d_w_lin[..f * d]);
+                } else {
+                    linear_backward(
+                        f,
+                        d,
+                        &lc.normed2[t * d..(t + 1) * d],
+                        w_gate,
+                        &d_g,
+                        &mut dg_x,
+                        &mut d_w_lin[..f * d],
+                    );
+                    add_into(&mut grads, off_gate, &d_w_lin[..f * d]);
+                    linear_backward(
+                        f,
+                        d,
+                        &lc.normed2[t * d..(t + 1) * d],
+                        w_up,
+                        &d_u,
+                        &mut du_x,
+                        &mut d_w_lin[..f * d],
+                    );
+                    add_into(&mut grads, off_up, &d_w_lin[..f * d]);
+                }
                 // d_normed2 = d_gate + d_up, gate contribution first — fixed
                 for e in 0..d {
                     d_normed_row[e] = dg_x[e] + du_x[e];
@@ -612,28 +775,63 @@ impl TinyModel {
             let off_k = self.params.entry(li.wk).offset;
             let off_v = self.params.entry(li.wv).offset;
             let off_attn_norm = self.params.entry(li.attn_norm).offset;
+            let off_attn_sub = li.attn_sub_norm.map(|i| self.params.entry(i).offset);
+            let mut d_no = vec![0.0f32; d];
             for t in 0..t_len {
-                linear_backward(
-                    d,
-                    d,
-                    &lc.attn_raw[t * d..(t + 1) * d],
-                    wo,
-                    &d_x_attn[t * d..(t + 1) * d],
-                    &mut d_attn_raw[t * d..(t + 1) * d],
-                    &mut d_w_lin[..d * d],
-                );
-                add_into(&mut grads, off_wo, &d_w_lin[..d * d]);
+                if let (Some(tc), Some(i_sub)) = (lc.tern.as_ref(), li.attn_sub_norm) {
+                    let w_sub = self.params.view_at(i_sub);
+                    let d_row = &d_x_attn[t * d..(t + 1) * d];
+                    ternary_accumulate_transpose(d, d, d_row, &tc.q_wo.codes, tc.q_wo.scale, &mut d_no);
+                    ternary_weight_grad(d, d, d_row, &tc.n_o[t * d..(t + 1) * d], &mut d_w_lin[..d * d]);
+                    add_into(&mut grads, off_wo, &d_w_lin[..d * d]);
+                    rmsnorm_backward_f32(
+                        &lc.attn_raw[t * d..(t + 1) * d],
+                        w_sub,
+                        EPS,
+                        &d_no,
+                        &mut d_attn_raw[t * d..(t + 1) * d],
+                        &mut d_w_norm[..d],
+                    );
+                    add_into(&mut grads, off_attn_sub.unwrap(), &d_w_norm[..d]);
+                } else {
+                    linear_backward(
+                        d,
+                        d,
+                        &lc.attn_raw[t * d..(t + 1) * d],
+                        wo,
+                        &d_x_attn[t * d..(t + 1) * d],
+                        &mut d_attn_raw[t * d..(t + 1) * d],
+                        &mut d_w_lin[..d * d],
+                    );
+                    add_into(&mut grads, off_wo, &d_w_lin[..d * d]);
+                }
             }
             attention_backward(t_len, c.n_heads, hd, &lc.q, &lc.k, &lc.v, &d_attn_raw, &mut dq, &mut dk, &mut dv);
             // residual path first: d_x_in starts as the full d_x_attn
             let mut d_x_in = d_x_attn;
             for t in 0..t_len {
-                linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wq, &dq[t * d..(t + 1) * d], &mut dq_x, &mut d_w_lin[..d * d]);
-                add_into(&mut grads, off_q, &d_w_lin[..d * d]);
-                linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wk, &dk[t * d..(t + 1) * d], &mut dk_x, &mut d_w_lin[..d * d]);
-                add_into(&mut grads, off_k, &d_w_lin[..d * d]);
-                linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wv, &dv[t * d..(t + 1) * d], &mut dv_x, &mut d_w_lin[..d * d]);
-                add_into(&mut grads, off_v, &d_w_lin[..d * d]);
+                let dq_row = &dq[t * d..(t + 1) * d];
+                let dk_row = &dk[t * d..(t + 1) * d];
+                let dv_row = &dv[t * d..(t + 1) * d];
+                if let Some(tc) = lc.tern.as_ref() {
+                    let n1_row = &lc.normed1[t * d..(t + 1) * d];
+                    ternary_accumulate_transpose(d, d, dq_row, &tc.q_wq.codes, tc.q_wq.scale, &mut dq_x);
+                    ternary_weight_grad(d, d, dq_row, n1_row, &mut d_w_lin[..d * d]);
+                    add_into(&mut grads, off_q, &d_w_lin[..d * d]);
+                    ternary_accumulate_transpose(d, d, dk_row, &tc.q_wk.codes, tc.q_wk.scale, &mut dk_x);
+                    ternary_weight_grad(d, d, dk_row, n1_row, &mut d_w_lin[..d * d]);
+                    add_into(&mut grads, off_k, &d_w_lin[..d * d]);
+                    ternary_accumulate_transpose(d, d, dv_row, &tc.q_wv.codes, tc.q_wv.scale, &mut dv_x);
+                    ternary_weight_grad(d, d, dv_row, n1_row, &mut d_w_lin[..d * d]);
+                    add_into(&mut grads, off_v, &d_w_lin[..d * d]);
+                } else {
+                    linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wq, dq_row, &mut dq_x, &mut d_w_lin[..d * d]);
+                    add_into(&mut grads, off_q, &d_w_lin[..d * d]);
+                    linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wk, dk_row, &mut dk_x, &mut d_w_lin[..d * d]);
+                    add_into(&mut grads, off_k, &d_w_lin[..d * d]);
+                    linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wv, dv_row, &mut dv_x, &mut d_w_lin[..d * d]);
+                    add_into(&mut grads, off_v, &d_w_lin[..d * d]);
+                }
                 // d_normed1 = (d_q + d_k) + d_v, q/k/v order — fixed
                 for e in 0..d {
                     d_normed_row[e] = (dq_x[e] + dk_x[e]) + dv_x[e];
@@ -697,7 +895,12 @@ mod tests {
             d_ff: 64,
             max_seq: 64,
             seed: 0xA11CE,
+            ternary: false,
         }
+    }
+
+    fn tern_config() -> TinyConfig {
+        TinyConfig { ternary: true, ..tiny_config() }
     }
 
     fn tiny_tokens(seed: u64, len: usize, vocab: u32) -> Vec<u32> {
@@ -754,7 +957,7 @@ mod tests {
     #[test]
     fn config_validation_panics() {
         let result = std::panic::catch_unwind(|| {
-            TinyModel::new(TinyConfig { vocab: 16, d_model: 30, n_heads: 4, n_layers: 1, d_ff: 4, max_seq: 8, seed: 1 })
+            TinyModel::new(TinyConfig { vocab: 16, d_model: 30, n_heads: 4, n_layers: 1, d_ff: 4, max_seq: 8, seed: 1, ternary: false })
         });
         assert!(result.is_err());
     }
@@ -940,5 +1143,239 @@ mod tests {
         let short = vec![0.0f32; model.params.param_count() - 1];
         let result = std::panic::catch_unwind(move || TinyModel::from_params(tiny_config(), short));
         assert!(result.is_err());
+    }
+
+    // ------------------------------------------------------------------
+    // The ternary weight path (BitNet b1.58 QAT — the #2 rung-1 loop).
+    // The f32 gates above run the DEFAULT path: their existing pinned
+    // bits (the train.rs smoke trajectory, the dashi-exp replays) are
+    // the f32-unchanged gate. The gates here pin the TERNARY path.
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn ternary_manifest_and_param_count() {
+        let f32m = TinyModel::new(tiny_config());
+        let tern = TinyModel::new(tern_config());
+        // the two sub-norm gains per layer are the only manifest delta
+        let d = tiny_config().d_model;
+        let f = tiny_config().d_ff;
+        let n = tiny_config().n_layers;
+        assert_eq!(tern.params.param_count(), f32m.params.param_count() + n * (d + f));
+        for name in ["l0.attn_sub_norm", "l1.attn_sub_norm", "l0.ffn_sub_norm", "l1.ffn_sub_norm"] {
+            assert_eq!(tern.params.view(name).len(), if name.contains("ffn_sub") { f } else { d });
+        }
+        // the f32 manifest carries no sub-norm entries (names, not
+        // lookups — index_of panics on absence, which is the f32 path's
+        // behavior for these names)
+        let f32_names: Vec<&str> = f32m.params.manifest().iter().map(|e| e.name.as_str()).collect();
+        assert!(!f32_names.iter().any(|&n| n.ends_with("sub_norm")));
+        assert!(tern.params.manifest().iter().any(|e| e.name == "l0.attn_sub_norm"));
+        // the ternary model resolves the f32 names too — same weights,
+        // same order, with the sub-norms interleaved
+        assert_eq!(tern.params.view("l0.wq").len(), d * d);
+        assert_eq!(tern.params.view("lm_head").len(), 16 * d);
+    }
+
+    #[test]
+    fn ternary_forward_finite_and_backward_deterministic() {
+        let model = TinyModel::new(tern_config());
+        let tokens = tiny_tokens(1, 16, 16);
+        let logits = model.forward(&tokens);
+        assert_eq!(logits.len(), 16 * 16);
+        assert!(logits.iter().all(|x| x.is_finite()));
+        assert_eq!(model.forward(&tokens), model.forward(&tokens));
+        assert_eq!(model.backward(&tokens, 1.0), model.backward(&tokens, 1.0));
+    }
+
+    /// The quantized weight path is a pure function of the latents: the
+    /// same params produce the same codes, so loss + gradients are
+    /// bit-stable across calls (the codes-caching discipline pinned at
+    /// the loss level — the backward consumes exactly the forward's
+    /// codes, never a re-quantization).
+    #[test]
+    fn ternary_loss_and_backward_bit_stable_across_calls() {
+        let model = TinyModel::new(tern_config());
+        let tokens = tiny_tokens(0x57AB, 10, 16);
+        let (la, ga) = model.loss_and_backward(&tokens, 1.0);
+        let (lb, gb) = model.loss_and_backward(&tokens, 1.0);
+        assert_eq!(la.to_bits(), lb.to_bits());
+        for (a, b) in ga.iter().zip(&gb) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+    }
+
+    #[test]
+    fn ternary_backward_gradient_magnitudes_nonzero_across_param_types() {
+        let model = TinyModel::new(tern_config());
+        let tokens = tiny_tokens(7, 12, 16);
+        let grads = model.backward(&tokens, 1.0);
+        for name in [
+            "tok_emb",
+            "l0.attn_norm",
+            "l0.wq",
+            "l0.attn_sub_norm",
+            "l0.wo",
+            "l0.ffn_norm",
+            "l0.w_gate",
+            "l0.ffn_sub_norm",
+            "l0.w_down",
+            "l1.wv",
+            "final_norm",
+            "lm_head",
+        ] {
+            let off = model.params.offset_of(name);
+            let len = model.params.view(name).len();
+            let g = &grads[off..off + len];
+            assert!(g.iter().any(|x| x.abs() > 0.0), "{name} got all-zero gradient");
+            assert!(g.iter().all(|x| x.is_finite()), "{name} has non-finite gradient");
+        }
+        assert!(grads.iter().all(|x| x.is_finite()));
+    }
+
+    /// End-to-end wiring check for the ternary path: central finite
+    /// differences of the FULL loss (f32, h = 1e-2) against the
+    /// hand-written backward, at 13 parameter indices across every
+    /// NON-latent block type — including both BitNet sub-norm gains.
+    ///
+    /// The seven latent ternary weights are deliberately NOT probed:
+    /// the quantizer is locally constant, so the true FD there is ~0
+    /// while the STE gradient is deliberately different (the surrogate,
+    /// not the derivative — the TinyMLM precedent). Probing the
+    /// non-latent parameters fully pins the wiring AROUND the codes
+    /// (every adjoint reaching them flows through the quantized
+    /// weights, held fixed under these probes).
+    #[test]
+    fn ternary_end_to_end_gradient_check_f32_central_fd_non_latent() {
+        let model = TinyModel::new(tern_config());
+        let tokens = tiny_tokens(0xFD, 12, 16);
+        let grads = model.backward(&tokens, 1.0);
+        let h = 1e-2f32;
+
+        let probes: Vec<(String, usize)> = vec![
+            ("tok_emb".to_string(), 0),
+            ("tok_emb".to_string(), 16 * 32 - 1),
+            ("tok_emb".to_string(), 5),
+            ("l0.attn_norm".to_string(), 3),
+            ("l0.attn_sub_norm".to_string(), 5),
+            ("l1.attn_sub_norm".to_string(), 7),
+            ("l0.ffn_norm".to_string(), 1),
+            ("l0.ffn_sub_norm".to_string(), 9),
+            ("l1.ffn_sub_norm".to_string(), 11),
+            ("final_norm".to_string(), 2),
+            ("lm_head".to_string(), 42),
+            ("lm_head".to_string(), 16 * 32 - 1),
+        ];
+        assert_eq!(probes.len(), 12);
+
+        let mut worst_rel = 0.0f32;
+        for (name, elem) in &probes {
+            let idx = model.params.offset_of(name) + elem;
+            let mut plus = model.clone();
+            plus.params.data_mut()[idx] += h;
+            let lp = plus.loss(&tokens);
+            let mut minus = model.clone();
+            minus.params.data_mut()[idx] -= h;
+            let lm = minus.loss(&tokens);
+            let fd = (lp - lm) / (2.0 * h);
+            let g = grads[idx];
+            let err = (fd - g).abs();
+            let rel = err / (1.0 + g.abs());
+            worst_rel = worst_rel.max(rel);
+            println!("{name}[{elem}]: fd={fd:.6} g={g:.6} rel={rel:.5}");
+            assert!(
+                err <= 5e-2 * (1.0 + g.abs()) + 5e-4,
+                "{name}[{elem}]: fd={fd} g={g} err={err}"
+            );
+        }
+        println!("ternary worst relative error: {worst_rel:.5}");
+    }
+
+    /// The QAT smoke: 100 AdamW steps on a repeating 16-token pattern —
+    /// the latents must train THROUGH the ternary bottleneck.
+    #[test]
+    fn ternary_training_smoke_loss_drops() {
+        use dashi_opt::AdamW;
+        use dashi_train::{dp_step, LocalCombine};
+
+        let mut rng = SplitMix64::new(0x5EED_2);
+        let pattern: Vec<u32> = (0..16).map(|_| (rng.next_u64() % 16) as u32).collect();
+        let mut model = TinyModel::new(tern_config());
+        let mut opt = AdamW::new(model.params.param_count(), 1e-2, 0.9, 0.999, 1e-8, 0.0);
+        let mut combine = LocalCombine;
+        let mut losses = Vec::new();
+        for _ in 0..100 {
+            let (loss, mut grads) = model.loss_and_backward(&pattern, 1.0);
+            {
+                let mut params = model.params.data_mut();
+                dp_step(&mut params, &mut grads, &mut combine, &mut opt).unwrap();
+            }
+            losses.push(loss);
+        }
+        let first = losses[0];
+        let last = *losses.last().unwrap();
+        println!("ternary smoke: initial {first}, final {last}");
+        assert!(first.is_finite() && last.is_finite());
+        assert!(last < first, "no training: {first} → {last}");
+        assert!(losses.iter().all(|l| l.is_finite()));
+    }
+
+    /// The determinism gate: every step bit-identical across two runs
+    /// (the ternary path's codes are a pure function of the params, so
+    /// the whole trajectory is replayable — same seed, same bits).
+    #[test]
+    fn ternary_training_bit_deterministic_every_step() {
+        use dashi_opt::AdamW;
+        use dashi_train::{dp_step, LocalCombine};
+
+        let run = || {
+            let mut rng = SplitMix64::new(0x5EED_2);
+            let pattern: Vec<u32> = (0..16).map(|_| (rng.next_u64() % 16) as u32).collect();
+            let mut model = TinyModel::new(tern_config());
+            let mut opt = AdamW::new(model.params.param_count(), 1e-2, 0.9, 0.999, 1e-8, 0.0);
+            let mut combine = LocalCombine;
+            let mut losses = Vec::new();
+            let mut param_bits = Vec::new();
+            for _ in 0..50 {
+                let (loss, mut grads) = model.loss_and_backward(&pattern, 1.0);
+                {
+                    let mut params = model.params.data_mut();
+                    dp_step(&mut params, &mut grads, &mut combine, &mut opt).unwrap();
+                }
+                losses.push(loss.to_bits());
+                param_bits.push(model.params.data().iter().map(|x| x.to_bits()).collect::<Vec<u32>>());
+            }
+            (losses, param_bits)
+        };
+        let (la, pa) = run();
+        let (lb, pb) = run();
+        assert_eq!(la, lb);
+        assert_eq!(pa, pb);
+    }
+
+    #[test]
+    fn ternary_from_params_rebuilds_the_model_bit_exactly() {
+        let model = TinyModel::new(tern_config());
+        let tokens = tiny_tokens(0xCE, 9, 16);
+        let rebuilt = TinyModel::from_params(tern_config(), model.params.data().to_vec());
+        assert_eq!(model.forward(&tokens), rebuilt.forward(&tokens));
+        // the f32 manifest cannot swallow a ternary parameter vector
+        let tern_params = model.params.data().to_vec();
+        let result = std::panic::catch_unwind(move || TinyModel::from_params(tiny_config(), tern_params));
+        assert!(result.is_err());
+    }
+
+    /// The capture entry shares the ternary forward/backward: loss and
+    /// gradients bit-identical to the plain loss_and_backward.
+    #[test]
+    fn ternary_capture_entry_matches_loss_and_backward_bit_exactly() {
+        let model = TinyModel::new(tern_config());
+        let tokens = tiny_tokens(0xCA, 10, 16);
+        let (loss_a, grads_a) = model.loss_and_backward(&tokens, 1.0);
+        let (per, loss_b, grads_b) = model.loss_per_position_and_backward(&tokens, 1.0);
+        assert_eq!(loss_a.to_bits(), loss_b.to_bits());
+        assert_eq!(per.len(), tokens.len() - 1);
+        for (a, b) in grads_a.iter().zip(&grads_b) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
     }
 }

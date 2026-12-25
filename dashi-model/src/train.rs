@@ -173,10 +173,17 @@ impl From<ManifestError> for CaptureError {
 }
 
 fn config_line(config: &TinyConfig) -> String {
-    format!(
+    let base = format!(
         "vocab={} d_model={} n_heads={} n_layers={} d_ff={} max_seq={} seed={}",
         config.vocab, config.d_model, config.n_heads, config.n_layers, config.d_ff, config.max_seq, config.seed
-    )
+    );
+    // appended ONLY for the ternary weight path: the default arm's line
+    // is byte-identical to the pre-flag recorded manifests, so their
+    // replay gates keep passing unchanged.
+    match config.ternary {
+        false => base,
+        true => format!("{base} ternary=true"),
+    }
 }
 
 fn train_line(tp: &TrainParams) -> String {
@@ -459,6 +466,7 @@ mod tests {
             d_ff: 64,
             max_seq: 64,
             seed: 0xD5_5EED,
+            ternary: false,
         }
     }
 

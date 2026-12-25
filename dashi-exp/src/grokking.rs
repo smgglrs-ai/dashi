@@ -60,11 +60,15 @@ const GROK_VAL_ACC: f32 = 0.90;
 /// Which model the experiment drives. The default (`Tiny`) keeps every
 /// recorded trajectory's identity byte-for-byte; `TinyMLM` is the
 /// MatMul-free architecture round (arXiv:2406.02528 — MLGRU token mixer +
-/// ternary FFN, QAT with latent weights + STE).
+/// ternary FFN, QAT with latent weights + STE); `TinyTernary` is
+/// TinyModel with the ternary ±1/0 weight path (dashi #2 rung 1: BitNet
+/// b1.58 QAT linears in the SAME grokking transformer — same task,
+/// same recipe, one variable: the weight path).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelKind {
     Tiny,
     TinyMLM,
+    TinyTernary,
 }
 
 impl Default for ModelKind {
@@ -78,7 +82,8 @@ impl ModelKind {
         match s {
             "tiny" => Ok(ModelKind::Tiny),
             "tinymlm" => Ok(ModelKind::TinyMLM),
-            _ => Err(format!("unknown model {s:?} (expected tiny|tinymlm)")),
+            "tiny-ternary" => Ok(ModelKind::TinyTernary),
+            _ => Err(format!("unknown model {s:?} (expected tiny|tinymlm|tiny-ternary)")),
         }
     }
 
@@ -86,6 +91,7 @@ impl ModelKind {
         match self {
             ModelKind::Tiny => "tiny",
             ModelKind::TinyMLM => "tinymlm",
+            ModelKind::TinyTernary => "tiny-ternary",
         }
     }
 }
@@ -213,6 +219,7 @@ impl GrokConfig {
             d_ff: self.d_ff,
             max_seq: 8,
             seed: self.model_seed,
+            ternary: self.model == ModelKind::TinyTernary,
         }
     }
 
@@ -232,6 +239,7 @@ impl GrokConfig {
     pub fn build_model(&self) -> Box<dyn Lm> {
         match self.model {
             ModelKind::Tiny => Box::new(TinyModel::new(self.tiny_config())),
+            ModelKind::TinyTernary => Box::new(TinyModel::new(self.tiny_config())),
             ModelKind::TinyMLM => Box::new(TinyMLM::new(self.tinymlm_config())),
         }
     }
@@ -253,7 +261,9 @@ impl GrokConfig {
             ));
         }
         match self.model {
-            ModelKind::Tiny => Ok(Box::new(TinyModel::from_params(self.tiny_config(), params))),
+            ModelKind::Tiny | ModelKind::TinyTernary => {
+                Ok(Box::new(TinyModel::from_params(self.tiny_config(), params)))
+            }
             ModelKind::TinyMLM => {
                 Ok(Box::new(TinyMLM::from_params(self.tinymlm_config(), params)))
             }
@@ -1196,6 +1206,47 @@ mod tests {
         assert!(r1.records[0].val_acc < 0.5, "init acc {} far above chance", r1.records[0].val_acc);
     }
 
+    /// The ternary weight path through the REAL harness: same task, same
+    /// shape, same recipe as the f32 small task — the one variable is
+    /// `model=tiny-ternary` (the #2 rung-1 arm at smoke scale). Learns,
+    /// bit-deterministic across runs, init at chance.
+    #[test]
+    fn tiny_ternary_learns_small_task_and_is_bit_deterministic() {
+        let mut cfg = small_cfg();
+        cfg.model = ModelKind::TinyTernary;
+        let r1 = run(&cfg, &mut None);
+        let r2 = run(&cfg, &mut None);
+        assert_eq!(r1.records.len(), r2.records.len());
+        for (a, b) in r1.records.iter().zip(&r2.records) {
+            assert_eq!(a.step, b.step);
+            assert_eq!(a.train_loss.to_bits(), b.train_loss.to_bits());
+            assert_eq!(a.train_acc.to_bits(), b.train_acc.to_bits());
+            assert_eq!(a.val_loss.to_bits(), b.val_loss.to_bits());
+            assert_eq!(a.val_acc.to_bits(), b.val_acc.to_bits());
+        }
+        for (a, b) in r1.step_losses.iter().zip(&r2.step_losses) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        assert_eq!(records_csv(&r1.records), records_csv(&r2.records));
+        let first = r1.step_losses.iter().take(5).sum::<f32>() / 5.0;
+        let last = r1.step_losses.iter().rev().take(5).sum::<f32>() / 5.0;
+        assert!(last < first, "no loss decrease: first {first}, last {last}");
+        assert!(r1.step_losses.iter().all(|l| l.is_finite()));
+        assert!(r1.records[0].val_acc < 0.5, "init acc {} far above chance", r1.records[0].val_acc);
+    }
+
+    /// The ternary trajectory is a DIFFERENT experiment from the f32 one
+    /// (anti-vacuity: the weight path must change the trajectory, not
+    /// silently reproduce the f32 line).
+    #[test]
+    fn tiny_ternary_trajectory_differs_from_f32() {
+        let mut tern = small_cfg();
+        tern.model = ModelKind::TinyTernary;
+        let f32r = run(&small_cfg(), &mut None);
+        let ternr = run(&tern, &mut None);
+        assert_ne!(f32r.step_losses[0].to_bits(), ternr.step_losses[0].to_bits());
+    }
+
     /// The default arm's identity is UNTOUCHED: one_line() byte-identical
     /// to the pre-TinyMLM format (the recorded CSVs' config comments — and
     /// therefore their replay gates — must keep matching).
@@ -1207,6 +1258,19 @@ mod tests {
         let mut mlm = cfg.clone();
         mlm.model = ModelKind::TinyMLM;
         assert!(mlm.one_line().ends_with("model=tinymlm"));
+        let mut tern = cfg.clone();
+        tern.model = ModelKind::TinyTernary;
+        assert!(tern.one_line().ends_with("model=tiny-ternary"));
+        // the model kind reaches the TinyConfig the checkpoints embed
+        assert!(tern.tiny_config().ternary);
+        assert!(!cfg.tiny_config().ternary);
+        // and the param vector is a different shape: the ternary manifest
+        // is longer (the two sub-norm gains per layer)
+        assert_ne!(tern.build_model().param_count(), cfg.build_model().param_count());
+        // the kind round-trips through its string (the branch machinery
+        // compares config-line model fields)
+        assert_eq!(ModelKind::parse("tiny-ternary").unwrap(), ModelKind::TinyTernary);
+        assert!(ModelKind::parse("ternary").is_err());
     }
 
     /// Same pin for the schedule round: the default (constant) one_line
