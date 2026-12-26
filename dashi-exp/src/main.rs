@@ -39,6 +39,7 @@ fn main() {
             }
         }
         Some("inspect") => inspect_cmd(&args[2..]),
+        Some("export") => export_cmd(&args[2..]),
         Some("fourier") => fourier_cmd(&args[2..]),
         Some("ablate") => ablate_cmd(&args[2..]),
         Some("svd") => svd_cmd(&args[2..]),
@@ -51,6 +52,7 @@ fn main() {
                  [--checkpoint-every N] [--resume-every N] [--p N] [--d-model N] \
                  [--n-layers N] [--d-ff N] [--model tiny|tinymlm|tiny-ternary] [--tag NAME] \
                  [--resume resume-N.dshk --parent-manifest run.manifest] \
+                 export --checkpoint <step-N.dshk> [--flavor f32|tq2_0] [--out <file.gguf>] \
                  (det-gate defaults to 500 steps; analyze takes a CSV path; inspect takes \
                  --ckpt-dir/--out-dir/--recorded-csv/--replay-csv/--allow-host-mismatch; \
                  fourier takes the inspect-style checkpoint args; ablate/svd take the \
@@ -277,6 +279,69 @@ fn analyze_csv(path: &Path) {
 /// The transition inspection: carry localization, per-layer activation
 /// localization, attention shift over a recorded checkpoint stream — plus
 /// the replay gate when a regenerated chronology is supplied.
+/// The rung-2 exporter: a trained ternary checkpoint → a llama-arch
+/// GGUF tempura serves through its validated forward_quantized path
+/// (see `gguf_export` for the full mapping record). The `f32` flavor
+/// is the stage-1 arch-parity file, `tq2_0` the stage-2 file.
+fn export_cmd(flags: &[String]) {
+    let mut checkpoint: Option<PathBuf> = None;
+    let mut flavor = dashi_exp::gguf_export::ExportFlavor::Tq2_0;
+    let mut out: Option<PathBuf> = None;
+    let mut it = flags.iter().peekable();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--checkpoint" => {
+                checkpoint = it.next().map(PathBuf::from);
+            }
+            "--flavor" => {
+                let val = it.next().map(String::as_str).unwrap_or("");
+                flavor = dashi_exp::gguf_export::ExportFlavor::parse(val).unwrap_or_else(|e| {
+                    eprintln!("export: {e}");
+                    std::process::exit(2);
+                });
+            }
+            "--out" => {
+                out = it.next().map(PathBuf::from);
+            }
+            other => {
+                eprintln!("export: unknown flag {other:?}");
+                std::process::exit(2);
+            }
+        }
+    }
+    let checkpoint = checkpoint.unwrap_or_else(|| {
+        eprintln!("export: --checkpoint <step-N.dshk> is required (a trained ternary model)");
+        std::process::exit(2);
+    });
+    let out = out.unwrap_or_else(|| {
+        let stem = checkpoint.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        PathBuf::from(format!("results/grok-tern-{stem}.gguf"))
+    });
+    let model = match dashi_exp::gguf_export::load_model_from_checkpoint(&checkpoint) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("export: cannot load {}: {e}", checkpoint.display());
+            std::process::exit(2);
+        }
+    };
+    let n_params = model.params.param_count();
+    match dashi_exp::gguf_export::export_gguf(&model, flavor, &out) {
+        Ok(()) => {
+            let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+            println!(
+                "export: {} ({n_params} params, flavor {:?}) -> {} ({size} bytes)",
+                checkpoint.display(),
+                flavor,
+                out.display()
+            );
+        }
+        Err(e) => {
+            eprintln!("export: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn inspect_cmd(flags: &[String]) {
     let mut ckpt_dir = PathBuf::from("results/checkpoints-grok-long");
     let mut out_dir = PathBuf::from("results");

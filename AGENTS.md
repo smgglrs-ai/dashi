@@ -224,6 +224,42 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     --resume + changed flags = the step-N branch;
                     analyze re-runs the signature analyzer on a
                     recorded CSV — the deadline-truncation path);
+                    export (2026-12-26, dashi #2 rung 2 — gguf_export.rs):
+                    a trained ternary checkpoint → a llama-arch GGUF v3
+                    tempura serves through its validated
+                    forward_quantized path with ZERO tempura-side
+                    changes — arch=llama (NOT bitnet: tempura forces
+                    relu² for any bitnet-named arch; llama defaults to
+                    the SiluGate this model trained with),
+                    rope.dimension_count=0 (TinyModel has no positional
+                    encoding; tempura reads the key and rotates nothing
+                    — tempura-LEGAL but llama.cpp-ILLEGAL, its loader
+                    requires n_rot==head_dim — recorded divergence),
+                    the 7 ternary projections as TQ2_0 (the TRAINED
+                    codes in the ggml stride geometry, every block
+                    scale = f16(the per-tensor absmean); REQUIRES
+                    reduction dims ≡ 0 mod 256 — ggml-canonical,
+                    enforced by BOTH tempura's typed path and
+                    llama.cpp; the d=128 arm rides the f32-dequant
+                    loader route, the trit-dot route needs d≥256),
+                    the b1.58 sub-norms under their llama.cpp names
+                    (blk.N.attn_sub_norm/ffn_sub_norm — tempura maps +
+                    applies them at the trained placement), embedding/
+                    lm_head F32; flavors: f32 (dequantized trit·scale
+                    weights — the stage-1 arch-parity file) and tq2_0
+                    (the stage-2 file); the ORACLE is the
+                    feature-gated dashi-oracle bin (serve-oracle →
+                    optional tempura-engine dep, required-features
+                    keeps the default battery light): same probes
+                    through dashi's forward and tempura's
+                    forward_quantized, teacher-forced CE + argmax
+                    agreement (the ppl-over-token-agreement rule) —
+                    stage 1: mean |Δlogit| 1.3e-4, argmax agreement
+                    5663/5663; stage 2 (f32 route): mean |Δlogit|
+                    3.4e-4 (the fp16-scale seam = stage2 − stage1),
+                    argmax agreement 5663/5663 — the served TQ2_0
+                    model is behaviorally identical to the trained
+                    model;
                     fingerprint subcommand prints the host-class
                     fingerprint + host facts; run writes the BOM manifest
                     (<stem>.manifest, atomic, at launch — dataset hash

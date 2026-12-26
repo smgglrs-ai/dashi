@@ -11,6 +11,7 @@
 pub mod branch;
 pub mod fourier;
 pub mod grokking;
+pub mod gguf_export;
 pub mod inspect;
 pub mod svd;
 

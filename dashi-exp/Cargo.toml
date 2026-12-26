@@ -6,12 +6,27 @@ license.workspace = true
 repository.workspace = true
 description = "The first science experiment: grokking on modular arithmetic, fully recorded"
 
+[features]
+# The rung-3 serving oracle: pulls tempura-engine (the sibling checkout —
+# the same layout the tp-ring path dep already requires) so the
+# dashi-oracle bin can drive tempura's validated forward_quantized path
+# against the exported GGUF. Opt-in: the default workspace battery
+# never builds the engine (required-features skips the bin).
+serve-oracle = ["dep:tempura-engine"]
+
 [dependencies]
 dashi-data.workspace = true
 dashi-kernel-api.workspace = true
+dashi-kernels.workspace = true
 dashi-model.workspace = true
 dashi-opt.workspace = true
 dashi-train.workspace = true
+tempura-engine = { path = "../../tempura/engine", optional = true }
+
+[[bin]]
+name = "dashi-oracle"
+path = "src/bin/dashi_oracle.rs"
+required-features = ["serve-oracle"]
 
 [lints.rust]
 # cfg(kani) gates the staged harnesses (inert under cargo build/test);
