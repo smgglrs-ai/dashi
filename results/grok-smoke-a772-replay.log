@@ -1,0 +1,8 @@
+[start] p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=200 eval_every=50 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01
+[host] host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: unknown
+[eval      0] train_loss=4.632486 train_acc=0.0080 val_loss=4.644090 val_acc=0.0120 (+9.9s)
+[eval     50] train_loss=4.588396 train_acc=0.0125 val_loss=4.626987 val_acc=0.0087 (+28.5s)
+[eval    100] train_loss=4.586402 train_acc=0.0135 val_loss=4.610566 val_acc=0.0093 (+28.5s)
+[eval    150] train_loss=4.579608 train_acc=0.0135 val_loss=4.608443 val_acc=0.0073 (+28.5s)
+[eval    200] train_loss=4.569283 train_acc=0.0135 val_loss=4.613905 val_acc=0.0057 (+28.5s)
+[done] wall 0h02m03s

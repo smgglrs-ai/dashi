@@ -1,0 +1,9 @@
+Running as unit: run-p493516-i493517.service
+det-gate: host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: unknown
+det-gate: 2 x 300 steps in 272.3s
+det-gate: PASS (300 step losses + 3 eval records bit-identical, CSV equal)
+Finished with result: success
+Main processes terminated with: code=exited, status=0/SUCCESS
+Service runtime: 4min 32.431s
+CPU time consumed: 4min 32.313s
+Memory peak: 24.7M (swap: 0B)

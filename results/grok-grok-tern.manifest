@@ -1,0 +1,12 @@
+dashi-manifest: 1
+tag: grok-grok-tern
+resume_from: -
+fingerprint: 0x4558c3d239152736
+host_arch: aarch64
+host_uname_m: aarch64
+host_glibc: ldd (GNU libc) 2.39
+host_rustc: unavailable
+kind: grok
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=60000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary
+dataset_hash: 0xa826354313de0905
+config_hash: 0xfc3b0ef99c6258a9
