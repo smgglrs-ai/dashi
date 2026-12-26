@@ -1,0 +1,159 @@
+[start] p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=25000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.003 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.001 model=tiny-ternary
+[host] host: gx10-9b99.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: unknown
+[eval      0] train_loss=4.648323 train_acc=0.0080 val_loss=4.642999 val_acc=0.0097 (+16.2s)
+[eval    250] train_loss=4.575311 train_acc=0.0145 val_loss=4.602070 val_acc=0.0090 (+89.4s)
+[checkpoint    500] results/grok-tern-lr3e3-store/run-2416795373/step-500.dshk
+[eval    500] train_loss=4.564923 train_acc=0.0105 val_loss=4.619702 val_acc=0.0097 (+89.5s)
+[eval    750] train_loss=4.549368 train_acc=0.0165 val_loss=4.663610 val_acc=0.0083 (+89.4s)
+[checkpoint   1000] results/grok-tern-lr3e3-store/run-2416795373/step-1000.dshk
+[eval   1000] train_loss=4.472356 train_acc=0.0300 val_loss=4.713646 val_acc=0.0093 (+89.5s)
+[eval   1250] train_loss=4.279068 train_acc=0.0720 val_loss=4.830173 val_acc=0.0137 (+89.4s)
+[checkpoint   1500] results/grok-tern-lr3e3-store/run-2416795373/step-1500.dshk
+[eval   1500] train_loss=3.589819 train_acc=0.2250 val_loss=5.056789 val_acc=0.0513 (+89.5s)
+[eval   1750] train_loss=2.189209 train_acc=0.5095 val_loss=5.260549 val_acc=0.1470 (+89.4s)
+[checkpoint   2000] results/grok-tern-lr3e3-store/run-2416795373/step-2000.dshk
+[eval   2000] train_loss=1.106741 train_acc=0.7290 val_loss=5.488934 val_acc=0.2600 (+89.4s)
+[eval   2250] train_loss=0.570692 train_acc=0.8635 val_loss=5.651861 val_acc=0.3383 (+89.5s)
+[checkpoint   2500] results/grok-tern-lr3e3-store/run-2416795373/step-2500.dshk
+[eval   2500] train_loss=0.345784 train_acc=0.9210 val_loss=6.067036 val_acc=0.3640 (+89.7s)
+[eval   2750] train_loss=0.195717 train_acc=0.9520 val_loss=6.346223 val_acc=0.3827 (+89.6s)
+[checkpoint   3000] results/grok-tern-lr3e3-store/run-2416795373/step-3000.dshk
+[eval   3000] train_loss=0.149788 train_acc=0.9660 val_loss=6.458282 val_acc=0.3960 (+89.4s)
+[eval   3250] train_loss=0.174139 train_acc=0.9565 val_loss=6.616085 val_acc=0.3887 (+89.5s)
+[checkpoint   3500] results/grok-tern-lr3e3-store/run-2416795373/step-3500.dshk
+[eval   3500] train_loss=0.133391 train_acc=0.9680 val_loss=6.733557 val_acc=0.3933 (+89.5s)
+[eval   3750] train_loss=0.141131 train_acc=0.9635 val_loss=6.928337 val_acc=0.3890 (+89.5s)
+[checkpoint   4000] results/grok-tern-lr3e3-store/run-2416795373/step-4000.dshk
+[eval   4000] train_loss=0.114693 train_acc=0.9715 val_loss=6.923648 val_acc=0.3983 (+89.5s)
+[eval   4250] train_loss=0.142089 train_acc=0.9615 val_loss=7.033591 val_acc=0.3920 (+89.5s)
+[checkpoint   4500] results/grok-tern-lr3e3-store/run-2416795373/step-4500.dshk
+[eval   4500] train_loss=0.129798 train_acc=0.9650 val_loss=7.038640 val_acc=0.3987 (+89.6s)
+[eval   4750] train_loss=0.091795 train_acc=0.9770 val_loss=7.142895 val_acc=0.3970 (+89.7s)
+[checkpoint   5000] results/grok-tern-lr3e3-store/run-2416795373/step-5000.dshk
+[resume-ckpt   5000] results/grok-tern-lr3e3-store/run-2416795373/resume-5000.dshk
+[eval   5000] train_loss=0.117827 train_acc=0.9670 val_loss=7.045493 val_acc=0.3983 (+89.4s)
+[eval   5250] train_loss=0.118284 train_acc=0.9680 val_loss=7.211705 val_acc=0.3927 (+89.4s)
+[checkpoint   5500] results/grok-tern-lr3e3-store/run-2416795373/step-5500.dshk
+[eval   5500] train_loss=0.058459 train_acc=0.9850 val_loss=7.320973 val_acc=0.4003 (+89.4s)
+[eval   5750] train_loss=0.106121 train_acc=0.9740 val_loss=7.308981 val_acc=0.3967 (+89.4s)
+[checkpoint   6000] results/grok-tern-lr3e3-store/run-2416795373/step-6000.dshk
+[eval   6000] train_loss=0.083925 train_acc=0.9810 val_loss=7.384978 val_acc=0.4010 (+89.4s)
+[eval   6250] train_loss=0.056181 train_acc=0.9850 val_loss=7.426165 val_acc=0.4030 (+89.4s)
+[checkpoint   6500] results/grok-tern-lr3e3-store/run-2416795373/step-6500.dshk
+[eval   6500] train_loss=0.067127 train_acc=0.9875 val_loss=7.359405 val_acc=0.4070 (+89.4s)
+[eval   6750] train_loss=0.064255 train_acc=0.9835 val_loss=7.382134 val_acc=0.4003 (+89.4s)
+[checkpoint   7000] results/grok-tern-lr3e3-store/run-2416795373/step-7000.dshk
+[eval   7000] train_loss=0.055668 train_acc=0.9860 val_loss=7.419238 val_acc=0.4063 (+89.4s)
+[eval   7250] train_loss=0.035171 train_acc=0.9920 val_loss=7.420431 val_acc=0.4063 (+89.8s)
+[checkpoint   7500] results/grok-tern-lr3e3-store/run-2416795373/step-7500.dshk
+[eval   7500] train_loss=0.075332 train_acc=0.9780 val_loss=7.741063 val_acc=0.4023 (+89.8s)
+[eval   7750] train_loss=0.092553 train_acc=0.9730 val_loss=7.520679 val_acc=0.3987 (+89.8s)
+[checkpoint   8000] results/grok-tern-lr3e3-store/run-2416795373/step-8000.dshk
+[eval   8000] train_loss=0.024387 train_acc=0.9925 val_loss=7.520260 val_acc=0.4110 (+89.5s)
+[eval   8250] train_loss=0.017939 train_acc=0.9960 val_loss=7.577958 val_acc=0.4120 (+89.4s)
+[checkpoint   8500] results/grok-tern-lr3e3-store/run-2416795373/step-8500.dshk
+[eval   8500] train_loss=0.038472 train_acc=0.9905 val_loss=7.605036 val_acc=0.4063 (+89.9s)
+[eval   8750] train_loss=0.197823 train_acc=0.9500 val_loss=7.688622 val_acc=0.3860 (+89.8s)
+[checkpoint   9000] results/grok-tern-lr3e3-store/run-2416795373/step-9000.dshk
+[eval   9000] train_loss=0.093057 train_acc=0.9740 val_loss=7.752898 val_acc=0.3980 (+89.8s)
+[eval   9250] train_loss=0.067124 train_acc=0.9860 val_loss=7.557352 val_acc=0.4043 (+89.9s)
+[checkpoint   9500] results/grok-tern-lr3e3-store/run-2416795373/step-9500.dshk
+[eval   9500] train_loss=0.029250 train_acc=0.9930 val_loss=7.695859 val_acc=0.4083 (+89.4s)
+[eval   9750] train_loss=0.054202 train_acc=0.9880 val_loss=7.696145 val_acc=0.4080 (+89.4s)
+[checkpoint  10000] results/grok-tern-lr3e3-store/run-2416795373/step-10000.dshk
+[resume-ckpt  10000] results/grok-tern-lr3e3-store/run-2416795373/resume-10000.dshk
+[eval  10000] train_loss=0.021188 train_acc=0.9955 val_loss=7.636308 val_acc=0.4110 (+89.4s)
+[eval  10250] train_loss=0.068457 train_acc=0.9830 val_loss=7.746787 val_acc=0.4043 (+89.8s)
+[checkpoint  10500] results/grok-tern-lr3e3-store/run-2416795373/step-10500.dshk
+[eval  10500] train_loss=0.029983 train_acc=0.9920 val_loss=7.828822 val_acc=0.4067 (+89.8s)
+[eval  10750] train_loss=0.010865 train_acc=0.9980 val_loss=7.802610 val_acc=0.4120 (+89.6s)
+[checkpoint  11000] results/grok-tern-lr3e3-store/run-2416795373/step-11000.dshk
+[eval  11000] train_loss=0.087541 train_acc=0.9820 val_loss=7.611248 val_acc=0.4040 (+89.4s)
+[eval  11250] train_loss=0.098841 train_acc=0.9720 val_loss=7.754053 val_acc=0.4030 (+89.5s)
+[checkpoint  11500] results/grok-tern-lr3e3-store/run-2416795373/step-11500.dshk
+[eval  11500] train_loss=0.056139 train_acc=0.9885 val_loss=7.655043 val_acc=0.4087 (+89.4s)
+[eval  11750] train_loss=0.014869 train_acc=0.9960 val_loss=8.013511 val_acc=0.4110 (+89.5s)
+[checkpoint  12000] results/grok-tern-lr3e3-store/run-2416795373/step-12000.dshk
+[eval  12000] train_loss=0.024518 train_acc=0.9950 val_loss=7.643932 val_acc=0.4100 (+89.4s)
+[eval  12250] train_loss=0.063114 train_acc=0.9860 val_loss=7.801524 val_acc=0.4033 (+89.5s)
+[checkpoint  12500] results/grok-tern-lr3e3-store/run-2416795373/step-12500.dshk
+[eval  12500] train_loss=0.086536 train_acc=0.9800 val_loss=7.954484 val_acc=0.4033 (+89.5s)
+[eval  12750] train_loss=0.035450 train_acc=0.9895 val_loss=8.048823 val_acc=0.4073 (+89.8s)
+[checkpoint  13000] results/grok-tern-lr3e3-store/run-2416795373/step-13000.dshk
+[eval  13000] train_loss=0.015932 train_acc=0.9975 val_loss=7.941466 val_acc=0.4100 (+89.8s)
+[eval  13250] train_loss=0.033165 train_acc=0.9920 val_loss=7.957766 val_acc=0.4080 (+89.7s)
+[checkpoint  13500] results/grok-tern-lr3e3-store/run-2416795373/step-13500.dshk
+[eval  13500] train_loss=0.059040 train_acc=0.9865 val_loss=8.008599 val_acc=0.4057 (+89.5s)
+[eval  13750] train_loss=0.031298 train_acc=0.9935 val_loss=8.035152 val_acc=0.4087 (+89.4s)
+[checkpoint  14000] results/grok-tern-lr3e3-store/run-2416795373/step-14000.dshk
+[eval  14000] train_loss=0.032268 train_acc=0.9915 val_loss=8.069179 val_acc=0.4060 (+89.5s)
+[eval  14250] train_loss=0.051336 train_acc=0.9870 val_loss=8.066126 val_acc=0.4027 (+89.4s)
+[checkpoint  14500] results/grok-tern-lr3e3-store/run-2416795373/step-14500.dshk
+[eval  14500] train_loss=0.047966 train_acc=0.9880 val_loss=7.993789 val_acc=0.4080 (+89.6s)
+[eval  14750] train_loss=0.029713 train_acc=0.9955 val_loss=8.038515 val_acc=0.4077 (+89.8s)
+[checkpoint  15000] results/grok-tern-lr3e3-store/run-2416795373/step-15000.dshk
+[resume-ckpt  15000] results/grok-tern-lr3e3-store/run-2416795373/resume-15000.dshk
+[eval  15000] train_loss=0.006979 train_acc=0.9990 val_loss=8.119555 val_acc=0.4127 (+89.7s)
+[eval  15250] train_loss=0.011108 train_acc=0.9980 val_loss=8.070192 val_acc=0.4100 (+89.4s)
+[checkpoint  15500] results/grok-tern-lr3e3-store/run-2416795373/step-15500.dshk
+[eval  15500] train_loss=0.046733 train_acc=0.9865 val_loss=8.074614 val_acc=0.4050 (+89.4s)
+[eval  15750] train_loss=0.162511 train_acc=0.9595 val_loss=8.126302 val_acc=0.3890 (+89.4s)
+[checkpoint  16000] results/grok-tern-lr3e3-store/run-2416795373/step-16000.dshk
+[eval  16000] train_loss=0.020707 train_acc=0.9960 val_loss=8.216110 val_acc=0.4120 (+89.4s)
+[eval  16250] train_loss=0.006832 train_acc=0.9985 val_loss=8.180626 val_acc=0.4127 (+89.5s)
+[checkpoint  16500] results/grok-tern-lr3e3-store/run-2416795373/step-16500.dshk
+[eval  16500] train_loss=0.011954 train_acc=0.9970 val_loss=8.100581 val_acc=0.4130 (+89.4s)
+[eval  16750] train_loss=0.006284 train_acc=0.9990 val_loss=8.087992 val_acc=0.4120 (+89.4s)
+[checkpoint  17000] results/grok-tern-lr3e3-store/run-2416795373/step-17000.dshk
+[eval  17000] train_loss=0.005337 train_acc=0.9990 val_loss=7.970983 val_acc=0.4120 (+89.8s)
+[eval  17250] train_loss=0.009067 train_acc=0.9990 val_loss=7.885803 val_acc=0.4140 (+89.4s)
+[checkpoint  17500] results/grok-tern-lr3e3-store/run-2416795373/step-17500.dshk
+[eval  17500] train_loss=0.054188 train_acc=0.9860 val_loss=7.844796 val_acc=0.4063 (+89.4s)
+[eval  17750] train_loss=0.143738 train_acc=0.9615 val_loss=8.066505 val_acc=0.3940 (+89.4s)
+[checkpoint  18000] results/grok-tern-lr3e3-store/run-2416795373/step-18000.dshk
+[eval  18000] train_loss=0.023796 train_acc=0.9950 val_loss=8.126863 val_acc=0.4123 (+89.4s)
+[eval  18250] train_loss=0.008304 train_acc=0.9995 val_loss=8.184193 val_acc=0.4130 (+89.5s)
+[checkpoint  18500] results/grok-tern-lr3e3-store/run-2416795373/step-18500.dshk
+[eval  18500] train_loss=0.008570 train_acc=0.9980 val_loss=8.250226 val_acc=0.4130 (+89.5s)
+[eval  18750] train_loss=0.013459 train_acc=0.9985 val_loss=8.161561 val_acc=0.4140 (+89.5s)
+[checkpoint  19000] results/grok-tern-lr3e3-store/run-2416795373/step-19000.dshk
+[eval  19000] train_loss=0.068953 train_acc=0.9795 val_loss=8.152367 val_acc=0.4033 (+89.4s)
+[eval  19250] train_loss=0.045649 train_acc=0.9865 val_loss=8.273007 val_acc=0.4063 (+89.4s)
+[checkpoint  19500] results/grok-tern-lr3e3-store/run-2416795373/step-19500.dshk
+[eval  19500] train_loss=0.014553 train_acc=0.9975 val_loss=8.271875 val_acc=0.4103 (+89.4s)
+[eval  19750] train_loss=0.011308 train_acc=0.9980 val_loss=8.079275 val_acc=0.4130 (+89.4s)
+[checkpoint  20000] results/grok-tern-lr3e3-store/run-2416795373/step-20000.dshk
+[resume-ckpt  20000] results/grok-tern-lr3e3-store/run-2416795373/resume-20000.dshk
+[eval  20000] train_loss=0.007311 train_acc=0.9980 val_loss=8.278758 val_acc=0.4127 (+89.4s)
+[eval  20250] train_loss=0.002847 train_acc=1.0000 val_loss=8.016975 val_acc=0.4123 (+89.4s)
+[checkpoint  20500] results/grok-tern-lr3e3-store/run-2416795373/step-20500.dshk
+[eval  20500] train_loss=0.054886 train_acc=0.9845 val_loss=8.118111 val_acc=0.4020 (+89.4s)
+[eval  20750] train_loss=0.085160 train_acc=0.9780 val_loss=8.143034 val_acc=0.4033 (+89.4s)
+[checkpoint  21000] results/grok-tern-lr3e3-store/run-2416795373/step-21000.dshk
+[eval  21000] train_loss=0.041091 train_acc=0.9930 val_loss=8.226194 val_acc=0.4103 (+89.4s)
+[eval  21250] train_loss=0.016323 train_acc=0.9960 val_loss=8.069757 val_acc=0.4110 (+89.4s)
+[checkpoint  21500] results/grok-tern-lr3e3-store/run-2416795373/step-21500.dshk
+[eval  21500] train_loss=0.033641 train_acc=0.9925 val_loss=8.169157 val_acc=0.4107 (+89.4s)
+[eval  21750] train_loss=0.006596 train_acc=0.9990 val_loss=8.225409 val_acc=0.4120 (+89.4s)
+[checkpoint  22000] results/grok-tern-lr3e3-store/run-2416795373/step-22000.dshk
+[eval  22000] train_loss=0.002058 train_acc=1.0000 val_loss=8.300198 val_acc=0.4117 (+89.4s)
+[eval  22250] train_loss=0.022534 train_acc=0.9960 val_loss=8.188593 val_acc=0.4103 (+89.4s)
+[checkpoint  22500] results/grok-tern-lr3e3-store/run-2416795373/step-22500.dshk
+[eval  22500] train_loss=0.057453 train_acc=0.9820 val_loss=8.374508 val_acc=0.4007 (+89.4s)
+[eval  22750] train_loss=0.051870 train_acc=0.9875 val_loss=8.218559 val_acc=0.4057 (+89.4s)
+[checkpoint  23000] results/grok-tern-lr3e3-store/run-2416795373/step-23000.dshk
+[eval  23000] train_loss=0.006756 train_acc=0.9995 val_loss=8.304947 val_acc=0.4123 (+89.4s)
+[eval  23250] train_loss=0.036885 train_acc=0.9875 val_loss=8.261987 val_acc=0.4087 (+89.4s)
+[checkpoint  23500] results/grok-tern-lr3e3-store/run-2416795373/step-23500.dshk
+[eval  23500] train_loss=0.049159 train_acc=0.9890 val_loss=8.379506 val_acc=0.4063 (+89.4s)
+[eval  23750] train_loss=0.011715 train_acc=0.9960 val_loss=8.311664 val_acc=0.4117 (+89.4s)
+[checkpoint  24000] results/grok-tern-lr3e3-store/run-2416795373/step-24000.dshk
+[eval  24000] train_loss=0.002273 train_acc=1.0000 val_loss=8.344067 val_acc=0.4113 (+89.4s)
+[eval  24250] train_loss=0.003772 train_acc=1.0000 val_loss=8.243439 val_acc=0.4107 (+89.5s)
+[checkpoint  24500] results/grok-tern-lr3e3-store/run-2416795373/step-24500.dshk
+[eval  24500] train_loss=0.003645 train_acc=1.0000 val_loss=8.253748 val_acc=0.4120 (+89.4s)
+[eval  24750] train_loss=0.108131 train_acc=0.9770 val_loss=8.234852 val_acc=0.3987 (+89.5s)
+[checkpoint  25000] results/grok-tern-lr3e3-store/run-2416795373/step-25000.dshk
+[resume-ckpt  25000] results/grok-tern-lr3e3-store/run-2416795373/resume-25000.dshk
+[eval  25000] train_loss=0.015528 train_acc=0.9950 val_loss=8.287341 val_acc=0.4110 (+89.4s)
+[done] wall 2h29m26s

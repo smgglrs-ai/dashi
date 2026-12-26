@@ -34,7 +34,12 @@ is invisible to the forward, the effective weight is 0.83× f32's at matched
 steps, the precursor CE descends 4× faster, and BOTH plateaus ignite at CE
 1.7–1.9 — the trigger is CE-thresholded, the noise changes the schedule not
 the circuit); the wd/lr bracket at the new mark (wd 0.01/0 + lr 3e-4/3e-3,
-4 arms on gx10-9b99, det-gate-green, IN FLIGHT). Before this: tinyternary
+4 arms on gx10-9b99, det-gate-green) — **ALL FOUR RUNGS FAIL to
+transition ≤25k**: without wd 0.1 the latent ball explodes (2.5–6×) and
+the absmean grid coarsens with it — **the noise AMPLIFIES the wd-driven
+mechanism, it does not REPLACE it; wd 0.1 is load-bearing at the ternary's
+own mark and the 90k-probe negative generalizes** (the early transition is
+a narrow basin around wd 0.1, lr 1e-3). Before this: tinyternary
 rungs 2-3, dashi #2 — **THE LOOP
 IS CLOSED AT THIS SHAPE: trains → exports → serves → oracle-gated**.
 Rung 1: the ternary TinyModel groks at 15,000 steps (2.8× earlier than
@@ -188,16 +193,36 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     capacity mask, capped memorization, 4× precursor, CE-thresholded
     ignition, same circuit target. Predicts the wd rungs should NOT
     abolish the early transition; lr should scale the precursor.
-  - **The wd/lr bracket (item 3) IN FLIGHT on gx10-9b99** (lease held;
-    9b99 = 4th bit-class fingerprint point 0x4558c3d239152736 +
-    grok-smoke replay byte-identical): tern-wd001 (the 90k-probe
-    question re-asked at 15k), tern-wd0 (is explicit wd needed at
-    all?), tern-lr3e4, tern-lr3e3 — each det-gate 2×300 PASS first
-    (fail-closed abort), then 25k steps deadline-capped 3h/arm,
-    single-threaded, Nice=15, MemoryMax=4G, transient unit
-    dashi-bracket (RuntimeMaxSec 13h), PID-recorded active poller.
-    Artifacts land as results/grok-tern-{wd001,wd0,lr3e4,lr3e3}.* +
-    detgate-tern-*.txt + bracket-driver.sh.
+  - **The wd/lr bracket (item 3) COMPLETE on gx10-9b99** (9b99 = the
+    4th bit-class fingerprint point 0x4558c3d239152736 + grok-smoke
+    replay byte-identical): 4 arms × 25k steps, each det-gated 2×300
+    PASS bit-identical at its own arm config before running
+    (fail-closed abort), single-threaded, Nice=15, MemoryMax=4G,
+    per-arm 3h deadline (none truncated; every arm rc=0 in ~2h29m).
+    **NONE of the four rungs transitioned ≤25k** — wd 0.01 (val 42.7%,
+    CE 4.03), wd 0 (42.5%, 4.83), lr 3e-4 (41.9%, 4.15), lr 3e-3
+    (41.1%, **8.29 — the overconfident-memorizer class, the TinyMLM
+    90k-probe signature at 8.67**). The baseline's hallmark precursor
+    descent (−2.23e-4 nats/step) is ABSENT in every rung (flat or
+    rising CE). The wnorm cross-check on the arms' stores shows WHY:
+    without wd 0.1 the latent ball grows UNBOUNDED (248/296/607 vs the
+    baseline's 99.6 — lr 3e-3 outpaces the decay 6×) and the absmean
+    grid coarsens with it (γ 0.090 → 0.171 → 0.424); the effective
+    weight doubles at the wd rungs (97–111 vs 49.5). The lr-3e-4 rung
+    is the clean control: effective weight MATCHES the baseline (48.0
+    vs 49.5) — it fails on RATE (wd pressure = lr·wd, 3.3× slower), a
+    bounded negative (resume-25000 points preserved). **The final
+    sharpening of the one-variable read: the quantization noise
+    AMPLIFIES the wd-driven grokking mechanism (2.8× earlier), it does
+    not REPLACE it — wd 0.1 is load-bearing at the ternary's own
+    transition point; the 90k-probe negative GENERALIZES to the new
+    mark (no wd schedule search needed here either). The transition is
+    a narrow-basin phenomenon around (wd 0.1, lr 1e-3): ±10× wd or ±3×
+    lr both break it in-window.** results/bracket-analysis.md is the
+    full record; artifacts results/grok-tern-{wd001,wd0,lr3e4,lr3e3}.*
+    + detgate-tern-*.txt + bracket-driver.{sh,log} +
+    bracket-*-wnorm-*.csv; the node stores deleted (disk-tight host),
+    continuation points at results/checkpoints-bracket-*/resume-25000.dshk.
 - **TINY-TERNARY (feat/tinyternary, 2026-12-25, dashi #2 rung 1): THE
   TERNARY ±1/0 LINEARS LANDED IN TINYMODEL — BitNet b1.58 QAT behind a
   config gate, the f32 default bit-identical.** The owner-GO'd fallback

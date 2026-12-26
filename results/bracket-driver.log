@@ -1,0 +1,13 @@
+[2026-12-26 08:38:52] det-gate tern-wd001 (wd=0.01 lr=0.001) starting
+[2026-12-26 08:43:24] det-gate tern-wd001 PASS; run starting
+[2026-12-26 11:12:57] run tern-wd001 exited rc=0 (124 = deadline truncation, partials on disk)
+[2026-12-26 11:12:57] det-gate tern-wd0 (wd=0.0 lr=0.001) starting
+[2026-12-26 11:17:29] det-gate tern-wd0 PASS; run starting
+[2026-12-26 13:46:52] run tern-wd0 exited rc=0 (124 = deadline truncation, partials on disk)
+[2026-12-26 13:46:52] det-gate tern-lr3e4 (wd=0.001 lr=0.0003) starting
+[2026-12-26 13:51:24] det-gate tern-lr3e4 PASS; run starting
+[2026-12-26 16:20:41] run tern-lr3e4 exited rc=0 (124 = deadline truncation, partials on disk)
+[2026-12-26 16:20:41] det-gate tern-lr3e3 (wd=0.001 lr=0.003) starting
+[2026-12-26 16:25:13] det-gate tern-lr3e3 PASS; run starting
+[2026-12-26 18:54:40] run tern-lr3e3 exited rc=0 (124 = deadline truncation, partials on disk)
+[2026-12-26 18:54:40] bracket driver COMPLETE

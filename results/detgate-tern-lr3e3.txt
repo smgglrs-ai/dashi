@@ -1,0 +1,3 @@
+det-gate: host: gx10-9b99.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: unknown
+det-gate: 2 x 300 steps in 272.0s
+det-gate: PASS (300 step losses + 3 eval records bit-identical, CSV equal)
