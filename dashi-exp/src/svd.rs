@@ -270,6 +270,27 @@ impl SvdPlan {
             probe_bins: SVD_PROBE_BINS.to_vec(),
         }
     }
+
+    /// The grok-tern l1.ffn trajectory (dashi #3 item 2): the ternary
+    /// arm's own plateau + transition window on the same structural
+    /// anchors (plateau → window at 1000-resolution → post-transition),
+    /// against the committed v3 store.
+    pub fn grok_tern(ckpt_dir: impl Into<PathBuf>) -> Self {
+        let mut cfg = GrokConfig::default();
+        cfg.model = crate::grokking::ModelKind::TinyTernary;
+        cfg.weight_decay = 0.1;
+        cfg.steps = 60_000;
+        SvdPlan {
+            cfg,
+            ckpt_dir: ckpt_dir.into(),
+            steps: vec![6_000, 10_000, 12_500, 13_500, 15_000, 16_000],
+            layer: 1,
+            probe_n: LAYER_PROBE_N,
+            top_k: SVD_TOP_K,
+            dir_ranks: SVD_DIR_RANKS,
+            probe_bins: SVD_PROBE_BINS.to_vec(),
+        }
+    }
 }
 
 pub struct SvdOutput {
@@ -798,6 +819,16 @@ mod tests {
     /// byte-identical outputs (the determinism gate), the schemas hold,
     /// and the loader fails loudly on missing checkpoints, bad layers,
     /// and bad probe bins.
+    #[test]
+    fn grok_tern_plan_pins_the_ternary_window() {
+        let plan = SvdPlan::grok_tern(PathBuf::from("no-such-dir"));
+        assert_eq!(plan.cfg.model, crate::grokking::ModelKind::TinyTernary);
+        assert_eq!(plan.cfg.weight_decay, 0.1);
+        assert_eq!(plan.steps, vec![6_000, 10_000, 12_500, 13_500, 15_000, 16_000]);
+        assert_eq!(plan.layer, 1, "the same l1.ffn site as the f32 round");
+        assert_eq!(plan.probe_bins, SVD_PROBE_BINS.to_vec());
+    }
+
     #[test]
     fn svd_plan_runs_and_is_bit_deterministic() {
         let dir = scratch_dir("plan");

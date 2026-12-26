@@ -644,8 +644,36 @@ fn ablate_cmd(flags: &[String]) {
 /// The l1.ffn SVD/rank trajectory across the transition: weight spectra,
 /// activation-delta rank, top-direction Fourier projections.
 fn svd_cmd(flags: &[String]) {
-    let (ckpt_dir, out_dir, recorded, replay) = parse_stream_flags(flags, "svd");
-    let plan = dashi_exp::svd::SvdPlan::grok_long(&ckpt_dir);
+    // --plan selects the trajectory (grok-long is the recorded default);
+    // the remaining flags go to the shared stream-flag parser
+    let mut plan_name = "grok-long".to_string();
+    let stream_flags: Vec<String> = flags
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            if f == "--plan" {
+                plan_name = flags.get(i + 1).cloned().unwrap_or_else(|| {
+                    eprintln!("missing value for --plan");
+                    std::process::exit(2);
+                });
+                None
+            } else if i > 0 && flags[i - 1] == "--plan" {
+                None
+            } else {
+                Some(f.clone())
+            }
+        })
+        .collect();
+    let (ckpt_dir, out_dir, recorded, replay) = parse_stream_flags(&stream_flags, "svd");
+    let plan = match plan_name.as_str() {
+        "grok-long" => dashi_exp::svd::SvdPlan::grok_long(&ckpt_dir),
+        "grok-tern" => dashi_exp::svd::SvdPlan::grok_tern(&ckpt_dir),
+        _ => {
+            eprintln!("unknown plan {plan_name:?} (expected grok-long|grok-tern)");
+            std::process::exit(2);
+        }
+    };
+    println!("svd: plan: {plan_name}");
     println!("svd: config: {}", plan.cfg.one_line());
     println!("svd: checkpoint stream: {}", ckpt_dir.display());
     match dashi_exp::svd::write_svd_outputs(&plan, &out_dir, Some(&recorded), replay.as_deref()) {

@@ -146,6 +146,16 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     f32's 79% — same site, broader support); not a carry switch in
     either; the same ±19/±39/±40 plateau offset family (the f32
     Fourier signature) in both plateaus.
+  - **The SVD cross-check (`svd --plan grok-tern`, +1 pinned-plan
+    test)**: the activation-side transition is the same DIFFUSE
+    ~50-direction class with the k=24/40 mode family in both FFN
+    bases — but the WEIGHT GEOMETRY is fundamentally different:
+    f32's l1.w_down EQUALIZES (σ₂/σ₁ 0.80→0.99, ||w||_F ≈ 17); the
+    ternary latent l1.w_down is RANK-1-DOMINATED (σ₁ 59.8 vs
+    ||w||_F 65.0 at 12.5k — 92% of the energy in ONE direction,
+    σ₂/σ₁ 0.08–0.11 flat, σ₁ GROWING through the plateau; RMS 0.25
+    vs absmean scale 0.11 — the heavy-tail grid signature). The
+    behavioral invariance rides on a transformed substrate.
   - **Verdict (results/tern-transition-analysis.md)**: the
     implicit-regularizer read SUPPORTED and sharpened — standing
     capacity mask, capped memorization, 4× precursor, CE-thresholded

@@ -118,6 +118,41 @@ with the same error-offset plateau family — the noise changes the SCHEDULE
 (2.8× earlier) and the SHAPE (smooth single-S vs violent three-stage), not
 the circuit target or the trigger.
 
+## 6. The SVD cross-check (`svd --plan grok-tern`): same mechanism class,
+## entirely different weight geometry
+
+The f32 round's recorded verdict: rank-stable weights that EQUALIZE
+(σ₂/σ₁ 0.80 → 0.99), a diffuse ~45-direction activation change, the
+answer modes + k=40 ripple visible in the FFN basis. The ternary window
+(svd-tern/, steps 6k/10k/12.5k/13.5k/15k/16k):
+
+- **The weight geometry is NOT the same — it is fundamentally
+  different.** f32's l1.w_down equalizes toward isotropy; the ternary's
+  latent l1.w_down is **rank-1-dominated: σ₁ = 59.8 against ||w||_F =
+  65.0 at 12.5k (92% of the energy in ONE direction), σ₂/σ₁ ≈
+  0.08–0.11 flat through the transition** (0.082 @6k → 0.107 @16k), with
+  σ₁ GROWING through the plateau (44.0 → 59.8). The f32 matrix carries
+  ||w||_F ≈ 16.8 near its own transition — the ternary latent is ~4×
+  larger and organized around a dominant direction (the grid's signature:
+  weights must clear 1.5γ ≈ 0.16 to quantize to ±1, and the ones that
+  matter concentrate).
+- **The activation-side transition is the same class**: the
+  response-position delta stays DIFFUSE and ~50-direction through every
+  window (eff rank @0.9 = 48–52, top-1 share ≈ 0.06), with a smooth
+  monotone σ decline — no directional flip, no mid-transition energy dip
+  (the f32 dip is part of its violent three-stage signature).
+- **The k=24/40 mode family appears in both FFN output bases** (e.g.
+  10k out rank-7 k=40 share 0.141; 13.5k out rank-4 k=40 0.184; 15k out
+  rank-6 k=24 0.165) — less concentrated than f32's 18.1% single-direction
+  k=40 share, same family.
+
+So: the CIRCUIT (site, mode family, diffuse sharpening) is preserved; the
+SUBSTRATE (weight geometry) is transformed by the quantization grid — the
+behavioral invariance rides on top of a completely reorganized latent
+geometry. (The svd summary's title line still says "grok-long" — a
+hardcoded template string; the config line beneath it carries
+model=tiny-ternary and the outputs live in svd-tern/.)
+
 Predictions this makes for the wd/lr bracket (item 3, running on
 gx10-9b99): if the standing mask is doing the regularization work, lowering
 wd should NOT abolish the early transition (the mask survives wd → 0); the

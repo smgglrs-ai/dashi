@@ -298,6 +298,10 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     the forward's own quantization error) and the
                     val-curvature harness (finite-difference val-acc/CE
                     dynamics with transition-anchored cross-arm joins);
+                    svd --plan grok-tern: the same l1.ffn SVD/rank
+                    trajectory on the ternary window (rank-1-dominated
+                    latent vs f32's equalizing isotropy — the preserved
+                    circuit rides a transformed substrate);
                     results/tern-transition-analysis.md is the recorded
                     verdict — the noise is a standing capacity mask
                     (0.75 of latent L2, 36% zero codes, effective weight
