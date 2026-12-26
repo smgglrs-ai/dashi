@@ -1,17 +1,18 @@
 # dashi status — current
 
-Last updated: 2026-12-26 (tinyternary, dashi #2 rung 1 — **COMPLETE:
-THE TERNARY TINYMODEL GROKS — the first arm (60k steps, grok-long's
-exact recipe, one variable: the weight path) transitioned at 15,000
-steps, 2.8× EARLIER than the f32 baseline's 42,500; memorization
-DELAYED to 3,000 (vs 1,750); final train 100% / val 99.9% / CE 0.017;
-run on gx10-a772 aarch64, 5h58m, full budget; the a772 node is
-fingerprint-IDENTICAL to x86 and replays the recorded grok-smoke
-byte-identically — the first aarch64 bit-class point, a772↔x86
-comparisons are BIT-CLASS; the rung-2 export mapping is fully specified
-on the issue — llama-arch SwiGLU + TQ2_0 through tempura's validated
-forward_quantized, zero tempura changes, rope.dimension_count=0 the
-load-bearing trick);
+Last updated: 2026-12-26 (tinyternary rungs 2-3, dashi #2 — **THE LOOP
+IS CLOSED AT THIS SHAPE: trains → exports → serves → oracle-gated**.
+Rung 1: the ternary TinyModel groks at 15,000 steps (2.8× earlier than
+f32's 42,500), final val 99.9%; run on gx10-a772 aarch64, 5h58m, full
+60k budget, the node bit-class-verified with x86 (fingerprint
+0x4558c3d239152736 identical + the recorded grok-smoke replays
+byte-identically). Rungs 2-3: the GGUF exporter (llama-arch SwiGLU +
+TQ2_0, zero tempura changes) + the dashi-oracle — tempura's
+forward_quantized serves the exported model with argmax agreement
+5663/5663 = 100% at BOTH stages; two ggml-canonical constraints
+recorded (TQ2_0 needs dims ≡ 0 mod 256 — the d=128 arm rides the
+f32-dequant route, trit-dots open at d≥256; rope.dimension_count=0 is
+tempura-legal, llama.cpp-illegal));
 before that probe90k, dashi #1 — **THE 90k WD-0.01
 IGNITION PROBE: NEGATIVE** — the drift never ignites; the wd bracket's
 negative is FINAL at this recipe, no schedule search: val 22.83%/CE
@@ -200,15 +201,65 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     hash-verified against the node before the node copy was drained);
     the transition window (12.5k-16k, every 500) is the fossil record
     for the inspection/Fourier/SVD harnesses.
-  - **Recorded next (the loop's rungs)**: (1) rung 2 — the GGUF EXPORT,
-    fully specified on the issue (llama-arch SwiGLU + TQ2_0, all block
-    scales = f16(per-tensor absmean), `rope.dimension_count=0` the
-    load-bearing trick, two-stage oracle: all-F32 stage-1 arch-parity
-    then TQ2_0 stage-2 seam measurement); (2) the science follow-ups the
-    transition window enables — cross-arm inspection (ternary vs f32
-    l1.ffn localization, the Fourier readout), the wd/lr bracket at the
-    new 15k mark, the batch-scaling law re-measured ternary; (3) the
-    resume/branch machinery now has a ternary stream to exercise.
+  - **RUNGS 2-3 (2026-12-26, laptop, commit `0c6f0a6`): THE GGUF EXPORT
+    + THE SERVING ORACLE — tempura serves the trained ternary model,
+    argmax-identical, at both stages. ZERO tempura-side changes.**
+    - **The exporter** (`dashi-exp export`, gguf_export.rs): a trained
+      ternary checkpoint → llama-arch GGUF v3. Hand-rolled writer (a
+      minimal-reader round-trip test gates the byte layout — the
+      checkpoint.rs discipline), f32→f16 RNE (vector-pinned), the
+      TQ2_0 packer in the ggml stride geometry (self-inverse-gated +
+      pinned against tempura's decoder). arch=llama (tempura forces
+      relu² for bitnet-named arches; llama defaults to the SiluGate
+      this model trained with); `rope.dimension_count=0` (no
+      positional encoding → identity RoPE); the 7 ternary projections
+      as TQ2_0 with ALL block scales = f16(the per-tensor absmean) —
+      the trained effective weight up to one fp16 rounding, never
+      re-quantized; the b1.58 sub-norms under their llama.cpp names.
+      Flavors: f32 (dequantized — the stage-1 arch-parity file) and
+      tq2_0 (the 247 KB stage-2 artifact,
+      results/grok-tern-{f32,tq2_0}.gguf, committed).
+    - **The oracle** (`dashi-oracle` bin, feature `serve-oracle` →
+      optional tempura-engine dep — required-features keeps the
+      default battery light at 232 tests): same 5663 val probes
+      through dashi's forward (from the DSHK checkpoint) and tempura's
+      forward_quantized (from the GGUF), teacher-forced CE + argmax
+      agreement (the org's ppl-over-token-agreement rule — never
+      free-generation argmax).
+    - **STAGE 1 (f32 flavor, quantized route): PASS** — mean |Δlogit|
+      1.3e-4, max 2.7e-3 (pure kernel-reduction noise), ΔCE +1e-6,
+      **argmax agreement 5663/5663 = 100%**, both sides 99.91%
+      correct. The architecture mapping is EXACT (RoPE-0, sub-norm
+      placement, SwiGLU, names/dims). results/stage1-oracle.txt.
+    - **STAGE 2 (tq2_0 flavor, f32-dequant route): PASS** — mean
+      |Δlogit| 3.4e-4, max 6.6e-3, ΔCE +3e-6, **argmax agreement
+      5663/5663 = 100%**. The packing validated against tempura's
+      C-vector-gated decoder; the fp16-scale seam = stage2 − stage1 ≈
+      2.6× the stage-1 noise. results/stage2-oracle.txt. The served
+      TQ2_0 model is behaviorally identical to the trained model.
+    - **TWO ggml-canonical constraints FOUND by the oracle** (the
+      stage-2 oracle did its job — the pre-warm spec's gap): (1) TQ2_0
+      requires reduction dims ≡ 0 mod 256 (weight blocks AND the Q8K
+      activation quant) — d=128 is below the format's grain; the arm
+      rides tempura's f32-dequant loader route (the corrected
+      C-vector-gated decoder → f32 tensors → f32 matmuls) and the
+      trit-dot/Q8K path opens at d≥256 (the recorded follow-up:
+      a d=256 training arm completes the full-format loop).
+      llama.cpp's loader confirms: "128 elements per row, not a
+      multiple of block size (256)". (2) `rope.dimension_count=0` is
+      tempura-legal but llama.cpp-ILLEGAL (n_rot==head_dim enforced).
+      **The llama.cpp anchor** (pinned checkout 418f905a on fishtank, a
+      genuine light slot — load 0.08, niced, ~seconds): both files
+      PARSE fully through its reader (metadata + all 25 tensors,
+      TQ2_0 type-35 recognized) — the format is ggml-canonical — but
+      llama.cpp cannot behaviorally serve this model class (the
+      no-rope arch). tempura is the loop's serving target; its
+      validated path is the behavioral oracle.
+    - **Exit criterion: CLOSED at this shape** — trains (rung 1) →
+      exports → serves → externally-oracle-gated (tempura's
+      independent implementation). Follow-ups recorded on #2: the
+      d=256 arm (full TQ2_0 trit-dots), the science at the 15k
+      transition window, the branch machinery on the ternary stream.
 - **LR SCHEDULES (feat/lrsched, 2026-12-22): the TinyMLM rung-1
   prerequisite LANDED — dashi's AdamW is scheduled, backward-compatible
   bit for bit.**
