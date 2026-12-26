@@ -3,9 +3,9 @@
 //! The determinism contract, end to end: with a fixed seed, a fixed world
 //! size and a fixed data sharding, every rank executes the same op sequence
 //! and holds bit-identical parameters after every step. The collective is
-//! tempura's tp-ring — the reduction order is the schedule (bit-exact vs
-//! `ring_reference`), so cross-rank timing perturbs WHEN bytes move, never
-//! WHAT the sum is.
+//! the org's tp-ring crate (git dep, org #7) — the reduction order is the
+//! schedule (bit-exact vs `ring_reference`), so cross-rank timing perturbs
+//! WHEN bytes move, never WHAT the sum is.
 //!
 //! N is part of the experiment's identity: changing the world size changes
 //! the reduction order (hence the rounding), so an experiment records its

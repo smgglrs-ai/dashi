@@ -16,5 +16,5 @@ schedule, so timing perturbs when bytes move, never what the sum is.
 
 - [The DP step](dp-step/) — combine then optimize; the contract every rank
   signs.
-- [The ring allreduce](ring-allreduce/) — tempura's `tp-ring`, the schedule
+- [The ring allreduce](ring-allreduce/) — the org's `tp-ring` crate (git dep, org #7), the schedule
   identity, and why world size is part of an experiment's identity.

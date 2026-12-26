@@ -24,11 +24,12 @@ Record session progress there; archive completed items to `docs/history/`.**
    as tempura's kernels. Every backward is gated against finite differences
    (proptest) and a fixed-order reference; there is no autograd engine in
    the trust base.
-3. **Order-faithful collectives.** The DP gradient allreduce IS tempura's
-   tp-ring (path dep, `../tempura/crates/tp-ring`): the reduction order is
-   the schedule, bit-exact against `ring_reference`, independent of message
-   timing. World size is part of the experiment's identity — never compare
-   bit-patterns across world sizes.
+3. **Order-faithful collectives.** The DP gradient allreduce IS the org's
+   tp-ring crate (git dep `smgglrs-ai/tp-ring` @ `v0.1.0`, extracted from
+   tempura in org #7 — the cross-repo path dep is dead): the reduction
+   order is the schedule, bit-exact against `ring_reference`, independent
+   of message timing. World size is part of the experiment's identity —
+   never compare bit-patterns across world sizes.
 4. **Verification to the maximum extent each tool supports.** Kani (bounded
    safety, `#[cfg(kani)]` harnesses), Verus (unbounded deductive,
    `verus-verified/` — live), TLA+ (the DP step protocol — TLC-checked,
@@ -525,17 +526,18 @@ curriculum in the same commit that adds a capability an article covers.
   aarch64-unknown-linux-gnu bundles (0.68 confirmed). Runbook: check
   load+memory on all three nodes and pick the QUIETEST (they run
   tempura's TP work; never disturb it); sync via git bundles over ssh —
-  dashi needs a SIBLING FULL tempura workspace clone (tp-ring inherits
-  `workspace.package`/`[lints]` from the tempura root; the pre-existing
-  partial ~/Code/github.com/smgglrs-ai/tempura on a772 is NOT enough —
-  bundle tempura too and clone both under one isolated dir);
+  org #7: tp-ring is a GIT dep now (no sibling tempura clone needed for
+  the crate — no workspace inheritance, no path resolution; bundle dashi
+  alone and the cargo git fetch is the only extra step, and HTTPS
+  egress works on the GB10s so plain `cargo test` fetches it too);
   `cargo install kani-verifier --version 0.68.0 --root ~/kani-root` keeps
   installs isolated; RHEL 10 minimal has no /usr/bin/time — read peak RSS
   from the systemd scope's cgroup `memory.peak`; HTTPS egress works
   (kani setup + crates.io fine), GitHub SSH does not.
-- A SIBLING TEMPURA CHECKOUT is required (`../tempura` relative to this
-  repo) for the tp-ring path dependency. Keep that layout on every host:
-  laptop, fishtank, and the GB10s.
+- org #7: the SIBLING TEMPURA CHECKOUT requirement is DEAD for tp-ring
+  (git dep). It survives for exactly ONE opt-in surface:
+  dashi-exp's `serve-oracle` feature paths in tempura-engine. The default
+  workspace battery needs NO tempura checkout on any host.
 - **Checkpoint streams live in the MAIN checkout's git-ignored
   results/, never inside worktrees** — worktree pruning deletes
   untracked files (this killed the grok-long stream TWICE; both times

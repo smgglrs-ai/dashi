@@ -48,8 +48,8 @@ Given that, the rest follows for free:
 
 Two implementations exist today. `LocalCombine` (single-node: the local
 gradients *are* the global gradients) keeps the single-machine rig on the
-same code path as the cluster. `RingCombine` bridges tempura's `tp-ring`
-driver — see [the ring page](../ring-allreduce/).
+same code path as the cluster. `RingCombine` bridges the org's `tp-ring`
+driver (git dep, org #7) — see [the ring page](../ring-allreduce/).
 
 ## The in-process gate
 
