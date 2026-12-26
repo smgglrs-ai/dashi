@@ -1,6 +1,14 @@
 # dashi status — current
 
-Last updated: 2026-12-26 (tinyternary rungs 2-3, dashi #2 — **THE LOOP
+Last updated: 2026-12-26 (dashi #3 items 2+3 — **THE 15k TRANSITION-WINDOW
+SCIENCE: the noise is a standing capacity mask** (wnorm/curv/inspect-grok-tern
+harnesses; the ternary latent ball runs 1.7× f32's weight L2 while 0.75 of it
+is invisible to the forward, the effective weight is 0.83× f32's at matched
+steps, the precursor CE descends 4× faster, and BOTH plateaus ignite at CE
+1.7–1.9 — the trigger is CE-thresholded, the noise changes the schedule not
+the circuit); the wd/lr bracket at the new mark (wd 0.01/0 + lr 3e-4/3e-3,
+4 arms on gx10-9b99, det-gate-green, IN FLIGHT). Before this: tinyternary
+rungs 2-3, dashi #2 — **THE LOOP
 IS CLOSED AT THIS SHAPE: trains → exports → serves → oracle-gated**.
 Rung 1: the ternary TinyModel groks at 15,000 steps (2.8× earlier than
 f32's 42,500), final val 99.9%; run on gx10-a772 aarch64, 5h58m, full
@@ -96,6 +104,63 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Verified state
 
+- **THE 15k TRANSITION-WINDOW SCIENCE (2026-12-26, dashi #3 item 2):
+  the absmean quantization noise is a STANDING CAPACITY MASK — the
+  one-variable read sharpened with numbers.** Three laptop-safe
+  harnesses over the committed stores (ternary v3 + f32 fossil), every
+  output a pure function of the recorded artifacts, determinism
+  unit-gated (232 → 240 tests green, Verus 161/161 drift-clean):
+  - **`wnorm`** (dashi-exp/src/wnorm.rs): per-tensor latent/quantized/
+    noise L2 trajectories + absmean scale + code fractions + the
+    noise-vs-wd-step ratio; loads both stream formats; the ternarize
+    kernel reused so `noise = w − Q(w)` IS the forward's own
+    quantization error. **`curv`** (curv.rs): val-acc/CE
+    finite-difference dynamics with transition-anchored cross-arm
+    joins. **`inspect --plan grok-tern`**: the ternary-window carry/
+    layer/attention/offset plan (InspectPlan::grok_tern; sentinel_steps
+    promoted to a plan field — grok-long's plan byte-unchanged).
+  - **WHERE divergence begins: in the plateau, not the window.** The
+    ternary precursor CE descends −2.23e-4 nats/step vs f32's −5.6e-5
+    (**4.0× steeper**); memorization is delayed (3k vs 1.75k) AND
+    CAPPED (train-loss floor 0.036–0.098 vs 0.009–0.011 — the grid
+    cannot fully memorize); latent-L2 growth diverges from the first
+    checkpoints (+58% vs +30% by step 3k; 1.7× f32 by 12.5k).
+    **Both plateaus ignite at CE ≈ 1.7–1.9 nats** — the transition is
+    precursor-thresholded; the noise changes the SCHEDULE (2.8×
+    earlier), not the trigger.
+  - **The mechanism numbers**: standing noise = **0.75 of the latent
+    L2** at the transition (36% of codes zero); effective weight
+    q_l2 ≈ 48–50 = **0.83× the f32 weight at matched steps** (the
+    noise ball absorbs the difference); **noise/(one wd step) ≈ 7,400×**
+    — not a decay term but a standing mask (wd's cumulative plateau
+    shrinkage 1−e^−1.25 ≈ 71%, same order, different mechanism);
+    post-transition consolidation shrinks the latent ball 101 → 85
+    (zero-frac → 0.387 by 60k).
+  - **The transition SHAPE differs**: ternary = smooth single S (peak
+    |d2| 0.142 @14k, +13.5 pts max interval, 2,250 steps
+    ignition→90%); f32 = violent three-stage (peak |d2| 0.368 @39.75k,
+    +25.9 pts in one interval, train-loss spike 0.56 with val crater
+    41.6% mid-transition, 5,000 steps ignition→90%). Window CE slopes
+    nearly equal (−3.0e-4 vs −2.6e-4).
+  - **PRESERVED across arms**: l1.ffn leads both (57–59% share vs
+    f32's 79% — same site, broader support); not a carry switch in
+    either; the same ±19/±39/±40 plateau offset family (the f32
+    Fourier signature) in both plateaus.
+  - **Verdict (results/tern-transition-analysis.md)**: the
+    implicit-regularizer read SUPPORTED and sharpened — standing
+    capacity mask, capped memorization, 4× precursor, CE-thresholded
+    ignition, same circuit target. Predicts the wd rungs should NOT
+    abolish the early transition; lr should scale the precursor.
+  - **The wd/lr bracket (item 3) IN FLIGHT on gx10-9b99** (lease held;
+    9b99 = 4th bit-class fingerprint point 0x4558c3d239152736 +
+    grok-smoke replay byte-identical): tern-wd001 (the 90k-probe
+    question re-asked at 15k), tern-wd0 (is explicit wd needed at
+    all?), tern-lr3e4, tern-lr3e3 — each det-gate 2×300 PASS first
+    (fail-closed abort), then 25k steps deadline-capped 3h/arm,
+    single-threaded, Nice=15, MemoryMax=4G, transient unit
+    dashi-bracket (RuntimeMaxSec 13h), PID-recorded active poller.
+    Artifacts land as results/grok-tern-{wd001,wd0,lr3e4,lr3e3}.* +
+    detgate-tern-*.txt + bracket-driver.sh.
 - **TINY-TERNARY (feat/tinyternary, 2026-12-25, dashi #2 rung 1): THE
   TERNARY ±1/0 LINEARS LANDED IN TINYMODEL — BitNet b1.58 QAT behind a
   config gate, the f32 default bit-identical.** The owner-GO'd fallback

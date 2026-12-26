@@ -607,6 +607,9 @@ pub struct InspectPlan {
     pub carry_probe_n: usize,
     pub layer_probe_n: usize,
     pub attn_probe_n: usize,
+    /// The error-offset/sum-profile sentinel steps (drawn from
+    /// `carry_steps` by construction).
+    pub sentinel_steps: Vec<u64>,
 }
 
 impl InspectPlan {
@@ -629,6 +632,34 @@ impl InspectPlan {
             carry_probe_n: CARRY_PROBE_N,
             layer_probe_n: LAYER_PROBE_N,
             attn_probe_n: ATTN_PROBE_N,
+            sentinel_steps: vec![2000, 30000, 40000, 45000],
+        }
+    }
+
+    /// The grok-tern transition inspection (dashi #3 item 2): the recorded
+    /// ternary config (wd = 0.1, model tiny-ternary) against the committed
+    /// v2/v3 store, carry scan over the ternary plateau into the 12.5k-16k
+    /// transition window plus post-transition anchors, localization over
+    /// 12.5k → 15.5k (1000-step consecutive windows, the f32 arm's
+    /// structural mirror), attention pre/mid/post.
+    pub fn grok_tern(ckpt_dir: impl Into<PathBuf>) -> Self {
+        let mut cfg = GrokConfig::default();
+        cfg.model = crate::grokking::ModelKind::TinyTernary;
+        cfg.weight_decay = 0.1;
+        cfg.steps = 60_000;
+        let mut carry_steps = vec![2000, 6000, 10000];
+        carry_steps.extend((25..=32).map(|i| i as u64 * 500));
+        carry_steps.extend([20000, 25000]);
+        InspectPlan {
+            cfg,
+            ckpt_dir: ckpt_dir.into(),
+            carry_steps,
+            layer_steps: vec![12500, 13500, 14500, 15500],
+            attn_steps: vec![12000, 14000, 16000],
+            carry_probe_n: CARRY_PROBE_N,
+            layer_probe_n: LAYER_PROBE_N,
+            attn_probe_n: ATTN_PROBE_N,
+            sentinel_steps: vec![2000, 12500, 15000, 25000],
         }
     }
 }
@@ -653,8 +684,10 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
 
     // error-offset characterization at sentinel checkpoints (must exist in
     // the carry scan — they are drawn from it)
-    let sentinel_steps: Vec<u64> = [2000, 30000, 40000, 45000]
-        .into_iter()
+    let sentinel_steps: Vec<u64> = plan
+        .sentinel_steps
+        .iter()
+        .copied()
         .filter(|s| plan.carry_steps.contains(s))
         .collect();
     let mut offsets_csv = String::from("step,class,offset,share\n");
@@ -1167,6 +1200,7 @@ mod tests {
             carry_probe_n: 20,
             layer_probe_n: 8,
             attn_probe_n: 2,
+            sentinel_steps: vec![10, 30],
         };
         let a = run_plan(&plan).unwrap();
         let b = run_plan(&plan).unwrap();

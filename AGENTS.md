@@ -279,12 +279,30 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     --allow-host-mismatch is the recorded band-class
                     override; loads the run's checkpoint stream via
                     StreamCheckpoint (MAGIC DISPATCH: the pre-v2
-                    step-NNNNNN.bin fossil format AND the v2
+                    step-NNNNNN.bin fossil format AND the v2/v3
                     step-<n>.dshk files a v2 run writes — both arms
                     gated), rebuilds models via
                     TinyModel::from_params; every output is a pure
                     function of (recorded seeds, checkpoint bytes) —
                     two runs write identical files (unit-gated);
+                    --plan grok-tern (2026-12-26, dashi #3 item 2): the
+                    TERNARY transition window (carry 2k-25k incl. every
+                    500 through 12.5k-16k, layers 12.5k-15.5k, sentinels
+                    at the plateau/window/post anchors) against the
+                    committed grok-tern store;
+                    wnorm + curv (2026-12-26, dashi #3 item 2): the
+                    weight-statistics trajectory harness (per-tensor
+                    latent/quantized/noise L2, absmean scale, code
+                    fractions, the noise-vs-wd-step ratio; both stream
+                    formats; the ternarize kernel reused so the noise IS
+                    the forward's own quantization error) and the
+                    val-curvature harness (finite-difference val-acc/CE
+                    dynamics with transition-anchored cross-arm joins);
+                    results/tern-transition-analysis.md is the recorded
+                    verdict — the noise is a standing capacity mask
+                    (0.75 of latent L2, 36% zero codes, effective weight
+                    0.83x f32 at matched steps, precursor 4x steeper,
+                    both plateaus igniting at CE 1.7-1.9);
                     results/ holds the recorded pilots (checkpoints
                     git-ignored); fourier (2026-12-22, feat/fourier):
                     the READOUT DECOMPOSITION harness — target-aligned

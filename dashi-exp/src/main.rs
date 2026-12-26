@@ -39,13 +39,15 @@ fn main() {
             }
         }
         Some("inspect") => inspect_cmd(&args[2..]),
+        Some("wnorm") => wnorm_cmd(&args[2..]),
+        Some("curv") => curv_cmd(&args[2..]),
         Some("export") => export_cmd(&args[2..]),
         Some("fourier") => fourier_cmd(&args[2..]),
         Some("ablate") => ablate_cmd(&args[2..]),
         Some("svd") => svd_cmd(&args[2..]),
         _ => {
             eprintln!(
-                "usage: dashi-exp <smoke|det-gate|run|analyze|inspect|fourier|ablate|svd|fingerprint> \
+                "usage: dashi-exp <smoke|det-gate|run|analyze|inspect|wnorm|curv|fourier|ablate|svd|export|fingerprint> \
                  [--steps N] [--wd F] [--frac F] [--lr F] \
                  [--lr-schedule constant|cosine|halving] [--lr-min F] [--warmup N] \
                  [--halve-every N] [--batch-size N] [--eval-every N] \
@@ -348,6 +350,7 @@ fn inspect_cmd(flags: &[String]) {
     let mut recorded = PathBuf::from("results/grok-long.csv");
     let mut replay: Option<PathBuf> = None;
     let mut allow_host_mismatch = false;
+    let mut plan_name = "grok-long".to_string();
     let mut i = 0;
     while i < flags.len() {
         let key = flags[i].as_str();
@@ -364,6 +367,7 @@ fn inspect_cmd(flags: &[String]) {
             "--recorded-csv" => recorded = PathBuf::from(val()),
             "--replay-csv" => replay = Some(PathBuf::from(val())),
             "--allow-host-mismatch" => allow_host_mismatch = true,
+            "--plan" => plan_name = val().to_string(),
             _ => {
                 eprintln!("unknown inspect flag {key}");
                 std::process::exit(2);
@@ -371,7 +375,15 @@ fn inspect_cmd(flags: &[String]) {
         }
         i += 1;
     }
-    let plan = dashi_exp::inspect::InspectPlan::grok_long(&ckpt_dir);
+    let plan = match plan_name.as_str() {
+        "grok-long" => dashi_exp::inspect::InspectPlan::grok_long(&ckpt_dir),
+        "grok-tern" => dashi_exp::inspect::InspectPlan::grok_tern(&ckpt_dir),
+        _ => {
+            eprintln!("unknown plan {plan_name:?} (expected grok-long|grok-tern)");
+            std::process::exit(2);
+        }
+    };
+    println!("inspect: plan: {plan_name}");
     println!("inspect: config: {}", plan.cfg.one_line());
     println!("inspect: checkpoint stream: {}", ckpt_dir.display());
     match dashi_exp::inspect::write_outputs(
@@ -398,6 +410,152 @@ fn inspect_cmd(flags: &[String]) {
             std::process::exit(1);
         }
     }
+}
+
+/// `wnorm`: the weight-statistics trajectory harness (dashi #3 item 2) —
+/// per-tensor latent/quantized/noise norms across a recorded checkpoint
+/// stream; both the pre-v2 `.bin` fossil and the v2/v3 stores load.
+fn wnorm_cmd(flags: &[String]) {
+    let mut ckpt_dir = PathBuf::from("results/checkpoints-grok-tern/run-2416795373");
+    let mut out_dir = PathBuf::from("results");
+    let mut model = "tiny-ternary".to_string();
+    let mut steps_spec = "500:60000:500".to_string();
+    let mut lr = 1e-3f32;
+    let mut wd = 0.1f32;
+    let mut tag = "wnorm".to_string();
+    let mut i = 0;
+    while i < flags.len() {
+        let key = flags[i].as_str();
+        let mut val = || {
+            i += 1;
+            flags.get(i).map(String::as_str).unwrap_or_else(|| {
+                eprintln!("missing value for {key}");
+                std::process::exit(2);
+            })
+        };
+        match key {
+            "--ckpt-dir" => ckpt_dir = PathBuf::from(val()),
+            "--out-dir" => out_dir = PathBuf::from(val()),
+            "--model" => model = val().to_string(),
+            "--steps" => steps_spec = val().to_string(),
+            "--lr" => lr = val().parse().unwrap_or_else(|_| panic!("bad --lr")),
+            "--wd" => wd = val().parse().unwrap_or_else(|_| panic!("bad --wd")),
+            "--tag" => tag = val().to_string(),
+            _ => {
+                eprintln!("unknown wnorm flag {key}");
+                std::process::exit(2);
+            }
+        }
+        i += 1;
+    }
+    let mut cfg = dashi_exp::grokking::GrokConfig::default();
+    cfg.model = dashi_exp::grokking::ModelKind::parse(&model)
+        .unwrap_or_else(|e| panic!("--model: {e}"));
+    let steps = dashi_exp::wnorm::parse_steps(&steps_spec)
+        .unwrap_or_else(|e| panic!("--steps: {e}"));
+    let plan = dashi_exp::wnorm::WnormPlan {
+        config: cfg.tiny_config(),
+        ckpt_dir,
+        steps,
+        lr,
+        wd,
+    };
+    println!("wnorm: config: {}", cfg.one_line());
+    println!("wnorm: stream: {}", plan.ckpt_dir.display());
+    println!("wnorm: {} checkpoints", plan.steps.len());
+    match dashi_exp::wnorm::write_outputs(&plan, &out_dir, &tag) {
+        Ok(()) => {
+            for name in [
+                format!("{tag}-wnorm-tensors.csv"),
+                format!("{tag}-wnorm-steps.csv"),
+                format!("{tag}-wnorm-summary.md"),
+            ] {
+                println!("wnorm: wrote {}", out_dir.join(name).display());
+            }
+        }
+        Err(e) => {
+            eprintln!("wnorm: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `curv`: the val-curvature harness — finite-difference dynamics of a
+/// recorded eval chronology, with an optional transition-anchored join
+/// across two arms on a common relative axis.
+fn curv_cmd(flags: &[String]) {
+    let mut csvs: Vec<PathBuf> = Vec::new();
+    let mut centers: Vec<u64> = Vec::new();
+    let mut half = 3500u64;
+    let mut out_dir = PathBuf::from("results");
+    let mut tag = "curv".to_string();
+    let mut i = 0;
+    while i < flags.len() {
+        let key = flags[i].as_str();
+        let mut val = || {
+            i += 1;
+            flags.get(i).map(String::as_str).unwrap_or_else(|| {
+                eprintln!("missing value for {key}");
+                std::process::exit(2);
+            })
+        };
+        match key {
+            "--csv" => csvs.push(PathBuf::from(val())),
+            "--center" => {
+                let spec = val();
+                centers = spec
+                    .split(':')
+                    .map(|p| p.parse().unwrap_or_else(|_| panic!("bad --center {spec:?}")))
+                    .collect();
+            }
+            "--half" => half = val().parse().unwrap_or_else(|_| panic!("bad --half")),
+            "--out-dir" => out_dir = PathBuf::from(val()),
+            "--tag" => tag = val().to_string(),
+            _ => {
+                eprintln!("unknown curv flag {key}");
+                std::process::exit(2);
+            }
+        }
+        i += 1;
+    }
+    if csvs.is_empty() || centers.is_empty() {
+        eprintln!("curv: needs --csv <a.csv> [--csv <b.csv>] --center <c>[:<c2>] [--half N]");
+        std::process::exit(2);
+    }
+    if centers.len() != csvs.len() {
+        eprintln!("curv: one --center per --csv (got {} csvs, {} centers)", csvs.len(), centers.len());
+        std::process::exit(2);
+    }
+    let parse = |p: &Path| -> Vec<dashi_exp::curv::EvalRow> {
+        let text = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
+        dashi_exp::curv::parse_csv(&text).unwrap_or_else(|e| panic!("parse {}: {e}", p.display()))
+    };
+    let mut tables = Vec::new();
+    let mut summaries = String::new();
+    for (path, &center) in csvs.iter().zip(&centers) {
+        let rows = parse(path);
+        let (table, summary) =
+            dashi_exp::curv::curvature(&rows, center, half).unwrap_or_else(|e| panic!("curv {}: {e}", path.display()));
+        summaries.push_str(&format!("## {} (center {})\n\n{}\n", path.display(), center, summary));
+        tables.push(table);
+    }
+    let mut out = String::from(dashi_exp::curv::CURV_HEADER);
+    for t in &tables {
+        for r in t {
+            out.push_str(&r.csv_line());
+        }
+        out.push('\n');
+    }
+    if tables.len() == 2 {
+        out.push_str(&dashi_exp::curv::aligned_join(&tables[0], &tables[1]));
+    }
+    let path = out_dir.join(format!("{tag}-curv.csv"));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(&path, &out).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+    std::fs::write(out_dir.join(format!("{tag}-curv-summary.md")), &summaries)
+        .unwrap_or_else(|e| panic!("write summary: {e}"));
+    println!("curv: wrote {} (+ summary)", path.display());
+    print!("{summaries}");
 }
 
 /// The Fourier-mode decomposition of the readout through the transition:

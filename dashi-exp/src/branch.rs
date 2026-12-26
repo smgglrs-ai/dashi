@@ -197,7 +197,7 @@ pub fn config_delta(parent_line: &str, segment_line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grokking::{GrokConfig, ModelKind};
+    use crate::grokking::ModelKind;
 
     #[test]
     fn delta_reports_changed_fields_and_excludes_steps() {

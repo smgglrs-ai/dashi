@@ -9,11 +9,13 @@
 //! resume checkpoint ([`branch`]).
 
 pub mod branch;
+pub mod curv;
 pub mod fourier;
 pub mod grokking;
 pub mod gguf_export;
 pub mod inspect;
 pub mod svd;
+pub mod wnorm;
 
 #[cfg(test)]
 pub(crate) mod test_util {

@@ -242,3 +242,30 @@ them at a resume point; a v2-recorded long arm makes every step a
 branch point), the content-addressed chunk store and recipe ledger for
 the store proper, and branching the TinyMLM wd-sweep arms at their
 recorded transition windows.
+
+## Reading a store as a science instrument: wnorm and curv
+
+The same discipline that makes a run replayable makes its checkpoint
+stream **measurable**: every probe is a pure function of the recorded
+bytes. The `wnorm` subcommand walks a stream (the pre-v2 `.bin` fossils
+and the v2/v3 `.dshk` stores load through the same magic dispatch) and
+emits per-tensor weight statistics per checkpoint — L2/RMS, and for a
+ternary model the absmean scale, the quantized-weight L2, the standing
+noise `n = w − Q(w)`, and the zero/±1 code fractions. Because it calls
+the training path's own `ternarize` kernel, `noise` is exactly the
+quantization error the forward carried — never a reimplementation. The
+`curv` subcommand does the same for a recorded CSV chronology:
+val-accuracy/CE finite differences through a window, with an optional
+transition-anchored join putting two arms on a common relative axis.
+
+These two harnesses turned the ternary arm's 15k transition into
+numbers (the analysis lives in `results/tern-transition-analysis.md`
+in the repo):
+the quantization noise is a **standing capacity mask** — 0.75 of the
+latent L2 invisible to the forward, the effective weight held to 0.83×
+the f32 baseline's at matched steps, the precursor CE descending 4×
+faster, and both models igniting at the same CE ≈ 1.7–1.9 nats. The
+`inspect` plans (`grok-long`, `grok-tern`) add the behavioral side:
+carry/no-carry localization, per-sublayer residual deltas, attention
+shifts, and error-offset histograms over each arm's own transition
+window.
