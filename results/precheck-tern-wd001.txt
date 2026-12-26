@@ -1,0 +1,8 @@
+precheck 2026-12-26T19:14:52+01:00: fresh aarch64 build (rustc 1.100.1) replays the committed wd-0.01 record rows bit-identically
+--- precheck rows (fresh build):
+0,4.648323,0.008000,4.642999,0.009667
+250,4.487168,0.036000,4.673469,0.010000
+--- record rows (committed):
+0,4.648323,0.008000,4.642999,0.009667
+250,4.487168,0.036000,4.673469,0.010000
+PRECHECK-PASS
