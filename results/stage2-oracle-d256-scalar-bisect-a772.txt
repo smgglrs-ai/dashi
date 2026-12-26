@@ -1,0 +1,12 @@
+oracle: /home/fdupont/dashi-d256/regression/grok-tern-d256-tq2_0.gguf loaded via the quantized route (hidden=256 layers=2 heads=4 vocab=98)
+oracle: 5663 val probes (p=97, full split)
+oracle: probes                 = 5663
+oracle: mean |Δlogit|          = 0.020595
+oracle: max  |Δlogit|          = 1.290585
+oracle: worst probe (a=90, b=90): dashi 6.806558 vs served 5.515973
+oracle: mean CE  dashi         = 0.104016
+oracle: mean CE  served        = 0.103558
+oracle: mean ΔCE (served-dashi)= -0.000458
+oracle: argmax agreement       = 5659/5663 (99.9294%)
+oracle: argmax correct  dashi  = 5543/5663 (97.8810%)
+oracle: argmax correct  served = 5543/5663 (97.8810%)

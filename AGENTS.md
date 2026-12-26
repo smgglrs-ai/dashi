@@ -259,7 +259,19 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     3.4e-4 (the fp16-scale seam = stage2 − stage1),
                     argmax agreement 5663/5663 — the served TQ2_0
                     model is behaviorally identical to the trained
-                    model;
+                    model; the d=256 arm (2026-12-26, dashi #3 item 1)
+                    opens the FULL-FORMAT route (trit-dots + Q8K
+                    activation quant through tempura's typed path —
+                    reduction dims ≡ 0 mod 256 make the grain assert
+                    pass): grok-tern-d256 (30k steps, transition at
+                    13,500) served end-to-end with argmax agreement
+                    5658-5659/5663 — the Q8K activation-quant seam
+                    measures ~0.0203 mean |Δlogit| (99% of the
+                    full-format delta; the fp16-scale seam is ~2e-4;
+                    the NEON-vs-scalar trit-dot arm is bit-exact) —
+                    the Q8K quantization IS the format's numerical
+                    identity, and a d=256-class model absorbs it at
+                    −0.05pp correctness;
                     fingerprint subcommand prints the host-class
                     fingerprint + host facts; run writes the BOM manifest
                     (<stem>.manifest, atomic, at launch — dataset hash

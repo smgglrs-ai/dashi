@@ -1,6 +1,33 @@
 # dashi status — current
 
-Last updated: 2026-12-26 (dashi #3 items 2+3 — **THE 15k TRANSITION-WINDOW
+Last updated: 2026-12-26 (dashi #3 item 1 — **THE d=256 FULL-FORMAT
+LOOP IS CLOSED: trit-dots + the Q8K seam through tempura's typed
+serving path, oracle-gated end-to-end**. The arm: grok-long's exact
+recipe at d=256/h4/l2/ff512 (one flag delta from rung-1; dataset hash
+identical), 30k steps on gx10-a772 X925-pinned (the first arm running
+rung-1's adopted pinning standard; 0.935 s/step steady, 7h48m,
+Result=success), det-gate 2×300 PASS (1.196 s/step incl. init),
+fingerprint 0x4558c3d239152736. It GROKS FASTER THAN d=128:
+memorization 1,000 (vs 3,000), ≥90% transition 13,500 (vs 15,000),
+peak val 99.97% @ 24,250. The oracle matrix (5663 probes, both
+hosts): stage-1 arch parity 100% argmax (mean |Δlogit| 1.5e-4);
+stage-2 through the FULL-FORMAT route (from_file_quantized → mmap-typed
+TQ2_0 → mul_mat_q → Q8K activation quant → the trit-dot) 5658/5663
+x86 / 5659/5663 a772-NEON, served correctness 97.83-97.88% (dashi's
+own forward: 97.88%). **The seam attribution: the Q8K activation-quant
+delta is ~0.0203 mean |Δlogit| — 99% of the full-format delta (the
+fp16-scale seam is ~2e-4; the NEON-vs-scalar trit-dot arm is
+BIT-EXACT end-to-end, pinned by TEMPURA_NO_NEON_IQ)** — the Q8K
+activation quantization IS the format's numerical identity, and a
+grokked d=256 model absorbs it at −0.05pp correctness. Cross-host
+export determinism: the GGUF bytes are bit-identical x86-stable vs
+aarch64-nightly (sha256 pinned). The d=128 typed-route panic pinned
+at quantize.rs:223 (k%256!=0) — the negative gate. Artifacts:
+grok-tern-d256-{f32,tq2_0}.gguf + the 6-arm oracle records + the
+store digest; the 407MB store drained from the node after
+hash-verification (29d1da5c…, resumable from the committed
+resume-30000/step-30000 checkpoints). Before this: dashi #3 items
+2+3 — **THE 15k TRANSITION-WINDOW
 SCIENCE: the noise is a standing capacity mask** (wnorm/curv/inspect-grok-tern
 harnesses; the ternary latent ball runs 1.7× f32's weight L2 while 0.75 of it
 is invisible to the forward, the effective weight is 0.83× f32's at matched
