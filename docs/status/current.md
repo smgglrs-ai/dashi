@@ -1,14 +1,18 @@
 # dashi status — current
 
-Last updated: 2026-12-25 (tinyternary, dashi #2 rung 1 — **THE TERNARY
-LINEARS LANDED IN TINYMODEL, GATED GREEN**: BitNet b1.58 QAT behind
-`TinyConfig.ternary` (f32 default bit-identical), DSHK v3 carries the
-flag, `--model tiny-ternary` grokking arm wired, fresh-process resume
-gate PASS at ternary, det-gate PASS at the real arm shape — the fishtank
-training window requested; the export/serving format findings recorded
-on the issue: route (a) llama-arch swiglu + TQ2_0 through tempura's
-validated forward_quantized, zero tempura changes);
-also probe90k, dashi #1 — **THE 90k WD-0.01
+Last updated: 2026-12-26 (tinyternary, dashi #2 rung 1 — **COMPLETE:
+THE TERNARY TINYMODEL GROKS — the first arm (60k steps, grok-long's
+exact recipe, one variable: the weight path) transitioned at 15,000
+steps, 2.8× EARLIER than the f32 baseline's 42,500; memorization
+DELAYED to 3,000 (vs 1,750); final train 100% / val 99.9% / CE 0.017;
+run on gx10-a772 aarch64, 5h58m, full budget; the a772 node is
+fingerprint-IDENTICAL to x86 and replays the recorded grok-smoke
+byte-identically — the first aarch64 bit-class point, a772↔x86
+comparisons are BIT-CLASS; the rung-2 export mapping is fully specified
+on the issue — llama-arch SwiGLU + TQ2_0 through tempura's validated
+forward_quantized, zero tempura changes, rope.dimension_count=0 the
+load-bearing trick);
+before that probe90k, dashi #1 — **THE 90k WD-0.01
 IGNITION PROBE: NEGATIVE** — the drift never ignites; the wd bracket's
 negative is FINAL at this recipe, no schedule search: val 22.83%/CE
 7.22 @ 90k (peak 23.13% @ 88k), memorization 19,750, no S-curve (max
@@ -157,12 +161,54 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
     recorded as the alternate. Two measured-seam obligations for the
     oracle gate: fp16 per-block scale rounding vs dashi's f32 per-tensor
     absmean, and serving-side activation quantization.
-  - **NEXT (this round)**: the fishtank-cpu coordinated window — det-gate
-    at the arm config (2×300) then the first ternary grokking arm at
-    grok-long's exact recipe (wd 0.1, lr 1e-3 constant, B=64, 60k
-    steps, deadline-capped ~7h, niced, MemoryMax=4G, transient systemd
-    service, PID recorded, active polling) — the one-variable comparison
-    against the f32 baseline's 42.5k transition.
+  - **THE RUN (2026-12-25/26, gx10-a772 aarch64, 5h58m04s, full 60k
+    budget)**: `--model tiny-ternary --wd 0.1 --steps 60000` — grok-long's
+    exact recipe, ONE variable. **GROKKED**: memorization at 3,000 (val
+    40.9% there — the ternary bottleneck DELAYS lock-in ~1.5-2× vs f32's
+    1,750); val parked 42-55% from 3k with the monotone precursor decline
+    (4.64 → 1.97 nats by 12k), then the S-curve: 60.7% @ 12.75k → 82.0%
+    @ 14k → 89.1% @ 14.75k → **91.9% @ 15,000 (the ≥90% mark)** → 96.9%
+    @ 16k → 99.4% @ 20k; final train 100% / **val 99.9% / CE 0.017**.
+    **2.8× EARLIER than the f32 baseline's 42,500** — same abrupt-late-
+    generalization class as grok-long (the STRICT analyzer signature
+    fires in neither; the substance is bit-replayable fact). The
+    one-variable read: the absmean quantization noise acts as an implicit
+    regularizer — accelerates generalization, retards memorization. The
+    first architecture-round variant to grok at the recorded f32 recipe
+    (TinyMLM never left the plateau).
+  - **HOST CLASS — a772 is BIT-CLASS with x86**: fingerprint
+    `0x4558c3d239152736` IDENTICAL to laptop/fishtank (third data point,
+    first aarch64), and EMPIRICALLY: a772 regenerates the recorded x86
+    grok-smoke byte-identically (results/grok-smoke-a772-replay.*). a772
+    ↔ x86 comparisons upgrade to BIT-CLASS. Run configuration:
+    single-threaded (the protocol pins it — dashi's training loop has no
+    multi-thread path; every recorded arm matches), unpinned cores (the
+    2×300 arm-config det-gate PASSED bit-identical unpinned —
+    results/grok-detgate-tern.txt; a pinned-X925 probe measured
+    identical wall time; core-class mixing is a timing hazard only for
+    this binary — single-core-class pinning adopted as the standard for
+    FUTURE arms), Nice=15, MemoryMax=4G, linger enabled for the
+    transient service (restored after). **0.294 s/step raw / 0.357
+    effective incl. evals** (aarch64 NEON handles the i8-code accumulate
+    BETTER than the laptop's x86 at 0.714 — x86's auto-vec was the
+    outlier).
+  - **Artifacts**: results/grok-grok-tern.{csv,log,manifest} +
+    grok-tern.stdout.log (committed, `193b914`); the full v2 store (133
+    files, 331 MB: dense every 500, resume every 5k, the append-only
+    sidecar — every 5k boundary a resume/branch point) at
+    results/checkpoints-grok-tern/run-2416795373/ (git-ignored,
+    hash-verified against the node before the node copy was drained);
+    the transition window (12.5k-16k, every 500) is the fossil record
+    for the inspection/Fourier/SVD harnesses.
+  - **Recorded next (the loop's rungs)**: (1) rung 2 — the GGUF EXPORT,
+    fully specified on the issue (llama-arch SwiGLU + TQ2_0, all block
+    scales = f16(per-tensor absmean), `rope.dimension_count=0` the
+    load-bearing trick, two-stage oracle: all-F32 stage-1 arch-parity
+    then TQ2_0 stage-2 seam measurement); (2) the science follow-ups the
+    transition window enables — cross-arm inspection (ternary vs f32
+    l1.ffn localization, the Fourier readout), the wd/lr bracket at the
+    new 15k mark, the batch-scaling law re-measured ternary; (3) the
+    resume/branch machinery now has a ternary stream to exercise.
 - **LR SCHEDULES (feat/lrsched, 2026-12-22): the TinyMLM rung-1
   prerequisite LANDED — dashi's AdamW is scheduled, backward-compatible
   bit for bit.**
