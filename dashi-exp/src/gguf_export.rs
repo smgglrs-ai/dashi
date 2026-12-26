@@ -261,6 +261,22 @@ fn stage_tensors(model: &TinyModel, flavor: ExportFlavor) -> Result<Vec<StagedTe
                 out.push(StagedTensor { name, dims: vec![k as u64, n as u64], ggml_type: GGML_F32, data });
             }
             ExportFlavor::Tq2_0 => {
+                // The ggml-canonical row-multiple grain (found at serve
+                // time, dashi #2 rung 3): the TYPED consume path quantizes
+                // activations per row and indexes weight blocks per row, so
+                // BOTH extents must be ≡ 0 mod 256 — total-elements divis
+                // ibility (pack_tq2_0's assert) is necessary but NOT
+                // sufficient. A violation still exports: the file is
+                // well-formed and rides tempura's f32-dequant loader route
+                // (llama.cpp refuses it outright) — but the trit-dot/Q8K
+                // route is closed, so say so loudly, not silently.
+                if n % 256 != 0 || k % 256 != 0 {
+                    eprintln!(
+                        "export: {name} is [{n}x{k}] — TQ2_0 rows must be ≡ 0 mod 256 for the \
+                         typed serving route (trit-dot + Q8K activations); this file will serve \
+                         only through the f32-dequant loader route"
+                    );
+                }
                 let mut data = Vec::new();
                 pack_tq2_0(&codes, scale, &mut data);
                 out.push(StagedTensor { name, dims: vec![k as u64, n as u64], ggml_type: GGML_TQ2_0, data });
@@ -686,6 +702,124 @@ mod tests {
     }
 
     use std::path::PathBuf;
+
+    /// The d=256 arm's format contract (dashi #3 item 1): at the
+    /// 256-grain-legal shape every TQ2_0 tensor's extents are ≡ 0 mod
+    /// 256 on BOTH axes, and the packed bytes are exactly what the
+    /// typed serving route's `quantized_row_size` derives per row
+    /// (k/256 · 66 bytes) — the file a772's NEON trit-dot + Q8K
+    /// activation-quant path consumes. The d=128 shape (row-multiple
+    /// violation) still exports but only rides the f32-dequant route.
+    #[test]
+    fn tq2_0_row_grain_at_the_d256_arm_shape() {
+        let config = TinyConfig {
+            vocab: 98,
+            d_model: 256,
+            n_heads: 4,
+            n_layers: 2,
+            d_ff: 512,
+            max_seq: 8,
+            seed: 0x0F7,
+            ternary: true,
+        };
+        let model = TinyModel::new(config);
+        let dir = if Path::new("/tmp/opencode").is_dir() {
+            "/tmp/opencode".to_string()
+        } else {
+            std::env::temp_dir().to_string_lossy().into_owned()
+        };
+        let path = PathBuf::from(dir).join(format!("dashi-gguf-d256-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        let tq_file = path.join("d256-tq2.gguf");
+        export_gguf(&model, ExportFlavor::Tq2_0, &tq_file).unwrap();
+
+        // minimal tensor-info reader (the layout test's, size-focused)
+        let data = std::fs::read(&tq_file).unwrap();
+        let mut o = 0usize;
+        let u32le = |d: &[u8], o: &mut usize| {
+            let v = u32::from_le_bytes(d[*o..*o + 4].try_into().unwrap());
+            *o += 4;
+            v
+        };
+        let u64le = |d: &[u8], o: &mut usize| {
+            let v = u64::from_le_bytes(d[*o..*o + 8].try_into().unwrap());
+            *o += 8;
+            v
+        };
+        let string = |d: &[u8], o: &mut usize| {
+            let len = u64le(d, o) as usize;
+            let s = String::from_utf8(d[*o..*o + len].to_vec()).unwrap();
+            *o += len;
+            s
+        };
+        assert_eq!(u32le(&data, &mut o), GGUF_MAGIC);
+        assert_eq!(u32le(&data, &mut o), GGUF_VERSION);
+        let tensor_count = u64le(&data, &mut o) as usize;
+        let kv_count = u64le(&data, &mut o) as usize;
+        for _ in 0..kv_count {
+            string(&data, &mut o);
+            let t = u32le(&data, &mut o);
+            match t {
+                KV_U32 | KV_I32 | KV_F32 => o += 4,
+                KV_STRING => {
+                    string(&data, &mut o);
+                }
+                KV_ARRAY => {
+                    let elem = u32le(&data, &mut o);
+                    let n = u64le(&data, &mut o) as usize;
+                    for _ in 0..n {
+                        match elem {
+                            KV_STRING => {
+                                string(&data, &mut o);
+                            }
+                            KV_I32 | KV_F32 | KV_U32 => o += 4,
+                            _ => panic!("test reader: elem {elem}"),
+                        }
+                    }
+                }
+                _ => panic!("test reader: type {t}"),
+            }
+        }
+        let mut tq_tensors = 0usize;
+        let mut spans: Vec<(usize, usize)> = Vec::new(); // (off, ty-derived size)
+        for _ in 0..tensor_count {
+            let name = string(&data, &mut o);
+            let n_dims = u32le(&data, &mut o) as usize;
+            let mut dims = Vec::new();
+            for _ in 0..n_dims {
+                dims.push(u64le(&data, &mut o));
+            }
+            let ty = u32le(&data, &mut o);
+            let off = u64le(&data, &mut o) as usize;
+            let size = match ty {
+                GGML_F32 => (dims.iter().product::<u64>() * 4) as usize,
+                GGML_TQ2_0 => {
+                    tq_tensors += 1;
+                    // ne = [k, n] for dashi's row-major [n][k]
+                    let (k, n) = (dims[0] as usize, dims[1] as usize);
+                    assert_eq!(k % 256, 0, "{name}: reduction dim k={k} must be ≡ 0 mod 256");
+                    assert_eq!(n % 256, 0, "{name}: output dim n={n} must be ≡ 0 mod 256");
+                    // the typed route derives bytes PER ROW: n × (k/256 · 66)
+                    n * (k / 256) * 66
+                }
+                _ => panic!("test reader: type {ty}"),
+            };
+            spans.push((off, size));
+        }
+        // the loader sizes tensors from ADJACENT offsets: contiguity is
+        // the serve-time contract (mul_mat_q asserts src0.len() ==
+        // n · quantized_row_size(k, TQ2_0))
+        let data_start = o.div_ceil(GGUF_ALIGNMENT) * GGUF_ALIGNMENT;
+        let mut cursor = 0usize;
+        for (off, size) in &spans {
+            assert_eq!(*off, cursor, "tensor offsets must be contiguous");
+            cursor += size;
+        }
+        assert_eq!(data_start + cursor, data.len(), "the file must end at the last tensor's last byte");
+        // 7 ternary projections × 2 layers
+        assert_eq!(tq_tensors, 14);
+        let _ = std::fs::remove_dir_all(&path);
+    }
 
     /// The exporter refuses the f32 model (the export is the ternary
     /// path's bridge).
