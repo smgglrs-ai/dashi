@@ -1,6 +1,40 @@
 # dashi status — current
 
-Last updated: 2026-12-26 (dashi #3 item 1 — **THE d=256 FULL-FORMAT
+Last updated: 2026-12-27 (dashi #3 items 4+5 — **THE BATCH BRACKET
+CLOSES THE NARROW-BASIN PICTURE ON THE BATCH AXIS, AND THE BRANCH
+MACHINERY PROVES THE FAILED RUNG WAS PARKED, NOT LOST**. Item 4: the
+f32 recipe's B=64 assumption re-checked with tern-b32/tern-b128 (one
+variable each, det-gate-green, 25k steps, gx10-9b99 X925-pinned):
+memorization is examples-anchored EXACTLY across the bracket
+(128-152k examples in all arms), the wd-driven precursor is
+examples-anchored only DOWN to B=32 (1.01× the baseline per example;
+projected ignition ~960k examples = the baseline's own) and COLLAPSES
+at B=128 (0.216× per example; 3.2M examples burned with no ignition,
+projected ~4.5M) — T_steps(B) is U-shaped, **B=64 is the batch
+OPTIMUM: the mechanism imposes a batch-size basin, no literature
+steps- or examples-scaling holds, and item 3's narrow-basin verdict
+extends to the batch axis**; wnorm grounds it (the latent ball at
+fixed steps is monotone in B: 116/100/147, so B=128 needs ~10k more
+steps of contraction toward the ~100-140 transition zone). Item 5:
+the store's first arm-scale step-N branch — the wd-0.01 rung's 25k
+point resumed with wd 0.1 restored — **RECOVERS: 50% at branch+9,000,
+≥90% at branch+13,250, final 99.13%/CE 0.059**; the ball contracts
+238.8→104.9, γ re-fines 0.147→0.091, the precursor resumes at
+−1.76e-4 nats/step, and the transition fires exactly when CE re-enters
+the 1.7-1.9 ignition band — **the wd-0.01 rung was a parked
+meta-stable memorizer, not an exited basin** (the f32 90k-probe
+negative stands: wd-0.01 alone never ignites, but re-engaging the
+engine is sufficient). The parent was REGENERATED bit-identically on
+the recording host (the branch needs the parent's sidecar, drained
+after item 3) and BYTE-GATED (CSV data rows + resume-25000 sha vs the
+preserved copy) before any branch ran; the two-segment bit-identity
+gate PASS; the manifest carries the full DAG citation. The round also
+found + fixed a latent branch-machinery bug (b744a49:
+config_model_kind predates the tiny-ternary kind and refused every
+ternary parent — regression-pinned at both tiers, battery green).
+Artifacts: results/items45-analysis.md + all arm/wnorm/curv records;
+node drained, continuation points preserved (checkpoints-batch-{b32,
+b128}, checkpoints-wd001r). Before this: dashi #3 item 1 — **THE d=256 FULL-FORMAT
 LOOP IS CLOSED: trit-dots + the Q8K seam through tempura's typed
 serving path, oracle-gated end-to-end**. The arm: grok-long's exact
 recipe at d=256/h4/l2/ff512 (one flag delta from rung-1; dataset hash
