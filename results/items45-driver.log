@@ -1,0 +1,21 @@
+[2026-12-26 19:14:52] === items45 driver start (pid 483897, host gx10-9b99.local) ===
+host_class_fingerprint: 0x4558c3d239152736
+host_arch: aarch64
+host_uname_m: aarch64
+host_glibc: ldd (GNU libc) 2.39
+host_rustc: unavailable
+[2026-12-26 19:14:52] stage 1: det-gate tern-b32 (B=32) starting
+[2026-12-26 19:17:57] stage 1: det-gate tern-b32 PASS; run starting
+[2026-12-26 20:46:28] stage 1: run tern-b32 exited rc=0 (124 = deadline truncation, partials on disk)
+[2026-12-26 20:46:28] STAGE b32 COMPLETE
+[2026-12-26 20:46:28] stage 2: det-gate tern-b128 (B=128) starting
+[2026-12-26 20:53:55] stage 2: det-gate tern-b128 PASS; run starting
+[2026-12-27 01:25:04] stage 2: run tern-b128 exited rc=0
+[2026-12-27 01:25:04] STAGE b128 COMPLETE
+[2026-12-27 01:25:04] stage 3: wd-0.01 parent replay starting (25k)
+[2026-12-27 03:54:24] stage 3: replay exited rc=0
+[2026-12-27 03:54:24] stage 3: replay BYTE-GATES PASS (CSV data rows + resume-25000 sha)
+[2026-12-27 03:54:24] STAGE replay COMPLETE
+[2026-12-27 03:54:24] stage 4: fresh-config det-gate at the branch config (wd 0.1, B=64)
+[2026-12-27 03:58:56] stage 4: det-gate PASS; two-segment branch bit-identity gate starting
+[2026-12-27 03:58:56] FAIL: branch gate segment a — ABORTING the chain (fail-closed)

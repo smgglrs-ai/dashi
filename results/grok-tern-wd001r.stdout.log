@@ -1,0 +1,11 @@
+=== grok-branch from step 25000 of run "grok-tern-wd001" ===
+parent fingerprint: 0x4558c3d239152736
+parent config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=25000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tiny-ternary
+delta: wd: 0.01 -> 0.1
+=== grokking pilot: results/grok-tern-wd001r ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=50000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary
+wall: 2h29m30s (2.8 steps/s)
+memorization step: 25250 (val_acc 0.4267 there)
+generalization step (val_acc >= 0.90): 38250
+final @ step 50000: train_loss=0.030385 train_acc=0.9985 val_loss=0.058845 val_acc=0.9913
+GROKKING SIGNATURE: NOT observed
