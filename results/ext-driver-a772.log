@@ -1,0 +1,18 @@
+[2026-12-27 16:12:28] === ext driver a772 start (pid 811286, host gx10-a772.local) ===
+[2026-12-27 16:12:28] stage 1: fingerprint gate PASS (0x4558c3d239152736)
+[2026-12-27 16:12:28] stage 2: precheck b128 starting (500 steps vs committed rows)
+[2026-12-27 16:18:09] stage 2: PRECHECK-PASS (b128 rows bit-identical)
+[2026-12-27 16:18:09] stage 3: det-gate tern-b128x (B=128, wd 0.1) starting
+[2026-12-27 16:25:38] stage 3: det-gate PASS; the b128 extension run starting (0->40000)
+[2026-12-27 23:39:59] stage 4: b128x run exited rc=0 (124 = deadline truncation, partials on disk)
+[2026-12-27 23:39:59] stage 4: b128x BYTE-GATES PASS (rows 0..25000 + resume-25000 sha)
+[2026-12-27 23:39:59] STAGE b128x COMPLETE
+[2026-12-27 23:39:59] stage 5: wnorm b128x starting (25000:40000:500)
+wnorm: config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=30000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tiny-ternary
+wnorm: stream: /home/fdupont/dashi-ext-round/dashi/results/grok-tern-b128x-store/run-2416795373
+wnorm: 31 checkpoints
+wnorm: wrote /home/fdupont/dashi-ext-round/dashi/results/b128x-wnorm-tensors.csv
+wnorm: wrote /home/fdupont/dashi-ext-round/dashi/results/b128x-wnorm-steps.csv
+wnorm: wrote /home/fdupont/dashi-ext-round/dashi/results/b128x-wnorm-summary.md
+[2026-12-27 23:39:59] STAGE wnorm COMPLETE
+[2026-12-27 23:39:59] === ext driver a772 COMPLETE ===
