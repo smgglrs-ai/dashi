@@ -159,6 +159,7 @@ fn config_model_kind(config_line: &str) -> &'static str {
         .and_then(|f| f.get(6..));
     match field {
         Some("tinymlm") => "tinymlm",
+        Some("tiny-ternary") => "tiny-ternary",
         _ => "tiny",
     }
 }
@@ -220,6 +221,35 @@ mod tests {
     fn model_kind_reads_the_optional_field() {
         assert_eq!(config_model_kind("p=97 wd=0.1"), "tiny");
         assert_eq!(config_model_kind("p=97 wd=0.1 model=tinymlm"), "tinymlm");
+        assert_eq!(config_model_kind("p=97 wd=0.1 model=tiny-ternary"), "tiny-ternary");
+    }
+
+    /// The ternary parent regression: a tiny-ternary parent's config line
+    /// carries `model=tiny-ternary`, and the model-kind guard must read it
+    /// back as the SAME kind the segment drives (found live on the item-5
+    /// branch arm — the guard predates the tiny-ternary kind and mapped it
+    /// to "tiny", refusing every ternary branch).
+    #[test]
+    fn provenance_load_accepts_a_tiny_ternary_parent() {
+        let dir = crate::test_util::scratch_dir("branch-tern");
+        let mut parent_cfg = crate::test_util::demo_cfg(40, 0.0);
+        parent_cfg.model = ModelKind::TinyTernary;
+        let stem = dir.join("parent");
+        let mut out = Some(crate::grokking::RunOutput::create(&stem, &parent_cfg).unwrap());
+        crate::grokking::run(&parent_cfg, &mut out);
+        drop(out);
+
+        let store = crate::test_util::store_dir_of(&stem, &parent_cfg);
+        let resume_path = store.join("resume-40.dshk");
+        assert!(resume_path.is_file(), "missing {resume_path:?}");
+        let manifest = stem.with_extension("manifest");
+
+        let mut seg_cfg = crate::test_util::demo_cfg(80, 0.1);
+        seg_cfg.model = ModelKind::TinyTernary;
+        let prov = ParentProvenance::load(&seg_cfg, &resume_path, &manifest).unwrap();
+        assert!(prov.delta.contains("wd: 0 -> 0.1"), "delta: {}", prov.delta);
+        assert_eq!(prov.kind(), "grok-branch");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The full provenance load against a REAL parent run: manifest +
