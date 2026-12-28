@@ -1,0 +1,49 @@
+[2026-12-27 16:10:20] === ext driver 9b99 start (pid 641155, host gx10-9b99.local, binary 2026-12-27 04:04:58) ===
+[2026-12-27 16:10:20] stage 0: fingerprint gate PASS (0x4558c3d239152736)
+[2026-12-27 16:10:20] stage 1: precheck b32 starting (500 steps vs committed rows)
+[2026-12-27 16:12:23] stage 1: PRECHECK-PASS (b32 rows bit-identical)
+[2026-12-27 16:12:23] stage 2: det-gate tern-b32x (B=32, wd 0.1) starting
+[2026-12-27 16:15:27] stage 2: det-gate PASS; the b32 extension run starting (0->40000)
+[2026-12-27 18:37:12] stage 3: b32x run exited rc=0 (124 = deadline truncation, partials on disk)
+[2026-12-27 18:37:12] stage 3: b32x BYTE-GATES PASS (rows 0..25000 + resume-25000 sha)
+[2026-12-27 18:37:12] stage 4: wnorm b32x starting (25000:40000:500)
+wnorm: config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=30000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tiny-ternary
+wnorm: stream: /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/grok-tern-b32x-store/run-2416795373
+wnorm: 31 checkpoints
+wnorm: wrote /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/b32x-wnorm-tensors.csv
+wnorm: wrote /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/b32x-wnorm-steps.csv
+wnorm: wrote /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/b32x-wnorm-summary.md
+[2026-12-27 18:37:12] stage 4: wnorm b32x done
+[2026-12-27 18:37:12] STAGE b32x COMPLETE
+[2026-12-27 18:37:12] stage 5: wd-0.01 parent replay starting (0->25000; the branch machinery needs the store)
+[2026-12-27 21:07:01] stage 5: parent replay exited rc=0
+[2026-12-27 21:07:01] stage 5: parent BYTE-GATES PASS (CSV + manifest + resume-25000 sha; 15k/20k points present)
+[2026-12-27 21:07:01] STAGE parent COMPLETE
+[2026-12-27 21:07:01] stage 6: det-gate at the branch config (wd 0.1, B=64) starting
+[2026-12-27 21:11:33] stage 6: det-gate PASS
+[2026-12-27 21:11:33] stage 7: two-seg gate at 15000 starting
+[2026-12-27 21:15:34] stage 7: two-seg gate at 15000 PASS (segments bit-identical)
+[2026-12-27 21:15:34] stage 7: two-seg gate at 20000 starting
+[2026-12-27 21:19:35] stage 7: two-seg gate at 20000 PASS (segments bit-identical)
+[2026-12-27 21:19:35] stage 8: branch15 run starting (wd 0.01 -> 0.1 at 15k, to 35000)
+[2026-12-27 23:19:19] stage 8: branch15 exited rc=0
+[2026-12-27 23:19:19] STAGE branch15 COMPLETE
+[2026-12-27 23:19:19] stage 9: branch20 run starting (wd 0.01 -> 0.1 at 20k, to 40000)
+[2026-12-28 01:19:05] stage 9: branch20 exited rc=0
+[2026-12-28 01:19:05] STAGE branch20 COMPLETE
+[2026-12-28 01:19:05] stage 10: wnorm branch15 starting (15500:35000:500)
+wnorm: config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=30000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tiny-ternary
+wnorm: stream: /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/grok-tern-wd001r15-store/run-2416795373
+wnorm: 40 checkpoints
+wnorm: wrote /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/wd001r15-wnorm-tensors.csv
+wnorm: wrote /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/wd001r15-wnorm-steps.csv
+wnorm: wrote /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/wd001r15-wnorm-summary.md
+[2026-12-28 01:19:05] stage 10: wnorm branch20 starting (20500:40000:500)
+wnorm: config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=30000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tiny-ternary
+wnorm: stream: /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/grok-tern-wd001r20-store/run-2416795373
+wnorm: 40 checkpoints
+wnorm: wrote /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/wd001r20-wnorm-tensors.csv
+wnorm: wrote /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/wd001r20-wnorm-steps.csv
+wnorm: wrote /home/fdupont/Code/github.com/smgglrs-ai/dashi/results/wd001r20-wnorm-summary.md
+[2026-12-28 01:19:06] STAGE wnorm COMPLETE
+[2026-12-28 01:19:06] === ext driver 9b99 COMPLETE ===
