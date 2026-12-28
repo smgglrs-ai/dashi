@@ -24,5 +24,8 @@ dashi-opt = { path = "dashi-opt" }
 dashi-train = { path = "dashi-train" }
 dashi-model = { path = "dashi-model" }
 dashi-exp = { path = "dashi-exp" }
-tp-ring = { path = "../tempura/crates/tp-ring" }
+# The org's collectives crate (org #7): consumed via git dep pinned to a
+# tag — the cross-repo PATH dep (../tempura/crates/tp-ring) is DEAD, and
+# with it the sibling-tempura requirement for dashi's own battery.
+tp-ring = { git = "https://github.com/smgglrs-ai/collectives", tag = "v0.2.0" }
 proptest = "1"

@@ -33,7 +33,7 @@ content = "Backward passes are hand-written, one per differentiable block, with 
 
 [[extra.list]]
 title = "Order-faithful collectives"
-content = "Data-parallel gradient sync over tempura's <code>tp-ring</code>: the reduction order IS the schedule, bit-exact against an order-faithful reference, independent of message timing. World size is part of the experiment's identity."
+content = "Data-parallel gradient sync over the org's <code>tp-ring</code> crate (git dep, org #7): the reduction order IS the schedule, bit-exact against an order-faithful reference, independent of message timing. World size is part of the experiment's identity."
 
 [[extra.list]]
 title = "Verification-first"

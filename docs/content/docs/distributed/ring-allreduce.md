@@ -1,6 +1,6 @@
 +++
 title = "The ring allreduce"
-description = "tempura's tp-ring: the reduction order IS the schedule — cross-rank determinism without consensus."
+description = "The org's tp-ring crate (org #7): the reduction order IS the schedule — cross-rank determinism without consensus."
 weight = 20
 template = "docs/page.html"
 
@@ -14,9 +14,10 @@ when the network lets them. If the sum's *grouping* depended on arrival
 order, the sum's *value* would differ run to run — and
 [reduction order is the spec](../../foundations/reduction-order/).
 
-The ring allreduce — inherited verbatim from tempura's
-[`tp-ring`](https://github.com/smgglrs-ai/tempura/tree/main/crates/tp-ring)
-crate — solves this structurally: **the reduction order is the schedule**.
+The ring allreduce — inherited verbatim from the org's
+[`tp-ring`](https://github.com/smgglrs-ai/collectives) crate (extracted from
+tempura in [org #7](https://github.com/smgglrs-ai/org/issues/7)) —
+solves this structurally: **the reduction order is the schedule**.
 No consensus, no arrival-order dependence; just a fixed chunk rotation.
 
 ## The schedule identity

@@ -12,8 +12,9 @@ artifact, not about the run.
   runs, replayable and diffable.
 - **No autograd** — hand-written backward passes with fixed reduction
   orders, each gated against finite differences.
-- **Order-faithful collectives** — data-parallel gradient sync over
-  tempura's [tp-ring](../tempura/crates/tp-ring): the reduction order is the
+- **Order-faithful collectives** — data-parallel gradient sync over the
+  org's [tp-ring](https://github.com/smgglrs-ai/collectives) crate (git dep,
+  extracted from tempura in org #7): the reduction order is the
   schedule, bit-exact against an order-faithful reference, independent of
   message timing.
 - **Verification-first** — Kani harnesses, Verus modules, TLA+ protocol

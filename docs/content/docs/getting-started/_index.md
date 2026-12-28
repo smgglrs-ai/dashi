@@ -9,12 +9,15 @@ template = "docs/section.html"
 toc = false
 +++
 
-dashi is a five-crate Cargo workspace. Clone it next to a tempura checkout —
-the `tp-ring` path dependency expects the sibling layout:
+dashi is a five-crate Cargo workspace. Since org #7 the ring collective
+rides a git dep (`smgglrs-ai/collectives`, tag `v0.2.0`) — no sibling
+checkout is needed for the battery. A tempura checkout next to this repo
+remains optional, needed only by dashi-exp's opt-in `serve-oracle`
+feature (it path-deps tempura-engine):
 
 ```text
 ~/Code/github.com/smgglrs-ai/
-    tempura/     # the inference engine (tp-ring lives in crates/tp-ring)
+    tempura/     # optional: only dashi-exp --features serve-oracle needs it
     dashi/       # this repo
 ```
 
