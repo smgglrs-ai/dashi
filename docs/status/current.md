@@ -1,6 +1,42 @@
 # dashi status — current
 
-Last updated: 2026-12-27 (dashi #3 items 4+5 — **THE BATCH BRACKET
+Last updated: 2026-12-28 (dashi #3 extensions round — **THE
+PROJECTED IGNITIONS ARE MEASURED: the U-law holds on both arms, and
+the recovery is branch-anchored**. The b32 extension (0->40k, fresh
+run byte-gated at 25k against the committed record: data rows +
+resume-25000 sha; the fresh-run-then-extend design validated as a
+continuation protocol): the transition FIRES at 28,250 steps = 904k
+examples (CE 1.8440, inside the 1.7-1.9 ignition band; 6% under the
+projected 960k) — **the U-law's first predicted ignition CONFIRMED**;
+the rise is per-step-stretched ~2x (89.3% peak @39,750, T_90 ~40k;
+resume-40000 preserved). The b128 extension (0->40k on gx10-a772, a
+fresh clone + build whose precheck + byte-gates prove it reproduces
+the 9b99-recorded trajectory bit-identically then extends it — the
+cross-host bit-class claim exercised at full scale): **B=128 DOES
+transition — ignition at 38,000 steps = 4.864M examples** (8% past
+the projected 4.5M; the "collapse" is a rate story, not a cliff;
+65.2% @40k mid-climb, T_90 projects ~42k, resume-40000 preserved).
+The pair pins two structural facts: **the ignition CE is
+batch-invariant (b32 1.8440 vs b128 1.8439)** and **the ball at
+ignition is monotone in B (~100/121/165, gamma riding 0.090/0.099/
+0.110)** — the trigger is CE-thresholded, not ball-thresholded. The
+recovery-basin bracket (wd 0.01 -> 0.1 restored at 15k and 20k over
+the byte-gated parent regeneration — CSV + manifest + sha; two-seg
+resume bit-identity gates PASS at both branch points): **the
+recovery's ignition is BRANCH-ANCHORED** — offsets +11,250/+10,250/
++10,000 to the band and +14,500/+14,000/+13,250 to 90% across
+restores at 15k/20k/25k whose plateau states differ 28% in ball size;
+a weak second-order correction (earlier restores descend faster per
+step, −2.29e-4 vs −2.12e-4) partially offsets their larger CE gaps;
+both branches recover fully (99.27% @35k / 99.73% @40k, ball -> 111/
+113, gamma -> 0.091/0.094). **T_onset(B) is now measured at all
+three points: 28,250 — 12,000 — 38,000 (projections were within
+6-8%); B=64 confirmed as the batch optimum.** Branch chronology
+sidecars are now preserved alongside resume points (the
+parent-regeneration wrinkle closed for future branches). Artifacts:
+results/extensions-analysis.md + all arm/gate/wnorm records; nodes
+drained after hash-verified collection, a772's isolated clone
+deleted, linger restored, leases released. Before this: dashi #3 items 4+5 — **THE BATCH BRACKET
 CLOSES THE NARROW-BASIN PICTURE ON THE BATCH AXIS, AND THE BRANCH
 MACHINERY PROVES THE FAILED RUNG WAS PARKED, NOT LOST**. Item 4: the
 f32 recipe's B=64 assumption re-checked with tern-b32/tern-b128 (one
