@@ -10,7 +10,7 @@ toc = false
 +++
 
 dashi is a five-crate Cargo workspace. Since org #7 the ring collective
-rides a git dep (`smgglrs-ai/tp-ring`, tag `v0.1.0`) — no sibling
+rides a git dep (`smgglrs-ai/collectives`, tag `v0.2.0`) — no sibling
 checkout is needed for the battery. A tempura checkout next to this repo
 remains optional, needed only by dashi-exp's opt-in `serve-oracle`
 feature (it path-deps tempura-engine):

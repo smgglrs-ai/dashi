@@ -25,7 +25,7 @@ Record session progress there; archive completed items to `docs/history/`.**
    (proptest) and a fixed-order reference; there is no autograd engine in
    the trust base.
 3. **Order-faithful collectives.** The DP gradient allreduce IS the org's
-   tp-ring crate (git dep `smgglrs-ai/tp-ring` @ `v0.1.0`, extracted from
+   tp-ring crate (git dep `smgglrs-ai/collectives` @ `v0.2.0`, extracted from
    tempura in org #7 — the cross-repo path dep is dead): the reduction
    order is the schedule, bit-exact against `ring_reference`, independent
    of message timing. World size is part of the experiment's identity —
