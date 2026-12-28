@@ -1,0 +1,12 @@
+precheck b128 2026-12-28T20:47:10+01:00: the recorded binary replays the committed b128x rows bit-identically on gx10-a772.local
+--- fresh rows:
+step,train_loss,train_acc,val_loss,val_acc
+0,4.648323,0.008000,4.642999,0.009667
+250,4.013647,0.189500,4.703802,0.032000
+500,1.823961,0.670000,4.388761,0.212667
+--- committed rows:
+step,train_loss,train_acc,val_loss,val_acc
+0,4.648323,0.008000,4.642999,0.009667
+250,4.013647,0.189500,4.703802,0.032000
+500,1.823961,0.670000,4.388761,0.212667
+PRECHECK-PASS

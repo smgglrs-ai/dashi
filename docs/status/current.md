@@ -1,6 +1,48 @@
 # dashi status — current
 
-Last updated: 2026-12-28 (dashi #3 extensions round — **THE
+Last updated: 2026-12-28/29 (dashi #3 T_90 extensions round, IN
+FLIGHT — **THE U-LAW'S T_90(B) CURVE IS BEING PINNED AT ITS TWO
+REMAINING POINTS; THE LEFT ARM IS MEASURED**. Protocol note: the
+mandated resume-from-preserved-resume-40000 path is BLOCKED — the
+parent sidecars were drained with the stores (only the bare
+resume-*.dshk are preserved on the laptop), and the resume
+machinery fail-closes on a short log (read_range: "log is shorter
+than the referenced range") — so the recorded round's validated
+FRESH-RUN-THEN-EXTEND pattern runs instead: a fresh 0->N run,
+BYTE-GATED at 40k (data rows 0..40000 vs the committed b32x/b128x
+CSVs + the preserved resume-40000 shas `8f76f4f2…`/`f148f1ec…`,
+fail-closed) before any extension row is trusted. Host: gx10-a772
+(the only free GB10 — the m>16 bisect holds 9b99, StreamK holds
+d33b), both arms SERIAL (b32 first, b128 overnight), the recorded
+round's c34bffb binary reused (sha-verified copy from 9b99,
+precheck-proven per arm on a772), X925-pinned single-threaded
+under systemd-run --user (Nice=15, MemoryMax=4G/SwapMax=0), leases
+gb10-a772 + repo-dashi held. **ARM 1 LANDED: T_90(B=32) = 40,250**
+(first eval grid point with val_acc >= 0.90, CE 0.520; the recorded
+projection ~40-41k HOLDS) — the rise completes to 96.7% @43k with
+the S-curve's wobble (0.846 dip @40.5k inside the climb); the ball
+does NOT contract post-crossing at B=32 (wnorm 129.5 -> 130.8 ->
+129.9 through 40k-43k, gamma ~0.106, noise_rel 0.785-0.789 — the
+standing mask holds; contrast the wd-restore branches' 238->105
+contraction); byte-gates PASS (rc=0, 2h32m, 4.7 steps/s); artifacts
+grok-tern-b32x-t90.* + b32x-t90-wnorm-* committed, continuation
+points resume-{41000,42000,43000}.dshk + chronology.dshl preserved
+(hash-verified) in results/checkpoints-b32x-t90/ (git-ignored).
+**ARM 2 IN FLIGHT on a772**: tern-b128x-t90 fresh 0->46,000
+(projected T_90 ~42-44k from the fast mid-climb 65.2% @40k),
+started 23:26:50 CET, ETA ~07:45 + wnorm ~08:10; driver
+results/t90-driver-a772.sh (the full fail-closed chain:
+fingerprint -> precheck -> det-gate per arm, byte-gates at 40k),
+unit dashi-t90-a772.service (MainPID 1024430), marker t90-b128 at
+~/dashi-t90-markers/. RESUME-IF-FOUND: collect
+~/dashi-t90-round/results/grok-tern-b128x-t90.{csv,log,manifest,
+stdout.log} + b128x-t90-wnorm-* + precheck/detgate txts + the
+store's resume-{44000,45000,46000}.dshk + chronology.dshl to
+results/ + results/checkpoints-b128x-t90/, sha-verify against the
+node, commit -s, drain BOTH stores from a772 after collection,
+disable linger, release gb10-a772 + repo-dashi, then write the
+completed-curve analysis + the dashi #3 milestone. Before this:
+dashi #3 extensions round — **THE
 PROJECTED IGNITIONS ARE MEASURED: the U-law holds on both arms, and
 the recovery is branch-anchored**. The b32 extension (0->40k, fresh
 run byte-gated at 25k against the committed record: data rows +

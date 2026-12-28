@@ -1,0 +1,7 @@
+=== grokking pilot: results/grok-tern-b32x-t90 ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=32 steps=43000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=1000
+wall: 2h32m11s (4.7 steps/s)
+memorization step: 8500 (val_acc 0.4143 there)
+generalization step (val_acc >= 0.90): 40250
+final @ step 43000: train_loss=0.024301 train_acc=1.0000 val_loss=0.261707 val_acc=0.9667
+GROKKING SIGNATURE: NOT observed

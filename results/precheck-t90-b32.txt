@@ -1,0 +1,12 @@
+precheck b32 2026-12-28T20:38:24+01:00: the recorded binary (9b99 c34bffb build) replays the committed b32x rows bit-identically on gx10-a772.local
+--- fresh rows:
+step,train_loss,train_acc,val_loss,val_acc
+0,4.648323,0.008000,4.642999,0.009667
+250,4.574623,0.011000,4.608286,0.011667
+500,4.561126,0.012500,4.634569,0.009333
+--- committed rows:
+step,train_loss,train_acc,val_loss,val_acc
+0,4.648323,0.008000,4.642999,0.009667
+250,4.574623,0.011000,4.608286,0.011667
+500,4.561126,0.012500,4.634569,0.009333
+PRECHECK-PASS
