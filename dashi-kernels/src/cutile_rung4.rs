@@ -68,7 +68,8 @@ pub mod kernels {
         let part_wr = w.partition(shape![D]);
         let xt: Tile<f32, { [D] }> = part_xr.load([pid]);
         let wt: Tile<f32, { [D] }> = part_wr.load([pid]);
-        out.store(wt * s * xt);
+        let sb = s.broadcast(shape![D]);
+        out.store(wt * sb * xt);
     }
 
     /// RMSNorm backward, one program per row: the exact adjoint's op
@@ -120,8 +121,11 @@ pub mod kernels {
         let dt: Tile<f32, { [D] }> = part_dr.load([pid]);
         // d_x = (s·w)·d − (s³/n · x)·dot ; d_w = (d·s)·x — the
         // reference's left-associative orders
-        d_x.store(s * wt * dt - s3_over_n * xt * dot);
-        d_w.store(dt * s * xt);
+        let sb = s.broadcast(shape![D]);
+        let s3b = s3_over_n.broadcast(shape![D]);
+        let dotb = dot.broadcast(shape![D]);
+        d_x.store(sb * wt * dt - s3b * xt * dotb);
+        d_w.store(dt * sb * xt);
     }
 }
 
