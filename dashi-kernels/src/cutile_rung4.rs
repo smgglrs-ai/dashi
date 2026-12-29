@@ -219,7 +219,7 @@ pub mod kernels {
         let part_q = q.partition(shape![1]);
         let part_k = k.partition(shape![1]);
         let scale_t: Tile<f32, { [1] }> = broadcast_scalar(scale, shape![1]);
-        let ninf: Tile<f32, { [1] }> = broadcast_scalar(f32::NEG_INFINITY, shape![1]);
+        let ninf: Tile<f32, { [1] }> = broadcast_scalar(-3.4028235e38_f32, shape![1]);
 
         // pass 1: the row max over the scores (the j-ascending max
         // chain of the production row-softmax)
@@ -295,7 +295,7 @@ pub mod kernels {
         let part_lt = target_logits.partition(shape![1]);
         let base = i * V;
         // m = max(logits) — the ascending max chain
-        let ninf: Tile<f32, { [1] }> = broadcast_scalar(f32::NEG_INFINITY, shape![1]);
+        let ninf: Tile<f32, { [1] }> = broadcast_scalar(-3.4028235e38_f32, shape![1]);
         let mut m = ninf;
         for j in 0i32..V {
             let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
@@ -353,7 +353,7 @@ pub mod kernels {
         let i = program_id(0);
         let part_l = logits.partition(shape![1]);
         let base = i * V;
-        let ninf: Tile<f32, { [1] }> = broadcast_scalar(f32::NEG_INFINITY, shape![1]);
+        let ninf: Tile<f32, { [1] }> = broadcast_scalar(-3.4028235e38_f32, shape![1]);
         let mut m = ninf;
         for j in 0i32..V {
             let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
