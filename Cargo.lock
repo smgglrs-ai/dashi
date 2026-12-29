@@ -377,7 +377,7 @@ dependencies = [
  "dashi-data",
  "dashi-kernel-api",
  "dashi-opt",
- "tp-ring 0.2.0",
+ "tp-ring",
 ]
 
 [[package]]
@@ -1467,7 +1467,7 @@ dependencies = [
  "tempura-kernels",
  "thiserror 2.0.24",
  "tokenizers",
- "tp-ring 0.1.0",
+ "tp-ring",
  "vstd",
 ]
 
@@ -1496,7 +1496,7 @@ dependencies = [
  "staticpar",
  "tempura-kernel-api",
  "thiserror 2.0.24",
- "tp-ring 0.1.0",
+ "tp-ring",
 ]
 
 [[package]]
@@ -1611,10 +1611,6 @@ checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
-
-[[package]]
-name = "tp-ring"
-version = "0.1.0"
 
 [[package]]
 name = "tp-ring"
