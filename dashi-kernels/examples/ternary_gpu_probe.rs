@@ -1219,6 +1219,371 @@ fn main() {
         if !(cpu_prod_ms > 0.0 && gpu_kernel_ms > 0.0 && gpu_full_ms > 0.0) {
             failures.push("BR3 timing degenerate".into());
         }
+
+        // BR4: the COALESCED bridge — the rung-2 final form (wave C's wide
+        // kernels in the same step-level decomposition; BR3's scalar
+        // bridge stays recorded above as the wave-B form).
+        let bridge_kernels_wide = |arms: &Vec<DevArm>, scales: &Vec<f32>, w: usize| {
+            for (a, &s) in arms.iter().zip(scales.iter()) {
+                tern.accumulate_batched_wide_into(&a.fwd, &a.x, &a.codes, s, TOKENS, a.n, a.k, w)
+                    .expect("bridge fwd wide");
+            }
+            for (a, &s) in arms.iter().zip(scales.iter()) {
+                tern.transpose_batched_wide_into(&a.dx, &a.dy, &a.codes, s, TOKENS, a.n, a.k, w)
+                    .expect("bridge transpose wide");
+            }
+            for a in arms {
+                tern.ste_grad_batched_wide_into(&a.dl, &a.dy, &a.x, TOKENS, a.n, a.k, w)
+                    .expect("bridge ste wide");
+            }
+        };
+        // the wide quantize: P1's serial chain consumes W-wide loads
+        // (len % W == 0 for every bridge tensor)
+        let bridge_quantize_wide = |arms: &Vec<DevArm>, w: usize| -> Vec<f32> {
+            let mut scales = Vec::with_capacity(arms.len());
+            for a in arms {
+                tern.ternarize_wide_into(&a.scale, &a.codes, &a.latent, a.n * a.k, w)
+                    .expect("bridge ternarize wide");
+            }
+            for a in arms {
+                scales.push(a.scale.clone().to_host_vec().sync_on(&stream).expect("scale sync")[0]);
+            }
+            scales
+        };
+        for w in [8usize, 16, 32] {
+            // correctness first: the wide bridge must reproduce the
+            // production form bit-for-bit before it is timed
+            let s = bridge_quantize_wide(&arms, w);
+            bridge_kernels_wide(&arms, &s, w);
+            ctx.synchronize().expect("wide bridge sync");
+            let mut br4_ok = true;
+            for (a, b) in arms.iter().zip(bt.iter()) {
+                let fwd_ref = cpu_reference(TOKENS, b.n, b.k, &b.x, &b.codes_ref, b.scale_ref);
+                let fwd_gpu = a.fwd.clone().to_host_vec().sync_on(&stream).expect("fwd w");
+                let (m1, _) = bit_compare(&fwd_gpu, &fwd_ref);
+                let dx_ref = cpu_transpose_reference(TOKENS, b.n, b.k, &b.d_y, &b.codes_ref, b.scale_ref);
+                let dx_gpu = a.dx.clone().to_host_vec().sync_on(&stream).expect("dx w");
+                let (m2, _) = bit_compare(&dx_gpu, &dx_ref);
+                let dl_ref = cpu_ste_reference(TOKENS, b.n, b.k, &b.d_y, &b.x);
+                let dl_gpu = a.dl.clone().to_host_vec().sync_on(&stream).expect("dl w");
+                let (m3, _) = bit_compare(&dl_gpu, &dl_ref);
+                if m1 != 0 || m2 != 0 || m3 != 0 {
+                    br4_ok = false;
+                    println!("BR4 w={w} tensor n={an} k={ak}: fwd={m1} dx={m2} dl={m3}", an = a.n, ak = a.k);
+                }
+            }
+            println!(
+                "BR4 wide-bridge composition w={w}: {}",
+                if br4_ok { "PASS" } else { "FAIL" }
+            );
+            if !br4_ok {
+                failures.push(format!("BR4 wide bridge w={w}"));
+            }
+            // warm + time the full coalesced step
+            for _ in 0..3 {
+                let s = bridge_quantize_wide(&arms, w);
+                bridge_kernels_wide(&arms, &s, w);
+                ctx.synchronize().expect("warm w");
+            }
+            let t0 = Instant::now();
+            for _ in 0..FULL_ITERS {
+                let s = bridge_quantize_wide(&arms, w);
+                bridge_kernels_wide(&arms, &s, w);
+                ctx.synchronize().expect("full w sync");
+            }
+            let full_w = t0.elapsed().as_secs_f64() * 1e3 / FULL_ITERS as f64;
+            let t0 = Instant::now();
+            for _ in 0..RT_ITERS {
+                for (_, b) in arms.iter().zip(bt.iter()) {
+                    let _ = api::copy_host_vec_to_device::<f32>(&Arc::new(b.x.clone()))
+                        .sync_on(&stream)
+                        .expect("h2d x");
+                    let _ = api::copy_host_vec_to_device::<f32>(&Arc::new(b.d_y.clone()))
+                        .sync_on(&stream)
+                        .expect("h2d dy");
+                }
+                let s = bridge_quantize_wide(&arms, w);
+                bridge_kernels_wide(&arms, &s, w);
+                for a in &arms {
+                    let _ = a.dl.clone().to_host_vec().sync_on(&stream).expect("d2h grads");
+                }
+            }
+            let rt_w = t0.elapsed().as_secs_f64() * 1e3 / RT_ITERS as f64;
+            println!(
+                "BR4 coalesced bridge w={w}: full={full_w:.3} ms/step roundtrip={rt_w:.3} ms/step — {sp:.1}x vs cpu_production (full), {sp_rt:.1}x (roundtrip)",
+                sp = cpu_prod_ms / full_w.max(1e-9),
+                sp_rt = cpu_prod_ms / rt_w.max(1e-9),
+            );
+        }
+    }
+
+    // ---- rung 2 wave C: order-preserving coalescing — C1..C3 ------------
+    // The wide kernels: W LANES = W adjacent outputs per program (the
+    // transpose/STE lane form) or W-wide tile loads consumed serially via
+    // extract (the forward). Each output element's op sequence is the CPU
+    // reference's own — bit-exactness is preserved under coalescing (the
+    // rung-1 gate's proven property), re-pinned here per (kernel, W).
+    {
+        // C1 + C2: bit-exactness + determinism at W ∈ {8, 16, 32} over the
+        // class shapes (K % W == 0) + small-shape arms, both draws. The
+        // launch-1 outputs feed the G7 wide-kernel fingerprint (the
+        // cross-host bit-identity check for rung-2's final form).
+        let mut c_outs: Vec<Vec<f32>> = Vec::new();
+        let mut c_codes: Vec<Vec<i8>> = Vec::new();
+        let mut c_scales: Vec<f32> = Vec::new();
+        let mut c_arms: Vec<(usize, usize, usize, &str, usize)> = Vec::new();
+        for &(n, k, _) in &CLASS_SHAPES {
+            for &draw in &["realistic", "stress"] {
+                for &w in &[8usize, 16, 32] {
+                    c_arms.push((n, k, TOKENS, draw, w));
+                }
+            }
+        }
+        for &(n, k, w) in &[(3usize, 8usize, 8usize), (5, 16, 16)] {
+            c_arms.push((n, k, 4, "generic", w));
+        }
+        for &(n, k, m, draw, w) in &c_arms {
+            let seed = 0xC0DE_0000u64 ^ ((n as u64) << 32) ^ ((k as u64) << 16) ^ ((w as u64) << 8) ^ m as u64;
+            let x_bound = if draw == "stress" { 100.0 } else { 3.0 };
+            let inp = arm_inputs(n, k, m, seed, x_bound);
+            let mut rng = SplitMix64::new(seed ^ 0xD7_11);
+            let d_y: Vec<f32> = (0..m * n).map(|_| rng.uniform(-x_bound, 2.0 * x_bound)).collect();
+
+            let cpu_fwd = cpu_reference(m, n, k, &inp.x, &inp.codes, inp.scale);
+            let cpu_dx = cpu_transpose_reference(m, n, k, &d_y, &inp.codes, inp.scale);
+            let cpu_dl = cpu_ste_reference(m, n, k, &d_y, &inp.x);
+
+            let dy_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(d_y.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D dy"),
+            );
+            let x_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(inp.x.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D x"),
+            );
+            let codes_dev = Arc::new(
+                api::copy_host_vec_to_device::<i8>(&Arc::new(inp.codes.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D codes"),
+            );
+            let out_dev = Arc::new(api::zeros::<f32>(&[m * n]).sync_on(&stream).expect("alloc out"));
+            let dx_dev = Arc::new(api::zeros::<f32>(&[m * k]).sync_on(&stream).expect("alloc dx"));
+            let dl_dev = Arc::new(api::zeros::<f32>(&[n * k]).sync_on(&stream).expect("alloc dl"));
+
+            tern.accumulate_batched_wide_into(&out_dev, &x_dev, &codes_dev, inp.scale, m, n, k, w)
+                .expect("fwd wide 1");
+            let g1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("d2h f1");
+            tern.accumulate_batched_wide_into(&out_dev, &x_dev, &codes_dev, inp.scale, m, n, k, w)
+                .expect("fwd wide 2");
+            let g2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("d2h f2");
+            tern.transpose_batched_wide_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, m, n, k, w)
+                .expect("tr wide 1");
+            let t1 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("d2h t1");
+            tern.transpose_batched_wide_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, m, n, k, w)
+                .expect("tr wide 2");
+            let t2 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("d2h t2");
+            tern.ste_grad_batched_wide_into(&dl_dev, &dy_dev, &x_dev, m, n, k, w)
+                .expect("ste wide 1");
+            let s1 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("d2h s1");
+            tern.ste_grad_batched_wide_into(&dl_dev, &dy_dev, &x_dev, m, n, k, w)
+                .expect("ste wide 2");
+            let s2 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("d2h s2");
+
+            let (f_mm, f_max) = bit_compare(&g1, &cpu_fwd);
+            let (f_mm2, _) = bit_compare(&g2, &g1);
+            let (t_mm, t_max) = bit_compare(&t1, &cpu_dx);
+            let (t_mm2, _) = bit_compare(&t2, &t1);
+            let (s_mm, s_max) = bit_compare(&s1, &cpu_dl);
+            let (s_mm2, _) = bit_compare(&s2, &s1);
+            let ok = f_mm == 0 && f_mm2 == 0 && t_mm == 0 && t_mm2 == 0 && s_mm == 0 && s_mm2 == 0;
+            println!(
+                "C1+C2 wide n={n} k={k} m={m} w={w} draw={draw}: fwd={f_mm}/{f_max:.1e} tr={t_mm}/{t_max:.1e} ste={s_mm}/{s_max:.1e} det={f_mm2}/{t_mm2}/{s_mm2} {}",
+                if ok { "PASS" } else { "FAIL" }
+            );
+            if !ok {
+                failures.push(format!("C1/C2 wide n={n} k={k} m={m} w={w} draw={draw}"));
+            }
+            c_outs.push(g1);
+            c_outs.push(t1);
+            c_outs.push(s1);
+        }
+
+        // C1b: the WIDE ternarize (P1 extract-form + P2) — scale bits +
+        // code bytes vs the CPU kernel, at each W (class shapes:
+        // len % W == 0 for all).
+        for &(n, k, _) in &CLASS_SHAPES {
+            for &w in &[8usize, 16, 32] {
+                let seed = 0x7E5_0000u64 ^ ((n as u64) << 20) ^ ((k as u64) << 8) ^ w as u64;
+                let mut rng = SplitMix64::new(seed);
+                let latent: Vec<f32> = (0..n * k).map(|_| rng.uniform(-0.3, 0.9)).collect();
+                let mut scale_ref = 0.0f32;
+                let mut codes_ref = vec![0i8; n * k];
+                ternarize(&latent, &mut scale_ref, &mut codes_ref);
+                let latent_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(latent.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D latent"),
+                );
+                let scale_dev = Arc::new(api::zeros::<f32>(&[1]).sync_on(&stream).expect("s"));
+                let codes_dev = Arc::new(api::zeros::<i8>(&[n * k]).sync_on(&stream).expect("c"));
+                tern.ternarize_wide_into(&scale_dev, &codes_dev, &latent_dev, n * k, w)
+                    .expect("ternarize wide 1");
+                let s1 = scale_dev.clone().to_host_vec().sync_on(&stream).expect("s1");
+                let c1 = codes_dev.clone().to_host_vec().sync_on(&stream).expect("c1");
+                tern.ternarize_wide_into(&scale_dev, &codes_dev, &latent_dev, n * k, w)
+                    .expect("ternarize wide 2");
+                let s2 = scale_dev.clone().to_host_vec().sync_on(&stream).expect("s2");
+                let c2 = codes_dev.clone().to_host_vec().sync_on(&stream).expect("c2");
+                let ok = s1[0].to_bits() == scale_ref.to_bits()
+                    && c1 == codes_ref
+                    && s2[0].to_bits() == s1[0].to_bits()
+                    && c2 == c1;
+                println!(
+                    "C1b ternarize-wide n={n} k={k} w={w}: scale_bits={} codes_bytes={} det={} {}",
+                    if s1[0].to_bits() == scale_ref.to_bits() { "PASS" } else { "FAIL" },
+                    if c1 == codes_ref { "PASS" } else { "FAIL" },
+                    if s2[0].to_bits() == s1[0].to_bits() && c2 == c1 { "PASS" } else { "FAIL" },
+                    if ok { "PASS" } else { "FAIL" }
+                );
+                if !ok {
+                    failures.push(format!("C1b ternarize-wide n={n} k={k} w={w}"));
+                }
+                c_scales.push(s1[0]);
+                c_codes.push(c1);
+            }
+        }
+
+        // C3: the throughput table — per kernel class, scalar vs wide per
+        // W, on the step-class workload (CUDA events, warm JIT), plus the
+        // CPU production arm per class for the speedup baseline.
+        println!("C3 throughput table (ms per step-class workload, 256 tokens):");
+        for &(n, k, launches) in &CLASS_SHAPES {
+            let inp = arm_inputs(n, k, TOKENS, 0x7E4B_E4Cu64 ^ ((n as u64) << 20) ^ k as u64, 3.0);
+            let mut rng = SplitMix64::new(0x7E4B_E4Cu64 ^ ((n as u64) << 21) ^ k as u64);
+            let d_y: Vec<f32> = (0..TOKENS * n).map(|_| rng.uniform(-3.0, 6.0)).collect();
+
+            let x_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(inp.x.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D x"),
+            );
+            let dy_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(d_y.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D dy"),
+            );
+            let codes_dev = Arc::new(
+                api::copy_host_vec_to_device::<i8>(&Arc::new(inp.codes.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D codes"),
+            );
+            let out_dev = Arc::new(api::zeros::<f32>(&[TOKENS * n]).sync_on(&stream).expect("o"));
+            let dx_dev = Arc::new(api::zeros::<f32>(&[TOKENS * k]).sync_on(&stream).expect("dx"));
+            let dl_dev = Arc::new(api::zeros::<f32>(&[n * k]).sync_on(&stream).expect("dl"));
+
+            const C3_ITERS: usize = 50;
+            let time_it = |launch: &dyn Fn()| -> f64 {
+                for _ in 0..5 {
+                    launch();
+                }
+                ctx.synchronize().expect("c3 warm");
+                let start = stream
+                    .record_event(Some(cuda_core::sys::CUevent_flags_enum_CU_EVENT_DEFAULT))
+                    .expect("ev s");
+                for _ in 0..C3_ITERS {
+                    launch();
+                }
+                let end = stream
+                    .record_event(Some(cuda_core::sys::CUevent_flags_enum_CU_EVENT_DEFAULT))
+                    .expect("ev e");
+                ctx.synchronize().expect("c3 sync");
+                start.elapsed_ms(&end).expect("ms") as f64 / C3_ITERS as f64
+            };
+
+            let fwd_scalar = time_it(&|| {
+                for _ in 0..launches {
+                    tern.accumulate_batched_into(&out_dev, &x_dev, &codes_dev, inp.scale, TOKENS, n, k)
+                        .expect("fwd s");
+                }
+            });
+            let tr_scalar = time_it(&|| {
+                for _ in 0..launches {
+                    tern.transpose_batched_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k)
+                        .expect("tr s");
+                }
+            });
+            let ste_scalar = time_it(&|| {
+                for _ in 0..launches {
+                    tern.ste_grad_batched_into(&dl_dev, &dy_dev, &x_dev, TOKENS, n, k)
+                        .expect("ste s");
+                }
+            });
+
+            // the CPU production arm for this class (single measurement
+            // per class; the probe is X925-pinned)
+            const C3_CPU_ITERS: usize = 3;
+            let t0 = Instant::now();
+            for _ in 0..C3_CPU_ITERS {
+                for _ in 0..launches {
+                    let _ = cpu_reference(TOKENS, n, k, &inp.x, &inp.codes, inp.scale);
+                }
+            }
+            let fwd_cpu = t0.elapsed().as_secs_f64() * 1e3 / C3_CPU_ITERS as f64;
+            let t0 = Instant::now();
+            for _ in 0..C3_CPU_ITERS {
+                for _ in 0..launches {
+                    let _ = cpu_transpose_reference(TOKENS, n, k, &d_y, &inp.codes, inp.scale);
+                }
+            }
+            let tr_cpu = t0.elapsed().as_secs_f64() * 1e3 / C3_CPU_ITERS as f64;
+            let t0 = Instant::now();
+            for _ in 0..C3_CPU_ITERS {
+                for _ in 0..launches {
+                    let _ = cpu_ste_reference(TOKENS, n, k, &d_y, &inp.x);
+                }
+            }
+            let ste_cpu = t0.elapsed().as_secs_f64() * 1e3 / C3_CPU_ITERS as f64;
+
+            for &w in &[8usize, 16, 32] {
+                let fwd_w = time_it(&|| {
+                    for _ in 0..launches {
+                        tern.accumulate_batched_wide_into(&out_dev, &x_dev, &codes_dev, inp.scale, TOKENS, n, k, w)
+                            .expect("fwd w");
+                    }
+                });
+                let tr_w = time_it(&|| {
+                    for _ in 0..launches {
+                        tern.transpose_batched_wide_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, w)
+                            .expect("tr w");
+                    }
+                });
+                let ste_w = time_it(&|| {
+                    for _ in 0..launches {
+                        tern.ste_grad_batched_wide_into(&dl_dev, &dy_dev, &x_dev, TOKENS, n, k, w)
+                            .expect("ste w");
+                    }
+                });
+                println!(
+                    "  n={n} k={k} x{launches} w={w}: fwd {fwd_scalar:.2} -> {fwd_w:.2} ms ({fs:.1}x vs scalar, {fc:.1}x vs cpu) | tr {tr_scalar:.2} -> {tr_w:.2} ({ts:.1}x, {tc:.1}x vs cpu) | ste {ste_scalar:.2} -> {ste_w:.2} ({ss:.1}x, {sc:.1}x vs cpu)",
+                    fs = fwd_scalar / fwd_w.max(1e-9),
+                    fc = fwd_cpu / fwd_w.max(1e-9),
+                    ts = tr_scalar / tr_w.max(1e-9),
+                    tc = tr_cpu / tr_w.max(1e-9),
+                    ss = ste_scalar / ste_w.max(1e-9),
+                    sc = ste_cpu / ste_w.max(1e-9),
+                );
+            }
+            println!(
+                "  n={n} k={k} x{launches} cpu-arm: fwd={fwd_cpu:.2} tr={tr_cpu:.2} ste={ste_cpu:.2} ms",
+            );
+        }
+
+        // G7: the wide-kernel fingerprint — the cross-host bit-identity
+        // check for rung-2's final (coalesced) form.
+        let c_fp = hash_b_outputs(&c_outs, &[], &c_scales, &c_codes);
+        println!("G7 wide-kernel gpu-output fingerprint: 0x{c_fp:016x}");
     }
 
     println!("== verdict: {} failure(s) ==", failures.len());

@@ -167,6 +167,143 @@ pub mod kernels {
         d_latent.store(acc);
     }
 
+    /// Batched transpose accumulate, WIDE (order-preserving coalescing):
+    /// one program per (token, W-column block), W LANES = W adjacent
+    /// output columns. Each lane runs the CPU reference's own i-ascending
+    /// serial chain (element-wise tile ops never reorder within a lane),
+    /// the codes tile per row is CONTIGUOUS ([W] i8), d_y is read ONCE
+    /// per row and broadcast, the scale multiplies once at the end, and
+    /// the [W] store is coalesced — the same op sequence per output
+    /// element as [`ternary_accumulate_batched`], so bit-exactness is
+    /// preserved under coalescing (the rung-1 gate's proven property).
+    /// Requires `K % W == 0` (host-enforced).
+    #[cutile::entry()]
+    pub fn ternary_transpose_batched_wide<const K: i32, const W: i32>(
+        d_x: &mut Tensor<f32, { [W] }>,
+        d_y: &Tensor<f32, { [-1] }>,
+        codes: &Tensor<i8, { [-1] }>,
+        scale: f32,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let blocks = K / W;
+        let t = pid / blocks;
+        let jb = pid % blocks;
+        let part_dy = d_y.partition(shape![1]);
+        let part_c = codes.partition(shape![W]);
+        let dy_base = t * n;
+        let mut acc: Tile<f32, { [W] }> = broadcast_scalar(0.0_f32, shape![W]);
+        for i in 0i32..n {
+            let c: Tile<i8, { [W] }> = part_c.load([i * blocks + jb]);
+            let cf: Tile<f32, { [W] }> = convert_tile(c);
+            let dyi: Tile<f32, { [1] }> = part_dy.load([dy_base + i]);
+            let dyb: Tile<f32, { [W] }> = dyi.broadcast(shape![W]);
+            acc = acc + cf * dyb;
+        }
+        let s: Tile<f32, { [W] }> = broadcast_scalar(scale, shape![W]);
+        d_x.store(acc * s);
+    }
+
+    /// Batched STE weight gradient, WIDE (order-preserving coalescing):
+    /// one program per (row, W-column block), W LANES = W adjacent
+    /// columns. Each lane runs the production t-ascending accumulation
+    /// chain (the per-position scratch-write + `add_into` order); the x
+    /// tile per token is CONTIGUOUS, d_y is read once per token and
+    /// broadcast. GENERIC f32 products — the same empirical FMA seam as
+    /// the scalar form (wave A measured no contraction at [1]; the gate
+    /// re-pins at [W]).
+    #[cutile::entry()]
+    pub fn ternary_ste_grad_batched_wide<const K: i32, const W: i32>(
+        d_latent: &mut Tensor<f32, { [W] }>,
+        d_y: &Tensor<f32, { [-1] }>,
+        x: &Tensor<f32, { [-1] }>,
+        m: i32,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let blocks = K / W;
+        let i = pid / blocks;
+        let jb = pid % blocks;
+        let part_dy = d_y.partition(shape![1]);
+        let part_x = x.partition(shape![W]);
+        let mut acc: Tile<f32, { [W] }> = broadcast_scalar(0.0_f32, shape![W]);
+        for t in 0i32..m {
+            let xt: Tile<f32, { [W] }> = part_x.load([t * blocks + jb]);
+            let dyt: Tile<f32, { [1] }> = part_dy.load([t * n + i]);
+            let dyb: Tile<f32, { [W] }> = dyt.broadcast(shape![W]);
+            acc = acc + dyb * xt;
+        }
+        d_latent.store(acc);
+    }
+
+    /// Batched ternary accumulate, WIDE (order-preserving coalescing, the
+    /// extract form): one program per output element (the rung-1 grid),
+    /// but the operands load as W-wide tiles and the serial j-ascending
+    /// chain consumes them via `extract` — the op sequence per output is
+    /// the CPU reference's own, the transactions are W× fewer and W×
+    /// wider. Across the warp the codes rows remain K-strided (the
+    /// codes^T-layout variant is the further lever, rung 3).
+    /// Requires `K % W == 0` (host-enforced).
+    #[cutile::entry()]
+    pub fn ternary_accumulate_batched_wide<const K: i32, const W: i32>(
+        out: &mut Tensor<f32, { [1] }>,
+        x: &Tensor<f32, { [-1] }>,
+        codes: &Tensor<i8, { [-1] }>,
+        scale: f32,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let t = pid / n;
+        let i = pid % n;
+        let blocks = K / W;
+        let part_x = x.partition(shape![W]);
+        let part_c = codes.partition(shape![W]);
+        let x_base = t * blocks;
+        let c_base = i * blocks;
+        let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        for b in 0i32..blocks {
+            let xt: Tile<f32, { [W] }> = part_x.load([x_base + b]);
+            let ct: Tile<i8, { [W] }> = part_c.load([c_base + b]);
+            for w in 0i32..W {
+                let c: Tile<i8, { [1] }> = extract(ct, [scalar_to_tile(w)]);
+                let cf: Tile<f32, { [1] }> = convert_tile(c);
+                let xj: Tile<f32, { [1] }> = extract(xt, [scalar_to_tile(w)]);
+                acc = acc + cf * xj;
+            }
+        }
+        let s: Tile<f32, { [1] }> = broadcast_scalar(scale, shape![1]);
+        out.store(acc * s);
+    }
+
+    /// Ternarize phase 1, WIDE (order-preserving coalescing, the extract
+    /// form): ONE program, W-wide tile loads consumed serially via
+    /// `extract` — the CPU reference's ascending `acc += |w|` chain
+    /// verbatim (bit-exact by construction), the transactions W× fewer.
+    /// Requires `len % W == 0` (host-enforced; the scalar phase-1 covers
+    /// every other length).
+    #[cutile::entry()]
+    pub fn ternary_absmean_wide<const W: i32>(
+        scale_out: &mut Tensor<f32, { [1] }>,
+        latent: &Tensor<f32, { [-1] }>,
+        len: i32,
+        len_f32: f32,
+    ) {
+        let part_w = latent.partition(shape![W]);
+        let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        for b in 0i32..(len / W) {
+            let wt: Tile<f32, { [W] }> = part_w.load([b]);
+            for w in 0i32..W {
+                let wv: Tile<f32, { [1] }> = extract(wt, [scalar_to_tile(w)]);
+                acc = acc + absf(wv);
+            }
+        }
+        let lenf: Tile<f32, { [1] }> = broadcast_scalar(len_f32, shape![1]);
+        let mean = acc / lenf;
+        let floor: Tile<f32, { [1] }> = broadcast_scalar(1e-5_f32, shape![1]);
+        let clamped = select(lt_tile(mean, floor), floor, mean);
+        scale_out.store(clamped);
+    }
+
     /// Ternarize phase 1 — the absmean scale: ONE program, the CPU
     /// reference's serial ascending chain (`acc += |w|`), the division by
     /// the length once, and the 1e-5 clamp —
@@ -447,6 +584,194 @@ impl CutileTernary {
             Arc::clone(latent),
             Arc::new(mk_scale_view()),
         )
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The WIDE ternarize (P1 extract-form + P2, codes quantized ONCE per
+    /// step): bit-identical to [`crate::ternary::ternarize`] — phase 1's
+    /// serial ascending chain consumes W-wide tile loads via `extract`,
+    /// phase 2 unchanged (already elementwise-parallel). Requires
+    /// `len % w == 0`.
+    pub fn ternarize_wide_into(
+        &self,
+        scale_out: &Tensor<f32>,
+        codes: &Tensor<i8>,
+        latent: &Arc<Tensor<f32>>,
+        len: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if len == 0 || w == 0 || len % w != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if scale_out.size() < 1 || codes.size() < len || latent.size() < len {
+            return Err(KernelError::Shape { expected: len, got: codes.size() });
+        }
+        let stream = &self.stream;
+        let mk_scale_view = || -> Tensor<f32> {
+            unsafe {
+                Tensor::borrow_raw_parts(
+                    scale_out.device_pointer().cu_deviceptr(),
+                    scale_out.context().clone(),
+                    vec![1],
+                    vec![1],
+                )
+            }
+        };
+        kernels::ternary_absmean_wide(
+            mk_scale_view().partition([1]),
+            Arc::clone(latent),
+            len as i32,
+            len as f32,
+        )
+        .generics(vec![w.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        let codes_view: Tensor<i8> = unsafe {
+            Tensor::borrow_raw_parts(
+                codes.device_pointer().cu_deviceptr(),
+                codes.context().clone(),
+                vec![len as i32],
+                vec![1],
+            )
+        };
+        kernels::ternary_codes(
+            codes_view.partition([1]),
+            Arc::clone(latent),
+            Arc::new(mk_scale_view()),
+        )
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The WIDE transpose (order-preserving coalescing, W lanes = W
+    /// adjacent columns per program): bit-identical to looping
+    /// [`crate::ternary::ternary_accumulate_transpose`] over the `m`
+    /// tokens — each lane runs the CPU reference's own i-ascending chain.
+    /// Requires `k % w == 0`; `w` reaches the kernel as the const-generic
+    /// `W` (one JIT instantiation per `(k, w)` pair).
+    pub fn transpose_batched_wide_into(
+        &self,
+        d_x: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        codes: &Arc<Tensor<i8>>,
+        scale: f32,
+        m: usize,
+        n: usize,
+        k: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if d_x.size() < m * k || d_y.size() < m * n || codes.size() < n * k {
+            return Err(KernelError::Shape { expected: m * k, got: d_x.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_x.device_pointer().cu_deviceptr(),
+                d_x.context().clone(),
+                vec![(m * k) as i32],
+                vec![1],
+            )
+        };
+        kernels::ternary_transpose_batched_wide(
+            out_view.partition([w]),
+            Arc::clone(d_y),
+            Arc::clone(codes),
+            scale,
+            n as i32,
+        )
+        .generics(vec![k.to_string(), w.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The WIDE STE gradient (order-preserving coalescing, W lanes = W
+    /// adjacent columns per program): the production t-ascending
+    /// accumulation per lane; generic products, the FMA seam re-pinned by
+    /// the gate at each W. Requires `k % w == 0`.
+    pub fn ste_grad_batched_wide_into(
+        &self,
+        d_latent: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        x: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if d_latent.size() < n * k || d_y.size() < m * n || x.size() < m * k {
+            return Err(KernelError::Shape { expected: n * k, got: d_latent.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_latent.device_pointer().cu_deviceptr(),
+                d_latent.context().clone(),
+                vec![(n * k) as i32],
+                vec![1],
+            )
+        };
+        kernels::ternary_ste_grad_batched_wide(
+            out_view.partition([w]),
+            Arc::clone(d_y),
+            Arc::clone(x),
+            m as i32,
+            n as i32,
+        )
+        .generics(vec![k.to_string(), w.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The WIDE forward accumulate (order-preserving coalescing, the
+    /// extract form): bit-identical to looping
+    /// [`crate::ternary::ternary_accumulate`] over the `m` tokens; the
+    /// serial j-ascending chain consumes W-wide tile loads via `extract`.
+    /// Requires `k % w == 0`.
+    pub fn accumulate_batched_wide_into(
+        &self,
+        out: &Tensor<f32>,
+        x: &Arc<Tensor<f32>>,
+        codes: &Arc<Tensor<i8>>,
+        scale: f32,
+        m: usize,
+        n: usize,
+        k: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if out.size() < m * n || x.size() < m * k || codes.size() < n * k {
+            return Err(KernelError::Shape { expected: m * n, got: out.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                out.device_pointer().cu_deviceptr(),
+                out.context().clone(),
+                vec![(m * n) as i32],
+                vec![1],
+            )
+        };
+        kernels::ternary_accumulate_batched_wide(
+            out_view.partition([1]),
+            Arc::clone(x),
+            Arc::clone(codes),
+            scale,
+            n as i32,
+        )
+        .generics(vec![k.to_string(), w.to_string()])
         .sync_on(stream)
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
