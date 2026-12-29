@@ -169,7 +169,9 @@ pub mod kernels {
         let s = divf(one, sqrt_ms, rounding::NearestEven, ftz::Disabled);
         let mut dot: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
         for j in 0i32..D {
-            let wj: Tile<f32, { [1] }> = part_w.load([base + j]);
+            // w is the SHARED gain row — indexed j, not base+j (the
+            // reference's own per-row form)
+            let wj: Tile<f32, { [1] }> = part_w.load([j]);
             let xj: Tile<f32, { [1] }> = part_x.load([base + j]);
             let dj: Tile<f32, { [1] }> = part_d.load([base + j]);
             dot = dot + (wj * xj) * dj;
