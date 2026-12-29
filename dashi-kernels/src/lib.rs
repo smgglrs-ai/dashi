@@ -19,3 +19,5 @@ pub mod ternary;
 
 #[cfg(feature = "cutile")]
 pub mod cutile_ternary;
+#[cfg(feature = "cutile")]
+pub mod cutile_rung4;

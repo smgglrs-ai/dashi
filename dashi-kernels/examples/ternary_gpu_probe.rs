@@ -2349,6 +2349,331 @@ fn main() {
         }
     }
 
+    // ---- rung 4 class 1: rmsnorm — R1..R5 --------------------------------
+    // The first non-ternary class, bit-exact vs the PRODUCTION CPU
+    // kernels (rmsnorm_forward_f32 / rmsnorm_backward_f32) — NO
+    // companion: every op in the reference's fixed sequence is an IEEE
+    // f32 primitive, the sqrt and both divisions emitted as
+    // sqrt.rn/div.rn through the Tile IR's explicit NearestEven +
+    // no-FTZ modes. THIS IS THE sqrt.rn-EMISSION PROBE rung 3 named: a
+    // red R1 localizes to the sqrt/div seam and the class falls back
+    // to the Newton-companion design (the rung-4 spike's decision
+    // tree). Fail-closed either way.
+    {
+        use dashi_kernels::cutile_rung4::CutileRung4;
+        use dashi_kernels::rmsnorm::{rmsnorm_backward_f32, rmsnorm_forward_f32};
+
+        let rung4 = CutileRung4::from_stream(stream.clone());
+        let eps = 1e-6f32;
+        let mut r_outs: Vec<Vec<f32>> = Vec::new();
+        let mut r_ok = true;
+
+        let r_shapes: [(usize, usize); 4] = [(128, 256), (128, 5), (32, 16), (8, 3)];
+        for &(d, rows) in &r_shapes {
+            for draw in ["realistic", "stress"] {
+                let seed = 0x5ACC_E5u64
+                    ^ ((d as u64) << 24)
+                    ^ ((rows as u64) << 8)
+                    ^ draw.as_bytes().len() as u64;
+                let mut rng = SplitMix64::new(seed);
+                let (xr, wr, dr) = if draw == "realistic" {
+                    // the real class: post-attention O(1) activations,
+                    // trained sub-norm gains O(1), upstream grads O(1e-2)
+                    (
+                        (0..rows * d).map(|_| rng.uniform(-2.0, 2.0)).collect::<Vec<f32>>(),
+                        (0..d).map(|_| rng.uniform(0.25, 2.0)).collect::<Vec<f32>>(),
+                        (0..rows * d).map(|_| rng.uniform(-0.05, 0.05)).collect::<Vec<f32>>(),
+                    )
+                } else {
+                    (
+                        (0..rows * d).map(|_| rng.uniform(-80.0, 80.0)).collect::<Vec<f32>>(),
+                        (0..d).map(|_| rng.uniform(-4.0, 4.0)).collect::<Vec<f32>>(),
+                        (0..rows * d).map(|_| rng.uniform(-3.0, 3.0)).collect::<Vec<f32>>(),
+                    )
+                };
+                let x_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(xr.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D rms x"),
+                );
+                let w_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(wr.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D rms w"),
+                );
+                let d_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(dr.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D rms dout"),
+                );
+                let out_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc rms out"));
+                let dx_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc rms dx"));
+                let dw_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc rms dw"));
+
+                rung4
+                    .rmsnorm_forward_into(&out_dev, &x_dev, &w_dev, rows, d, eps)
+                    .expect("rms fwd 1");
+                let g1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms 1");
+                rung4
+                    .rmsnorm_forward_into(&out_dev, &x_dev, &w_dev, rows, d, eps)
+                    .expect("rms fwd 2");
+                let g2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms 2");
+                rung4
+                    .rmsnorm_backward_into(&dx_dev, &dw_dev, &x_dev, &w_dev, &d_dev, rows, d, eps)
+                    .expect("rms bwd 1");
+                let bx1 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms dx");
+                let bw1 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms dw");
+                rung4
+                    .rmsnorm_backward_into(&dx_dev, &dw_dev, &x_dev, &w_dev, &d_dev, rows, d, eps)
+                    .expect("rms bwd 2");
+                let bx2 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms dx 2");
+                let bw2 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms dw 2");
+
+                // the CPU reference: the PRODUCTION per-row call form
+                let mut cpu_out = vec![0.0f32; rows * d];
+                let mut cpu_dx = vec![0.0f32; rows * d];
+                let mut cpu_dw = vec![0.0f32; rows * d];
+                for r in 0..rows {
+                    rmsnorm_forward_f32(
+                        &xr[r * d..(r + 1) * d],
+                        &wr,
+                        eps,
+                        &mut cpu_out[r * d..(r + 1) * d],
+                    );
+                    rmsnorm_backward_f32(
+                        &xr[r * d..(r + 1) * d],
+                        &wr,
+                        eps,
+                        &dr[r * d..(r + 1) * d],
+                        &mut cpu_dx[r * d..(r + 1) * d],
+                        &mut cpu_dw[r * d..(r + 1) * d],
+                    );
+                }
+
+                let (fmm, fmax) = bit_compare(&g1, &cpu_out);
+                let (fdet, _) = bit_compare(&g1, &g2);
+                let (bmm, bmax) = bit_compare(&bx1, &cpu_dx);
+                let (bwmm, bwmax) = bit_compare(&bw1, &cpu_dw);
+                let (bdet, _) = bit_compare(&bx1, &bx2);
+                let (bwdet, _) = bit_compare(&bw1, &bw2);
+                let ok = fmm == 0 && fdet == 0 && bmm == 0 && bwmm == 0 && bdet == 0 && bwdet == 0;
+                println!(
+                    "R1+R2 rmsnorm d={d} rows={rows} draw={draw}: fwd mismatches={fmm} (max|d|={fmax:.1e}) bwd dx={bmm} (max|d|={bmax:.1e}) dw={bwmm} (max|d|={bwmax:.1e}) det={fdet}/{bdet}/{bwdet} {}",
+                    if ok { "PASS" } else { "FAIL" }
+                );
+                if !ok {
+                    r_ok = false;
+                    failures.push(format!("R1/R2 rmsnorm d={d} rows={rows} draw={draw}"));
+                }
+                r_outs.push(g1);
+                r_outs.push(bx1);
+                r_outs.push(bw1);
+            }
+        }
+
+        // R3: fault injection — one perturbed gain must trip the compare
+        {
+            let (d, rows) = (128usize, 32usize);
+            let mut rng = SplitMix64::new(0xFA17_u64);
+            let xr: Vec<f32> = (0..rows * d).map(|_| rng.uniform(-2.0, 2.0)).collect();
+            let mut wr: Vec<f32> = (0..d).map(|_| rng.uniform(0.25, 2.0)).collect();
+            let mut cpu_out = vec![0.0f32; rows * d];
+            for r in 0..rows {
+                rmsnorm_forward_f32(&xr[r * d..(r + 1) * d], &wr, eps, &mut cpu_out[r * d..(r + 1) * d]);
+            }
+            wr[3] += 0.5;
+            let x_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(xr))
+                    .sync_on(&stream)
+                    .expect("H2D rms fx"),
+            );
+            let w_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(wr))
+                    .sync_on(&stream)
+                    .expect("H2D rms fw"),
+            );
+            let out_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc"));
+            rung4
+                .rmsnorm_forward_into(&out_dev, &x_dev, &w_dev, rows, d, eps)
+                .expect("rms fx");
+            let gpu = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fx");
+            let (mm, _) = bit_compare(&gpu, &cpu_out);
+            let trip = mm != 0;
+            println!("R3 rmsnorm fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+            if !trip {
+                r_ok = false;
+                failures.push("R3 rmsnorm fault injection".into());
+            }
+            r_outs.push(gpu);
+        }
+
+        // R5: FD — f64 central differences validate the adjoint formula
+        // (1e-6); the GPU f32 backward sits in the f32 band (1e-3 rel)
+        // vs the f64 analytic — the CPU proptest's two-tier structure,
+        // with the bit re-pin vs the CPU kernel.
+        for &(d, rows) in &[(32usize, 4usize), (8usize, 3usize)] {
+            let mut rng = SplitMix64::new(0xF0_u64 ^ (d as u64));
+            let draw = |rng: &mut SplitMix64| rng.uniform(-2.0, 4.0);
+            let x: Vec<f64> = (0..rows * d).map(|_| draw(&mut rng)).collect();
+            let w: Vec<f64> = (0..d).map(|_| draw(&mut rng)).collect();
+            let dout: Vec<f64> = (0..rows * d).map(|_| draw(&mut rng)).collect();
+            let eps64 = 1e-6f64;
+
+            let s_of = |row: &[f64]| -> f64 {
+                let ms: f64 = row.iter().map(|v| v * v).sum::<f64>() / d as f64;
+                1.0 / (ms + eps64).sqrt()
+            };
+            let j_fn = |x: &[f64]| -> f64 {
+                let mut acc = 0.0f64;
+                for r in 0..rows {
+                    let s = s_of(&x[r * d..(r + 1) * d]);
+                    for i in 0..d {
+                        acc += w[i] * s * x[r * d + i] * dout[r * d + i];
+                    }
+                }
+                acc
+            };
+            let analytic_dx: Vec<f64> = {
+                let mut v = vec![0.0f64; rows * d];
+                for r in 0..rows {
+                    let s = s_of(&x[r * d..(r + 1) * d]);
+                    let dot: f64 = (0..d).map(|i| w[i] * x[r * d + i] * dout[r * d + i]).sum();
+                    for i in 0..d {
+                        v[r * d + i] = s * w[i] * dout[r * d + i]
+                            - (s * s * s / d as f64) * x[r * d + i] * dot;
+                    }
+                }
+                v
+            };
+            let analytic_dw: Vec<f64> = {
+                let mut v = vec![0.0f64; rows * d];
+                for r in 0..rows {
+                    let s = s_of(&x[r * d..(r + 1) * d]);
+                    for i in 0..d {
+                        v[r * d + i] = dout[r * d + i] * s * x[r * d + i];
+                    }
+                }
+                v
+            };
+
+            let h = 1e-6f64;
+            let mut fd_ok = true;
+            for idx in 0..d.min(4) {
+                let mut xp = x.clone();
+                let mut xm = x.clone();
+                xp[idx] += h;
+                xm[idx] -= h;
+                let fd = (j_fn(&xp) - j_fn(&xm)) / (2.0 * h);
+                if (fd - analytic_dx[idx]).abs() > 1e-6 * (1.0 + analytic_dx[idx].abs()) {
+                    fd_ok = false;
+                }
+            }
+            // w perturbations move every row's outputs (w is shared
+            // across rows): FD of J wrt w_i vs the row-sum of the
+            // analytic d_w columns
+            for idx in 0..d.min(4) {
+                let mut wp = w.clone();
+                let mut wm = w.clone();
+                wp[idx] += h;
+                wm[idx] -= h;
+                let jwp = {
+                    let mut acc = 0.0f64;
+                    for r in 0..rows {
+                        let s = s_of(&x[r * d..(r + 1) * d]);
+                        for i in 0..d {
+                            acc += wp[i] * s * x[r * d + i] * dout[r * d + i];
+                        }
+                    }
+                    acc
+                };
+                let jwm = {
+                    let mut acc = 0.0f64;
+                    for r in 0..rows {
+                        let s = s_of(&x[r * d..(r + 1) * d]);
+                        for i in 0..d {
+                            acc += wm[i] * s * x[r * d + i] * dout[r * d + i];
+                        }
+                    }
+                    acc
+                };
+                let fd = (jwp - jwm) / (2.0 * h);
+                let col: f64 = (0..rows).map(|r| analytic_dw[r * d + idx]).sum();
+                if (fd - col).abs() > 1e-6 * (1.0 + col.abs()) {
+                    fd_ok = false;
+                }
+            }
+
+            let x32: Vec<f32> = x.iter().map(|&v| v as f32).collect();
+            let w32: Vec<f32> = w.iter().map(|&v| v as f32).collect();
+            let d32: Vec<f32> = dout.iter().map(|&v| v as f32).collect();
+            let mut cpu_dx = vec![0.0f32; rows * d];
+            let mut cpu_dw = vec![0.0f32; rows * d];
+            for r in 0..rows {
+                rmsnorm_backward_f32(
+                    &x32[r * d..(r + 1) * d],
+                    &w32,
+                    eps,
+                    &d32[r * d..(r + 1) * d],
+                    &mut cpu_dx[r * d..(r + 1) * d],
+                    &mut cpu_dw[r * d..(r + 1) * d],
+                );
+            }
+            let x_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(x32))
+                    .sync_on(&stream)
+                    .expect("H2D fd x"),
+            );
+            let w_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(w32))
+                    .sync_on(&stream)
+                    .expect("H2D fd w"),
+            );
+            let d_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(d32))
+                    .sync_on(&stream)
+                    .expect("H2D fd d"),
+            );
+            let dx_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc fd dx"));
+            let dw_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc fd dw"));
+            rung4
+                .rmsnorm_backward_into(&dx_dev, &dw_dev, &x_dev, &w_dev, &d_dev, rows, d, eps)
+                .expect("rms fd launch");
+            let gx = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fd dx");
+            let gw = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fd dw");
+            let mut band_ok = true;
+            for i in 0..rows * d {
+                if (gx[i] as f64 - analytic_dx[i]).abs() > 1e-3 * (1.0 + analytic_dx[i].abs()) {
+                    band_ok = false;
+                }
+                if (gw[i] as f64 - analytic_dw[i]).abs() > 1e-4 * (1.0 + analytic_dw[i].abs()) {
+                    band_ok = false;
+                }
+            }
+            let (mmx, _) = bit_compare(&gx, &cpu_dx);
+            let (mmw, _) = bit_compare(&gw, &cpu_dw);
+            let ok = fd_ok && band_ok && mmx == 0 && mmw == 0;
+            println!(
+                "R5 rmsnorm-fd d={d} rows={rows}: fd_formula={} f32_band={} bit_vs_cpu(dx={mmx},dw={mmw}) {}",
+                if fd_ok { "PASS" } else { "FAIL" },
+                if band_ok { "PASS" } else { "FAIL" },
+                if ok { "PASS" } else { "FAIL" }
+            );
+            if !ok {
+                r_ok = false;
+                failures.push(format!("R5 rmsnorm-fd d={d} rows={rows}"));
+            }
+            r_outs.push(gx);
+            r_outs.push(gw);
+        }
+
+        println!("R rmsnorm verdict: {}", if r_ok { "PASS" } else { "FAIL" });
+        if !r_ok {
+            failures.push("R rmsnorm class".into());
+        }
+        let g11 = hash_outs(&r_outs);
+        println!("G11 rmsnorm gpu-output fingerprint: 0x{g11:016x}");
+    }
+
     println!("== verdict: {} failure(s) ==", failures.len());
     for f in &failures {
         println!("  FAIL: {f}");
