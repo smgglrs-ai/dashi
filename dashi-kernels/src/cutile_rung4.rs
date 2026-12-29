@@ -65,33 +65,6 @@ pub mod kernels {
         select(lt_tile(x, neg87), zero, p)
     }
 
-    /// The row-lane form of the shared exp construction — the identical
-    /// fixed-order formula, element-wise over a `[V]` tile (the lane
-    /// property: element-wise tile ops never reorder within a lane).
-    fn bitexact_exp_row<const V: i32>(x: Tile<f32, { [V] }>) -> Tile<f32, { [V] }> {
-        let neg87: Tile<f32, { [V] }> = broadcast_scalar(-87.0_f32, shape![V]);
-        let zero: Tile<f32, { [V] }> = broadcast_scalar(0.0_f32, shape![V]);
-        let escale: Tile<f32, { [V] }> = broadcast_scalar(0.00390625_f32, shape![V]);
-        let r = x * escale;
-        let mut p = broadcast_scalar(0.000024801587_f32, shape![V]);
-        p = p * r + broadcast_scalar(0.0001984127_f32, shape![V]);
-        p = p * r + broadcast_scalar(0.0013888889_f32, shape![V]);
-        p = p * r + broadcast_scalar(0.008333333_f32, shape![V]);
-        p = p * r + broadcast_scalar(0.041666668_f32, shape![V]);
-        p = p * r + broadcast_scalar(0.16666667_f32, shape![V]);
-        p = p * r + broadcast_scalar(0.5_f32, shape![V]);
-        p = p * r + broadcast_scalar(1.0_f32, shape![V]);
-        p = p * r + broadcast_scalar(1.0_f32, shape![V]);
-        p = p * p;
-        p = p * p;
-        p = p * p;
-        p = p * p;
-        p = p * p;
-        p = p * p;
-        p = p * p;
-        p = p * p;
-        select(lt_tile(x, neg87), zero, p)
-    }
 
     /// RMSNorm forward, one program per row: the CPU reference
     /// ([`crate::rmsnorm::rmsnorm_forward_f32`]) op sequence verbatim —
@@ -286,25 +259,26 @@ pub mod kernels {
     /// is `[rows]` (the host-staged `logits[r·V + target_r]` — integer
     /// indexing stays host-side, exact); `loss` is `[rows]`.
     #[cutile::entry()]
-    pub fn softmax_ce_forward_bitexact<const V: i32>(
+    pub fn softmax_ce_forward_bitexact(
         loss: &mut Tensor<f32, { [1] }>,
         logits: &Tensor<f32, { [-1] }>,
         target_logits: &Tensor<f32, { [-1] }>,
+        v: i32,
     ) {
         let i = program_id(0);
         let part_l = logits.partition(shape![1]);
         let part_lt = target_logits.partition(shape![1]);
-        let base = i * V;
+        let base = i * v;
         // m = max(logits) — the ascending max chain
         let ninf: Tile<f32, { [1] }> = broadcast_scalar(-3.4028235e38_f32, shape![1]);
         let mut m = ninf;
-        for j in 0i32..V {
+        for j in 0i32..v {
             let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
             m = maxf(m, lj, nan::Disabled, ftz::Disabled);
         }
         // s = Σ exp(l_j − m), j-ascending
         let mut s: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-        for j in 0i32..V {
+        for j in 0i32..v {
             let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
             s = s + bitexact_exp_tile(lj - m);
         }
@@ -345,37 +319,42 @@ pub mod kernels {
     /// `delta` is `[rows, V]` (the host-staged one-hot target row —
     /// integer indexing stays host-side); `d_logits` is `[rows, V]`.
     #[cutile::entry()]
-    pub fn softmax_ce_backward_bitexact<const V: i32>(
-        d_logits: &mut Tensor<f32, { [V] }>,
+    pub fn softmax_ce_backward_bitexact(
+        d_logits: &mut Tensor<f32, { [1] }>,
         logits: &Tensor<f32, { [-1] }>,
         delta: &Tensor<f32, { [-1] }>,
         d_loss: f32,
+        v: i32,
     ) {
-        let i = program_id(0);
+        // the per-element [1] form (grid = rows·v): the DSL requires
+        // power-of-two tile dims, and the production vocab (98) is not
+        // one — so each program recomputes its row's m/s chains (the
+        // SAME op sequence per value as the companion; only compute
+        // count differs, the recompute argument the attention class
+        // proved) and writes ONE element: `d_logits[r·v + c] =
+        // d_loss·(p_c − δ_c)` with `p_c = exp(l_c − m)/s`.
+        let pid = program_id(0);
+        let r = pid / v;
+        let c = pid % v;
         let part_l = logits.partition(shape![1]);
-        let base = i * V;
+        let part_d = delta.partition(shape![1]);
+        let base = r * v;
         let ninf: Tile<f32, { [1] }> = broadcast_scalar(-3.4028235e38_f32, shape![1]);
         let mut m = ninf;
-        for j in 0i32..V {
+        for j in 0i32..v {
             let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
             m = maxf(m, lj, nan::Disabled, ftz::Disabled);
         }
         let mut s: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-        for j in 0i32..V {
+        for j in 0i32..v {
             let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
             s = s + bitexact_exp_tile(lj - m);
         }
-        let part_lr = logits.partition(shape![V]);
-        let part_d = delta.partition(shape![V]);
-        let l_row: Tile<f32, { [V] }> = part_lr.load([i]);
-        let d_row: Tile<f32, { [V] }> = part_d.load([i]);
-        let sb = s.broadcast(shape![V]);
-        let mb = m.broadcast(shape![V]);
-        let dl: Tile<f32, { [V] }> = broadcast_scalar(d_loss, shape![V]);
-        // p = exp(l − m)/s elementwise; d = d_loss·(p − δ)
-        let e_row = bitexact_exp_row(l_row - mb);
-        let p_row = divf(e_row, sb, rounding::NearestEven, ftz::Disabled);
-        d_logits.store(dl * (p_row - d_row));
+        let lc: Tile<f32, { [1] }> = part_l.load([base + c]);
+        let dc: Tile<f32, { [1] }> = part_d.load([pid]);
+        let dl: Tile<f32, { [1] }> = broadcast_scalar(d_loss, shape![1]);
+        let p = divf(bitexact_exp_tile(lc - m), s, rounding::NearestEven, ftz::Disabled);
+        d_logits.store(dl * (p - dc));
     }
 }
 
@@ -557,8 +536,8 @@ impl CutileRung4 {
             loss_view.partition([1]),
             Arc::clone(logits),
             Arc::clone(target_logits),
+            v as i32,
         )
-        .generics(vec![v.to_string()])
         .sync_on(stream)
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
@@ -593,12 +572,12 @@ impl CutileRung4 {
             )
         };
         kernels::softmax_ce_backward_bitexact(
-            dl_view.partition([v]),
+            dl_view.partition([1]),
             Arc::clone(logits),
             Arc::clone(delta),
             d_loss,
+            v as i32,
         )
-        .generics(vec![v.to_string()])
         .sync_on(stream)
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())

@@ -2694,7 +2694,10 @@ fn main() {
 
         // shapes: the class head (t=4, hd=32 — the grokking recipe),
         // the smoke head (t=4, hd=8), degenerate (t=1), genericity
-        let a_shapes: [(usize, usize); 4] = [(4, 32), (4, 8), (1, 32), (7, 5)];
+        // (t=7 — the GRID dim is arbitrary; the TILE dim d must be a
+        // power of two, the DSL's constraint, and every production
+        // head dim is)
+        let a_shapes: [(usize, usize); 4] = [(4, 32), (4, 8), (1, 32), (7, 8)];
         for &(t, d) in &a_shapes {
             for draw in ["realistic", "stress"] {
                 let seed = 0xA77_u64
