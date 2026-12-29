@@ -1,6 +1,54 @@
 # dashi status — current
 
-Last updated: 2026-12-29 (dashi #4 rung 3 — **THE OFFLOAD SWITCH IS
+Last updated: 2026-12-29 (dashi #4 rung 3.5 — **THE FLIP: the owner
+ruled ("We need to wire dashi's GPU. It is important to have GPU to be
+able to scale.") and the offload IS the production wiring — a `cutile`
+build of dashi-exp auto-offloads the tiny-ternary batch step whenever a
+GPU is present at runtime (detection IS construction; any CUDA failure
+= the CPU path verbatim), `--no-gpu-offload` forces the CPU arm, and a
+feature-off build is today's code exactly (every seam cfg-gated; the
+mode is a host capability, never experiment identity). GATED GREEN at
+the flip tip on gx10-9b99: workspace 242/0 + the feature-on battery +
+the probe (G5-G10 fingerprints identical to the rung-3 record) + the
+3-arm det-gate THROUGH the flipped production path — smoke PASS
+(checksums identical on-vs-off) AND the arm shape PASS with checksums
+`0x5363a3bc2f32defc` — EXACTLY the rung-3 recorded value, the
+cross-session bit-identity pin through BOTH the dep-sweep rebase AND
+the flip. Rebased onto the post-sweep main `ab3177f` first (one trivial
+conflict; battery green at the rebased tip with every fingerprint
+preserved)**). Commits: the rebase (branch `f0cb4ff → a6aec51`), the
+flip `df57878`, the docs/driver follow-up. The merged-tip full-record
+byte-gate (the b128x-t90 chain through the OFFLOADED path —
+results/bytegate-driver-flip-d33b.sh, d33b host) is the queued
+close-out:
+- **The flip's shape**: GrokConfig gains a cfg-gated `gpu_offload`
+  mode (Auto default, `--no-gpu-offload` → Off; NOT in the config
+  line — the manifest/CSV byte-gates are path-independent);
+  `build_offload` (dashi-exp) constructs `GpuOffload` at run start when
+  the model is tiny-ternary, printing the ACTIVE/UNAVAILABLE receipt;
+  run_loop's batch seam switches on the offload (the downcast through
+  Lm::as_any, cfg-gated — batch_step borrows the model shared); the
+  CPU per-sequence form extracted VERBATIM into `train_batch_cpu`
+  shared by both cfg worlds (the feature-on CPU arm IS the feature-off
+  arm — the same code, not a copy).
+- **The gates at the flip tip (gx10-9b99, X925-pinned)**: workspace
+  242/0; `cargo test -p dashi-exp --features cutile` green (the
+  feature-on unit battery); the probe ALL GATES PASS with G5
+  `0x9d8951b27a8bfb8e` / G6 `0x1805be4fc7050f2c` / G7
+  `0xeb9e4563c19c350a` / G8 `0xfb5fc49a728e6ab8` / G9
+  `0x062a72fe13a20daf` / G10 `0x717b09302b7fdb63` — identical to the
+  rung-3 record; det-gate `--gpu-offload` at smoke (d32/f64/b16 ×100)
+  PASS — 100 losses + eval records + weights + moments BIT-IDENTICAL,
+  checksums `0xbdaaf9c4d3ec029f` cpu==gpu; at the arm shape (d128/f512/
+  b64 ×40) PASS — checksums `0x5363a3bc2f32defc` cpu==gpu == the
+  rung-3 record (the recorded smoke checksum `0x76bf0ad4de3fd350` is
+  from rung-3's own elided smoke flags — the arm-shape pin is the
+  reproduction evidence).
+- **The merge sequencing**: behind org #9 wave 3's b128x-t90 byte-gate
+  (a772) + its repo-dashi claim; the merged-tip gates (det-gate both
+  shapes, workspace, deny) + the full-record byte-gate through the
+  offloaded path on d33b are the close-out.
+Before this: dashi #4 rung 3 — **THE OFFLOAD SWITCH IS
 GATED GREEN: the offloaded training step is BIT-IDENTICAL to the
 production CPU path (det-gate ON-vs-OFF at smoke AND the arm shape —
 losses, eval records, weights, optimizer moments, checksums), and the

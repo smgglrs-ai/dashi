@@ -90,8 +90,20 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     transcendental classes are bit-exactable by
                     ELIMINATING the transcendental, not by matching libm);
                     fingerprints G5-G10 cross-host identical on the GB10
-                    pair; the flip-on is the owner's decision, never the
-                    code's
+                    pair; rung 3.5 — THE FLIP, owner-ruled 2026-12-29
+                    ("We need to wire dashi's GPU. It is important to
+                    have GPU to be able to scale."): the offload IS the
+                    production wiring — a `cutile` build of dashi-exp
+                    auto-offloads the tiny-ternary batch step whenever
+                    a GPU is present at runtime (detection IS
+                    construction; any CUDA failure = the CPU path
+                    verbatim), `--no-gpu-offload` forces the CPU arm,
+                    a feature-off build is TODAY'S code exactly (every
+                    seam cfg-gated; the mode is a host capability,
+                    never experiment identity — the manifest/CSV
+                    byte-gates are path-independent); GPU hosts build
+                    `--features cutile`, CPU-only hosts build default —
+                    the bit-identity contract spans both
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules;
                     AdamWState (m/v as exact bits + step_count) with
                     state()/from_state() — the resume-grade optimizer
@@ -625,6 +637,20 @@ cargo test        # unit + proptest + in-process ring gates (no NIXL needed)
 cargo build -p dashi-train --features ???   # (no features yet; the nixl arm
                                            # arrives with cross-node DP)
 ```
+
+**The production GPU config (dashi #4's flip, owner-ruled 2026-12-29):
+GPU hosts (the GB10s, fishtank-class CUDA hosts) build and run
+`--features cutile`** — every dashi-exp entry (run, det-gate, resume)
+then auto-offloads the tiny-ternary batch step when a GPU is present,
+falling back to the CPU path verbatim otherwise; `--no-gpu-offload`
+forces the CPU arm. CPU-only hosts (the laptop) build default — the
+`cutile` feature needs the CUDA toolkit at build time and stays
+default-off there BY DESIGN. The bit-identity contract spans both
+paths: the offloaded run is bit-identical to the CPU run (det-gate
+ON≡OFF at smoke AND the arm shape; the b128x-t90 full-record byte-gate
+through the offloaded path — results/bytegate-driver-flip-d33b.sh), so
+recorded trajectories replay byte-identically on either and the
+offload mode is a host capability, never experiment identity.
 
 The GB10 target: aarch64 + CUDA 13.5, sm_121. The cutile JIT path is
 PROVEN on sm_121 (2026-12-22 probe: cold-cache compile+launch PASS;
