@@ -1,8 +1,9 @@
-//! cuTile-JIT ternary kernels (dashi #4 rung 1): the batched forward
-//! accumulate for the GB10s' sm_121 GPU, BIT-IDENTICAL to the f32 CPU
-//! reference ([`crate::ternary`]) by construction — the generalization of
-//! tempura's `cutile_mxfp4` pattern (merge 835d0832) to dashi's training
-//! kernels.
+//! cuTile-JIT ternary kernels (dashi #4 rung 1 + rung 2): the batched
+//! forward accumulate, its backward class (the transpose input adjoint +
+//! the STE outer-product weight gradient), and the absmean quantization —
+//! all for the GB10s' sm_121 GPU, BIT-IDENTICAL to the f32 CPU reference
+//! ([`crate::ternary`]) by construction — the generalization of tempura's
+//! `cutile_mxfp4` pattern (merge 835d0832) to dashi's training kernels.
 //!
 //! **The bit-exactness argument** (why this kernel first): the CPU spec is
 //! a single j-ascending chain of IEEE f32 adds per output element,
@@ -16,6 +17,36 @@
 //! reference ⇒ the same bits. The gate
 //! (`examples/ternary_gpu_probe.rs`, G1) pins this empirically, fail
 //! closed.
+//!
+//! **Rung 2 — the backward class, and where bit-exactness SPLITS:**
+//!
+//! - `ternary_transpose_batched` keeps the exact-product argument verbatim
+//!   (codes ∈ {-1,0,+1} → every `code·d_y` product is exact → FMA fusion
+//!   cannot change bits): one program per (token, column), i-ascending
+//!   serial chain, scale applied once at the end — the CPU reference's own
+//!   op sequence. Zero-delta claim, gate-pinned.
+//! - `ternary_ste_grad_batched` accumulates GENERIC f32 products
+//!   (`d_y·x`) — the exact-product argument does NOT apply. The kernel
+//!   reproduces the production accumulation order (t-ascending chain of
+//!   separately-rounded mul-then-add, one program per output element, no
+//!   cross-program reduction), and the IR's per-op `NearestEven` rounding
+//!   pins the op sequence — but backend FMA contraction is an EMPIRICAL
+//!   seam: the gate records the bit verdict, and a nonzero delta is
+//!   recorded with decomposition, never relaxed. FD/band gates are the
+//!   correctness bar per dashi law (the STE is a surrogate, not the
+//!   derivative; latents are pinned by the reference gates).
+//! - `ternarize` (two launches): the absmean is ONE program's serial
+//!   ascending chain (bit-exact by construction — the CPU spec's own
+//!   chain; a parallel tree would NOT be); the codes are one program per
+//!   element. `round` (half away from zero — Rust `f32::round` = CUDA
+//!   `roundf`) is composed EXACTLY from `floor`/Sterbenz-exact fraction/
+//!   exact comparisons (the IR's `ftof` rejects f32→f32): see the
+//!   `ternary_codes` docs for the argument. The i8 result avoids `ftoi`
+//!   (the cutile-0.3.1 signedness bug, tempura's quantized_gemm lesson):
+//!   the clamped value ∈ {-1, 0, +1} exactly, so a comparison
+//!   select-chain produces the identical bytes — including the
+//!   unreachable NaN case (all comparisons false → 0, matching Rust's
+//!   `NaN as i8`).
 //!
 //! Honest seams (recorded, never silently relaxed): device f32 ops may
 //! flush denormal inputs where Rust's CPU arithmetic does not — the
@@ -68,6 +99,146 @@ pub mod kernels {
         }
         let s: Tile<f32, { [1] }> = broadcast_scalar(scale, shape![1]);
         out.store(acc * s);
+    }
+
+    /// Batched transpose accumulate (the input adjoint of the forward):
+    /// for token `t` and column `j`, `d_x[t·k + j] = scale · Σ_i
+    /// code[i,j]·d_y[t·n + i]` — one program per output element, the
+    /// i-ascending serial chain of the CPU reference
+    /// ([`crate::ternary::ternary_accumulate_transpose`]'s per-column
+    /// order), the scale multiplied ONCE at the end (the CPU kernel's
+    /// factored form). Ternary products are exact → FMA-immune, same
+    /// argument as the forward. `d_y` is `[m, n]` row-major, `codes` is
+    /// `[n, K]` row-major, `d_x` is `[m, K]` row-major.
+    #[cutile::entry()]
+    pub fn ternary_transpose_batched<const K: i32>(
+        d_x: &mut Tensor<f32, { [1] }>,
+        d_y: &Tensor<f32, { [-1] }>,
+        codes: &Tensor<i8, { [-1] }>,
+        scale: f32,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let t = pid / K;
+        let j = pid % K;
+        let part_dy = d_y.partition(shape![1]);
+        let part_c = codes.partition(shape![1]);
+        let dy_base = t * n;
+        let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        for i in 0i32..n {
+            let c: Tile<i8, { [1] }> = part_c.load([i * K + j]);
+            let cf: Tile<f32, { [1] }> = convert_tile(c);
+            let dyi: Tile<f32, { [1] }> = part_dy.load([dy_base + i]);
+            acc = acc + cf * dyi;
+        }
+        let s: Tile<f32, { [1] }> = broadcast_scalar(scale, shape![1]);
+        d_x.store(acc * s);
+    }
+
+    /// Batched STE weight gradient: for row `i` and column `j`,
+    /// `d_latent[i·k + j] = Σ_t d_y[t·n + i] · x[t·k + j]` — the
+    /// t-ascending accumulation the production backward performs
+    /// (per-position [`crate::ternary::ternary_weight_grad`] scratch write
+    /// + the caller's ascending `add_into`), fused into ONE serial chain
+    /// per output element. GENERIC f32 products — the FMA-contraction seam
+    /// is live here (see the module docs); the gate records the bit
+    /// verdict against the fixed-order reference. `d_y` is `[m, n]`
+    /// row-major, `x` is `[m, k]` row-major, `d_latent` is `[n, k]`
+    /// row-major.
+    #[cutile::entry()]
+    pub fn ternary_ste_grad_batched<const K: i32>(
+        d_latent: &mut Tensor<f32, { [1] }>,
+        d_y: &Tensor<f32, { [-1] }>,
+        x: &Tensor<f32, { [-1] }>,
+        m: i32,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let i = pid / K;
+        let j = pid % K;
+        let part_dy = d_y.partition(shape![1]);
+        let part_x = x.partition(shape![1]);
+        let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        for t in 0i32..m {
+            let dyt: Tile<f32, { [1] }> = part_dy.load([t * n + i]);
+            let xt: Tile<f32, { [1] }> = part_x.load([t * K + j]);
+            acc = acc + dyt * xt;
+        }
+        d_latent.store(acc);
+    }
+
+    /// Ternarize phase 1 — the absmean scale: ONE program, the CPU
+    /// reference's serial ascending chain (`acc += |w|`), the division by
+    /// the length once, and the 1e-5 clamp —
+    /// [`crate::ternary::ternarize`]'s own op sequence, bit-identical by
+    /// construction (no product exists to fuse). `scale_out` is a
+    /// 1-element output; the launch grid is 1.
+    #[cutile::entry()]
+    pub fn ternary_absmean(
+        scale_out: &mut Tensor<f32, { [1] }>,
+        latent: &Tensor<f32, { [-1] }>,
+        len: i32,
+        len_f32: f32,
+    ) {
+        let part_w = latent.partition(shape![1]);
+        let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        for i in 0i32..len {
+            let w: Tile<f32, { [1] }> = part_w.load([i]);
+            acc = acc + absf(w);
+        }
+        let lenf: Tile<f32, { [1] }> = broadcast_scalar(len_f32, shape![1]);
+        let mean = acc / lenf;
+        let floor: Tile<f32, { [1] }> = broadcast_scalar(1e-5_f32, shape![1]);
+        let clamped = select(lt_tile(mean, floor), floor, mean);
+        scale_out.store(clamped);
+    }
+
+    /// Ternarize phase 2 — the codes: one program per element,
+    /// `code[e] = clamp(round(latent[e] / scale))`. `round` (half away
+    /// from zero — Rust `f32::round` / CUDA `roundf` semantics) is
+    /// composed EXACTLY from exact ops (the IR's `ftof` is width-changing
+    /// only, f32→f32 is rejected): `frac = |q| − floor(|q|)` is exact by
+    /// Sterbenz for every finite f32, the `frac ≥ 0.5` test is exact, so
+    /// `round(|q|) = floor(|q|) + (frac ≥ 0.5)` and the sign restores
+    /// half-away — bit-equal to `f32::round` for every finite input
+    /// (the unsound `floor(x+0.5)` composition is NOT used: it
+    /// double-rounds just below the .5 boundary). The sign-of-zero at
+    /// q = −0.0 collapses (both zeros code to 0); NaN is
+    /// unreachable-by-construction. The clamp mirrors the CPU branch
+    /// structure; the i8 result comes from a comparison select-chain
+    /// (the clamped value is exactly {-1, 0, +1}, so no `ftoi` is needed
+    /// — the cutile-0.3.1 signedness bug never loads). `scale` is phase
+    /// 1's 1-element output, read on the same stream (launch order
+    /// guarantees visibility).
+    #[cutile::entry()]
+    pub fn ternary_codes(
+        codes: &mut Tensor<i8, { [1] }>,
+        latent: &Tensor<f32, { [-1] }>,
+        scale: &Tensor<f32, { [-1] }>,
+    ) {
+        let e = program_id(0);
+        let part_w = latent.partition(shape![1]);
+        let part_s = scale.partition(shape![1]);
+        let w: Tile<f32, { [1] }> = part_w.load([e]);
+        let s: Tile<f32, { [1] }> = part_s.load([0]);
+        let q = w / s;
+        let zero: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        let half: Tile<f32, { [1] }> = broadcast_scalar(0.5_f32, shape![1]);
+        let one: Tile<f32, { [1] }> = broadcast_scalar(1.0_f32, shape![1]);
+        let mone: Tile<f32, { [1] }> = broadcast_scalar(-1.0_f32, shape![1]);
+        let a = absf(q);
+        let fl = floor(a);
+        let frac = a - fl;
+        let rp = select(ge_tile(frac, half), fl + one, fl);
+        let r = select(ge_tile(q, zero), rp, negf(rp));
+        let c = select(gt_tile(r, one), one, select(lt_tile(r, mone), mone, r));
+        let mhalf: Tile<f32, { [1] }> = broadcast_scalar(-0.5_f32, shape![1]);
+        let halfp: Tile<f32, { [1] }> = broadcast_scalar(0.5_f32, shape![1]);
+        let c1: Tile<i8, { [1] }> = broadcast_scalar(1_i8, shape![1]);
+        let cm1: Tile<i8, { [1] }> = broadcast_scalar(-1_i8, shape![1]);
+        let c0: Tile<i8, { [1] }> = broadcast_scalar(0_i8, shape![1]);
+        let code = select(gt_tile(c, halfp), c1, select(lt_tile(c, mhalf), cm1, c0));
+        codes.store(code);
     }
 }
 
@@ -131,6 +302,151 @@ impl CutileTernary {
             n as i32,
         )
         .generics(vec![k.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// `d_x[t·k + j] = scale · Σ_i codes[i·k + j] · d_y[t·n + i]` for all
+    /// `m` tokens — ONE launch, grid `m·k`. Bit-identical to looping
+    /// [`crate::ternary::ternary_accumulate_transpose`] over the `m`
+    /// tokens (the CPU reference — the production per-token call form):
+    /// ternary products are exact, the i-ascending chain is the CPU
+    /// kernel's own order, the scale multiplies once at the end.
+    pub fn transpose_batched_into(
+        &self,
+        d_x: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        codes: &Arc<Tensor<i8>>,
+        scale: f32,
+        m: usize,
+        n: usize,
+        k: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if d_x.size() < m * k || d_y.size() < m * n || codes.size() < n * k {
+            return Err(KernelError::Shape { expected: m * k, got: d_x.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_x.device_pointer().cu_deviceptr(),
+                d_x.context().clone(),
+                vec![(m * k) as i32],
+                vec![1],
+            )
+        };
+        kernels::ternary_transpose_batched(
+            out_view.partition([1]),
+            Arc::clone(d_y),
+            Arc::clone(codes),
+            scale,
+            n as i32,
+        )
+        .generics(vec![k.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// `d_latent[i·k + j] = Σ_t d_y[t·n + i] · x[t·k + j]` — ONE launch,
+    /// grid `n·k`, each program the t-ascending accumulation chain the
+    /// production backward performs (scratch write + ascending `add_into`
+    /// fused into one serial chain). GENERIC f32 products — the
+    /// FMA-contraction seam; the gate records the bit verdict vs the
+    /// fixed-order CPU reference, FD/band-gated per dashi law.
+    pub fn ste_grad_batched_into(
+        &self,
+        d_latent: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        x: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if d_latent.size() < n * k || d_y.size() < m * n || x.size() < m * k {
+            return Err(KernelError::Shape { expected: n * k, got: d_latent.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_latent.device_pointer().cu_deviceptr(),
+                d_latent.context().clone(),
+                vec![(n * k) as i32],
+                vec![1],
+            )
+        };
+        kernels::ternary_ste_grad_batched(
+            out_view.partition([1]),
+            Arc::clone(d_y),
+            Arc::clone(x),
+            m as i32,
+            n as i32,
+        )
+        .generics(vec![k.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The absmean quantization as TWO launches (the bridge's
+    /// codes-once-per-step primitive): phase 1 computes the scale in ONE
+    /// program's serial ascending chain (the CPU reference's own op
+    /// sequence — bit-identical by construction), phase 2 computes the
+    /// codes one program per element (the `round`/`NearestAway` seam,
+    /// gate-verified). `scale_out` is a caller-owned 1-element buffer;
+    /// `codes` a caller-owned `len`-element buffer; launches are
+    /// stream-ordered so phase 2 reads phase 1's scale.
+    pub fn ternarize_into(
+        &self,
+        scale_out: &Tensor<f32>,
+        codes: &Tensor<i8>,
+        latent: &Arc<Tensor<f32>>,
+        len: usize,
+    ) -> Result<(), KernelError> {
+        if len == 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if scale_out.size() < 1 || codes.size() < len || latent.size() < len {
+            return Err(KernelError::Shape { expected: len, got: codes.size() });
+        }
+        let stream = &self.stream;
+        let mk_scale_view = || -> Tensor<f32> {
+            unsafe {
+                Tensor::borrow_raw_parts(
+                    scale_out.device_pointer().cu_deviceptr(),
+                    scale_out.context().clone(),
+                    vec![1],
+                    vec![1],
+                )
+            }
+        };
+        kernels::ternary_absmean(
+            mk_scale_view().partition([1]),
+            Arc::clone(latent),
+            len as i32,
+            len as f32,
+        )
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        let codes_view: Tensor<i8> = unsafe {
+            Tensor::borrow_raw_parts(
+                codes.device_pointer().cu_deviceptr(),
+                codes.context().clone(),
+                vec![len as i32],
+                vec![1],
+            )
+        };
+        kernels::ternary_codes(
+            codes_view.partition([1]),
+            Arc::clone(latent),
+            Arc::new(mk_scale_view()),
+        )
         .sync_on(stream)
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
