@@ -16,14 +16,17 @@ edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/smgglrs-ai/dashi"
 
+# Intra-workspace path deps carry an explicit version (org #9 wave 3:
+# the crates are publishable, so cargo-deny's wildcard ban applies —
+# versionless path specs are wildcards; the version requirement must
+# stay == workspace.package.version).
 [workspace.dependencies]
-dashi-kernel-api = { path = "dashi-kernel-api" }
-dashi-kernels = { path = "dashi-kernels" }
-dashi-data = { path = "dashi-data" }
-dashi-opt = { path = "dashi-opt" }
-dashi-train = { path = "dashi-train" }
-dashi-model = { path = "dashi-model" }
-dashi-exp = { path = "dashi-exp" }
+dashi-kernel-api = { path = "dashi-kernel-api", version = "0.1.0" }
+dashi-kernels = { path = "dashi-kernels", version = "0.1.0" }
+dashi-data = { path = "dashi-data", version = "0.1.0" }
+dashi-opt = { path = "dashi-opt", version = "0.1.0" }
+dashi-train = { path = "dashi-train", version = "0.1.0" }
+dashi-model = { path = "dashi-model", version = "0.1.0" }
 # The org's collectives crate (org #7): consumed via git dep pinned to a
 # tag — the cross-repo PATH dep (../tempura/crates/tp-ring) is DEAD, and
 # with it the sibling-tempura requirement for dashi's own battery.
@@ -32,5 +35,5 @@ dashi-exp = { path = "dashi-exp" }
 # driver/mem — but alltoall/uvwire carry src churn, so this is a
 # SRC-LEVEL change in the allreduce path: the b128x-t90 byte-gate re-run
 # is the mandatory empirical gate).
-tp-ring = { git = "https://github.com/smgglrs-ai/collectives", tag = "v0.2.1" }
+tp-ring = { git = "https://github.com/smgglrs-ai/collectives", tag = "v0.2.1", version = "0.2.0" }
 proptest = "1"

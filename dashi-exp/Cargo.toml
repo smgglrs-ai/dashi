@@ -22,7 +22,7 @@ dashi-kernels.workspace = true
 dashi-model.workspace = true
 dashi-opt.workspace = true
 dashi-train.workspace = true
-tempura-engine = { path = "../../tempura/engine", optional = true }
+tempura-engine = { path = "../../tempura/engine", version = "0.1.0", optional = true }
 
 [[bin]]
 name = "dashi-oracle"
