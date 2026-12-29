@@ -861,6 +861,366 @@ fn main() {
     let fp = hash_outs(&all_gpu_outs);
     println!("G5 gpu-output fingerprint: 0x{fp:016x}");
 
+    // ---- rung 2 wave B: the batched step-level bridge — BR1..BR3 ---------
+    // The bridge's claim: codes quantized ONCE per step (the production
+    // forward re-quantizes all 14 tensors on each of the 64 sequence
+    // forwards — 896 ternarizes for 14 distinct results, the ×64 waste),
+    // every kernel batched (ONE launch per projection per class), the
+    // crossings kept μs-class. BR2 pins the COMPOSITION bit-exactly vs
+    // the production call form; BR3 measures the before/after step-time
+    // decomposition (the change-acceptance ruling: numbers land with the
+    // change), including the pure-hoist CPU control that isolates the
+    // 64× kill from the GPU offload.
+    {
+        const SEQ_FORWARDS: usize = 64; // B=64 × SEQ_LEN=4 → 256 tokens
+        const TOKENS_PER_SEQ: usize = TOKENS / SEQ_FORWARDS;
+
+        struct BridgeTensor {
+            n: usize,
+            k: usize,
+            latent: Vec<f32>,
+            x: Vec<f32>,
+            d_y: Vec<f32>,
+            codes_ref: Vec<i8>,
+            scale_ref: f32,
+        }
+        let mut bt: Vec<BridgeTensor> = Vec::new();
+        for &(n, k, launches) in &CLASS_SHAPES {
+            for l in 0..launches {
+                let seed = 0x8D6E_0000u64 ^ ((n as u64) << 24) ^ ((k as u64) << 12) ^ l as u64;
+                let mut rng = SplitMix64::new(seed);
+                let latent: Vec<f32> = (0..n * k).map(|_| rng.uniform(-0.3, 0.6)).collect();
+                let x: Vec<f32> = (0..TOKENS * k).map(|_| rng.uniform(-3.0, 6.0)).collect();
+                let d_y: Vec<f32> = (0..TOKENS * n).map(|_| rng.uniform(-3.0, 6.0)).collect();
+                let mut scale_ref = 0.0f32;
+                let mut codes_ref = vec![0i8; n * k];
+                ternarize(&latent, &mut scale_ref, &mut codes_ref);
+                bt.push(BridgeTensor { n, k, latent, x, d_y, codes_ref, scale_ref });
+            }
+        }
+        println!(
+            "BR1 workload: {} tensors (7 projections x 2 layers), {} tokens, {} seq-forwards/step",
+            bt.len(),
+            TOKENS,
+            SEQ_FORWARDS
+        );
+
+        // the GPU bridge arms: latents/activations resident, codes/scales
+        // computed ONCE per step on device
+        struct DevArm {
+            n: usize,
+            k: usize,
+            latent: Arc<Tensor<f32>>,
+            x: Arc<Tensor<f32>>,
+            dy: Arc<Tensor<f32>>,
+            scale: Arc<Tensor<f32>>,
+            codes: Arc<Tensor<i8>>,
+            fwd: Arc<Tensor<f32>>,
+            dx: Arc<Tensor<f32>>,
+            dl: Arc<Tensor<f32>>,
+        }
+        let mut arms: Vec<DevArm> = Vec::new();
+        for b in &bt {
+            let latent = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(b.latent.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D latent"),
+            );
+            let x = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(b.x.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D x"),
+            );
+            let dy = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(b.d_y.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D d_y"),
+            );
+            let scale = Arc::new(api::zeros::<f32>(&[1]).sync_on(&stream).expect("alloc scale"));
+            let codes =
+                Arc::new(api::zeros::<i8>(&[b.n * b.k]).sync_on(&stream).expect("alloc codes"));
+            let fwd =
+                Arc::new(api::zeros::<f32>(&[TOKENS * b.n]).sync_on(&stream).expect("alloc fwd"));
+            let dx = Arc::new(api::zeros::<f32>(&[TOKENS * b.k]).sync_on(&stream).expect("alloc dx"));
+            let dl = Arc::new(api::zeros::<f32>(&[b.n * b.k]).sync_on(&stream).expect("alloc dl"));
+            arms.push(DevArm { n: b.n, k: b.k, latent, x, dy, scale, codes, fwd, dx, dl });
+        }
+
+        // bridge phase 1: the quantization, ONCE per step + the μs-class
+        // scale sync (the launch-scalar dependency — 14 × 4B D2H, a
+        // mid-step sync point; measured as its own seam in BR3. The
+        // rung-3 lever: a batched scale buffer or a device-side-scale
+        // kernel variant).
+        let bridge_quantize = |arms: &Vec<DevArm>| -> Vec<f32> {
+            let mut scales = Vec::with_capacity(arms.len());
+            for a in arms {
+                tern.ternarize_into(&a.scale, &a.codes, &a.latent, a.n * a.k)
+                    .expect("bridge ternarize");
+            }
+            for a in arms {
+                scales.push(a.scale.clone().to_host_vec().sync_on(&stream).expect("scale sync")[0]);
+            }
+            scales
+        };
+        // bridge phase 2: ONE batched launch per projection per class
+        let bridge_kernels = |arms: &Vec<DevArm>, scales: &Vec<f32>| {
+            for (a, &s) in arms.iter().zip(scales.iter()) {
+                tern.accumulate_batched_into(&a.fwd, &a.x, &a.codes, s, TOKENS, a.n, a.k)
+                    .expect("bridge fwd");
+            }
+            for (a, &s) in arms.iter().zip(scales.iter()) {
+                tern.transpose_batched_into(&a.dx, &a.dy, &a.codes, s, TOKENS, a.n, a.k)
+                    .expect("bridge transpose");
+            }
+            for a in arms {
+                tern.ste_grad_batched_into(&a.dl, &a.dy, &a.x, TOKENS, a.n, a.k)
+                    .expect("bridge ste");
+            }
+        };
+
+        let bridge_scales = bridge_quantize(&arms);
+        bridge_kernels(&arms, &bridge_scales);
+        ctx.synchronize().expect("bridge sync");
+
+        // BR2: the composed bridge outputs vs the production per-token
+        // call form over the SAME pinned inputs — every kernel is
+        // individually gated (B1/B3/B5); this pins the COMPOSITION.
+        let mut br2_ok = true;
+        for (i, (a, b)) in arms.iter().zip(bt.iter()).enumerate() {
+            if bridge_scales[i].to_bits() != b.scale_ref.to_bits() {
+                br2_ok = false;
+                println!("BR2 tensor {i}: scale bits differ");
+            }
+            let codes_gpu = a.codes.clone().to_host_vec().sync_on(&stream).expect("codes");
+            if codes_gpu != b.codes_ref {
+                br2_ok = false;
+                println!("BR2 tensor {i}: codes differ");
+            }
+            let fwd_ref = cpu_reference(TOKENS, b.n, b.k, &b.x, &b.codes_ref, b.scale_ref);
+            let fwd_gpu = a.fwd.clone().to_host_vec().sync_on(&stream).expect("fwd");
+            let (mm, _) = bit_compare(&fwd_gpu, &fwd_ref);
+            let dx_ref = cpu_transpose_reference(TOKENS, b.n, b.k, &b.d_y, &b.codes_ref, b.scale_ref);
+            let dx_gpu = a.dx.clone().to_host_vec().sync_on(&stream).expect("dx");
+            let (mm2, _) = bit_compare(&dx_gpu, &dx_ref);
+            let dl_ref = cpu_ste_reference(TOKENS, b.n, b.k, &b.d_y, &b.x);
+            let dl_gpu = a.dl.clone().to_host_vec().sync_on(&stream).expect("dl");
+            let (mm3, _) = bit_compare(&dl_gpu, &dl_ref);
+            if mm != 0 || mm2 != 0 || mm3 != 0 {
+                br2_ok = false;
+                println!("BR2 tensor {i}: fwd={mm} dx={mm2} dl={mm3} mismatches");
+            }
+        }
+        println!(
+            "BR2 bridge-vs-production composition: {} (scales/codes/fwd/dx/dl bit-compared per tensor)",
+            if br2_ok { "PASS" } else { "FAIL" }
+        );
+        if !br2_ok {
+            failures.push("BR2 bridge composition".into());
+        }
+
+        // BR3: the timing decomposition. CPU arms single-threaded (the
+        // probe is taskset-pinned); the GPU arm decomposed.
+        const CPU_ITERS: usize = 5;
+        const GPU_ITERS: usize = 20;
+
+        let max_n = bt.iter().map(|b| b.n).max().unwrap();
+        let max_k = bt.iter().map(|b| b.k).max().unwrap();
+        let max_nk = bt.iter().map(|b| b.n * b.k).max().unwrap();
+        // per-tensor code buffers — the production form quantizes every
+        // tensor every forward and keeps all 14 code sets live
+        let mut codes_all: Vec<Vec<i8>> = bt.iter().map(|b| vec![0i8; b.n * b.k]).collect();
+        let mut scales_all = vec![0.0f32; bt.len()];
+        let mut fwd_buf = vec![0.0f32; TOKENS * max_n];
+        let mut dx_buf = vec![0.0f32; TOKENS * max_k];
+        let mut scratch = vec![0.0f32; max_nk];
+        let mut grad_buf = vec![0.0f32; max_nk];
+        let mut sink = 0.0f32;
+
+        // (a) the production form: 64 forwards × 14 ternarizes + the
+        // per-token accumulate/transpose/weight-grad + add_into calls
+        let t0 = Instant::now();
+        for _ in 0..CPU_ITERS {
+            for _seq in 0..SEQ_FORWARDS {
+                for (bi, b) in bt.iter().enumerate() {
+                    ternarize(&b.latent, &mut scales_all[bi], &mut codes_all[bi]);
+                }
+                for t in 0..TOKENS_PER_SEQ {
+                    for (bi, b) in bt.iter().enumerate() {
+                        ternary_accumulate(
+                            b.k,
+                            &b.x[t * b.k..(t + 1) * b.k],
+                            &codes_all[bi],
+                            scales_all[bi],
+                            &mut fwd_buf[t * b.n..(t + 1) * b.n],
+                        );
+                    }
+                }
+            }
+            for b in &bt {
+                for e in 0..b.n * b.k {
+                    grad_buf[e] = 0.0;
+                }
+                for t in 0..TOKENS {
+                    ternary_accumulate_transpose(
+                        b.n,
+                        b.k,
+                        &b.d_y[t * b.n..(t + 1) * b.n],
+                        &b.codes_ref,
+                        b.scale_ref,
+                        &mut dx_buf[t * b.k..(t + 1) * b.k],
+                    );
+                    ternary_weight_grad(
+                        b.n,
+                        b.k,
+                        &b.d_y[t * b.n..(t + 1) * b.n],
+                        &b.x[t * b.k..(t + 1) * b.k],
+                        &mut scratch[..b.n * b.k],
+                    );
+                    for e in 0..b.n * b.k {
+                        grad_buf[e] += scratch[e];
+                    }
+                }
+                sink += grad_buf[0];
+            }
+        }
+        let cpu_prod_ms = t0.elapsed().as_secs_f64() * 1e3 / CPU_ITERS as f64;
+
+        // (b) the pure-hoist control: 14 ternarizes, then the same calls
+        let t0 = Instant::now();
+        for _ in 0..CPU_ITERS {
+            for (bi, b) in bt.iter().enumerate() {
+                ternarize(&b.latent, &mut scales_all[bi], &mut codes_all[bi]);
+            }
+            for b in &bt {
+                for t in 0..TOKENS {
+                    ternary_accumulate(
+                        b.k,
+                        &b.x[t * b.k..(t + 1) * b.k],
+                        &b.codes_ref,
+                        b.scale_ref,
+                        &mut fwd_buf[t * b.n..(t + 1) * b.n],
+                    );
+                }
+            }
+            for b in &bt {
+                for e in 0..b.n * b.k {
+                    grad_buf[e] = 0.0;
+                }
+                for t in 0..TOKENS {
+                    ternary_accumulate_transpose(
+                        b.n,
+                        b.k,
+                        &b.d_y[t * b.n..(t + 1) * b.n],
+                        &b.codes_ref,
+                        b.scale_ref,
+                        &mut dx_buf[t * b.k..(t + 1) * b.k],
+                    );
+                    ternary_weight_grad(
+                        b.n,
+                        b.k,
+                        &b.d_y[t * b.n..(t + 1) * b.n],
+                        &b.x[t * b.k..(t + 1) * b.k],
+                        &mut scratch[..b.n * b.k],
+                    );
+                    for e in 0..b.n * b.k {
+                        grad_buf[e] += scratch[e];
+                    }
+                }
+                sink += grad_buf[0];
+            }
+        }
+        let cpu_hoisted_ms = t0.elapsed().as_secs_f64() * 1e3 / CPU_ITERS as f64;
+
+        // (c) the GPU bridge — decomposed:
+        //   kernels-only: 42 batched launches, prefetched scales (events)
+        //   scale_sync:   the 14 × 4B D2H launch-scalar seam, isolated
+        //   full step:    quantize + sync + kernels (the honest per-step)
+        //   round trip:   + the per-step activation crossings (h2d x/d_y,
+        //                 d2h grads) — what a real step pays
+        for _ in 0..3 {
+            let s = bridge_quantize(&arms);
+            bridge_kernels(&arms, &s);
+            ctx.synchronize().expect("warmup sync");
+        }
+        let prefetched = bridge_quantize(&arms);
+        ctx.synchronize().expect("prefetch sync");
+
+        let start_ev = stream
+            .record_event(Some(cuda_core::sys::CUevent_flags_enum_CU_EVENT_DEFAULT))
+            .expect("start event");
+        for _ in 0..GPU_ITERS {
+            bridge_kernels(&arms, &prefetched);
+        }
+        let end_ev = stream
+            .record_event(Some(cuda_core::sys::CUevent_flags_enum_CU_EVENT_DEFAULT))
+            .expect("end event");
+        ctx.synchronize().expect("event sync");
+        let gpu_kernel_ms = start_ev.elapsed_ms(&end_ev).expect("elapsed") as f64 / GPU_ITERS as f64;
+
+        const SYNC_ITERS: usize = 50;
+        let t0 = Instant::now();
+        for _ in 0..SYNC_ITERS {
+            for a in &arms {
+                let _ = a.scale.clone().to_host_vec().sync_on(&stream).expect("scale sync");
+            }
+        }
+        let scale_sync_ms = t0.elapsed().as_secs_f64() * 1e3 / SYNC_ITERS as f64;
+
+        const FULL_ITERS: usize = 10;
+        let t0 = Instant::now();
+        for _ in 0..FULL_ITERS {
+            let s = bridge_quantize(&arms);
+            bridge_kernels(&arms, &s);
+            ctx.synchronize().expect("full sync");
+        }
+        let gpu_full_ms = t0.elapsed().as_secs_f64() * 1e3 / FULL_ITERS as f64;
+
+        const RT_ITERS: usize = 10;
+        let t0 = Instant::now();
+        for _ in 0..RT_ITERS {
+            for (_, b) in arms.iter().zip(bt.iter()) {
+                let _ = api::copy_host_vec_to_device::<f32>(&Arc::new(b.x.clone()))
+                    .sync_on(&stream)
+                    .expect("h2d x");
+                let _ = api::copy_host_vec_to_device::<f32>(&Arc::new(b.d_y.clone()))
+                    .sync_on(&stream)
+                    .expect("h2d dy");
+            }
+            let s = bridge_quantize(&arms);
+            bridge_kernels(&arms, &s);
+            for a in &arms {
+                let _ = a.dl.clone().to_host_vec().sync_on(&stream).expect("d2h grads");
+            }
+        }
+        let rt_ms = t0.elapsed().as_secs_f64() * 1e3 / RT_ITERS as f64;
+        let _ = sink;
+
+        println!("BR3 step-time decomposition (ms/step):");
+        println!(
+            "  cpu_production={cpu_prod_ms:.3} (896 ternarize + 3584 fwd + 3584 tr + 3584 ste + add_into)",
+        );
+        println!("  cpu_hoisted={cpu_hoisted_ms:.3} (14 ternarize — the pure-hoist control)");
+        println!(
+            "  gpu_bridge_kernels={gpu_kernel_ms:.3} (42 batched launches, prefetched scales)",
+        );
+        println!("  gpu_bridge_full={gpu_full_ms:.3} (quantize + scale-sync + kernels)");
+        println!(
+            "  gpu_bridge_roundtrip={rt_ms:.3} (full + per-step crossings: h2d x/d_y + d2h grads)",
+        );
+        println!(
+            "BR3 seams: scale_sync={scale_sync_ms:.3} ms/step (14x4B D2H, the launch-scalar dependency; rung-3 lever: batched scale buffer)",
+        );
+        println!(
+            "BR3 verdict: the 64x re-quantization kill is {kill:.1} ms/step on the CPU alone; the GPU bridge runs the ternary step-class {speedup:.1}x vs the production CPU form (kernels-only) and {speedup_full:.1}x (full step)",
+            kill = (cpu_prod_ms - cpu_hoisted_ms).max(0.0),
+            speedup = cpu_prod_ms / gpu_kernel_ms.max(1e-9),
+            speedup_full = cpu_prod_ms / gpu_full_ms.max(1e-9),
+        );
+        if !(cpu_prod_ms > 0.0 && gpu_kernel_ms > 0.0 && gpu_full_ms > 0.0) {
+            failures.push("BR3 timing degenerate".into());
+        }
+    }
+
     println!("== verdict: {} failure(s) ==", failures.len());
     for f in &failures {
         println!("  FAIL: {f}");
