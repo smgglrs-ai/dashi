@@ -145,6 +145,13 @@ fn parse_flags(
                 let tag = val().to_string();
                 *stem = PathBuf::from(format!("results/grok-{tag}"));
             }
+            // The production offload's explicit CPU arm (dashi #4 rung
+            // 3.5, the owner's flip): force the verbatim CPU batch step
+            // even on a GPU host. Exists only in `cutile` builds — the
+            // CPU-only build rejects the flag as unknown (fail closed,
+            // never a silent mode).
+            #[cfg(feature = "cutile")]
+            "--no-gpu-offload" => cfg.gpu_offload = grokking::OffloadMode::Off,
             _ => {
                 eprintln!("unknown flag {key}");
                 std::process::exit(2);

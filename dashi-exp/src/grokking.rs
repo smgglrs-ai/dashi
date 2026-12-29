@@ -96,6 +96,22 @@ impl ModelKind {
     }
 }
 
+/// The production offload mode (dashi #4 rung 3.5, behind `cutile`).
+/// `Auto` — the production default on GPU hosts: offload the ternary
+/// class's batch step to the GPU whenever one is present at runtime,
+/// fall back to the CPU path otherwise. `Off` — `--no-gpu-offload`:
+/// force the CPU arm (the det-gate's explicit control). NOT recorded in
+/// the manifest's config line: the offload is bit-identical to the CPU
+/// path (det-gated ON-vs-OFF), so it is a host capability, not part of
+/// the experiment's numerical identity — recorded trajectories replay
+/// byte-identically either way.
+#[cfg(feature = "cutile")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OffloadMode {
+    Auto,
+    Off,
+}
+
 fn mix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -174,6 +190,11 @@ pub struct GrokConfig {
     pub beta2: f32,
     pub eps: f32,
     pub weight_decay: f32,
+    /// The production offload mode — exists only in `cutile` builds
+    /// (see [`OffloadMode`]); the CPU-only build's config is unchanged,
+    /// and the mode is never part of the recorded config line.
+    #[cfg(feature = "cutile")]
+    pub gpu_offload: OffloadMode,
 }
 
 impl Default for GrokConfig {
@@ -205,6 +226,8 @@ impl Default for GrokConfig {
             beta2: 0.999,
             eps: 1e-8,
             weight_decay: 1e-2,
+            #[cfg(feature = "cutile")]
+            gpu_offload: OffloadMode::Auto,
         }
     }
 }
@@ -534,6 +557,36 @@ pub struct RunResult {
 /// subsamples; the v2 store (sidecar record + dense/resume checkpoints)
 /// is written per schedule when a sink is attached. `out = None` is the
 /// silent mode used by the determinism gate.
+/// The production offload wiring (dashi #4 rung 3.5 — the owner's flip,
+/// 2026-12-29: "We need to wire dashi's GPU. It is important to have GPU
+/// to be able to scale."): with `cutile` built in, a ternary-model run
+/// offloads its batch step to the GPU whenever one is present at
+/// runtime. Detection IS construction — `GpuOffload::new` touches the
+/// CUDA device and fails closed on any error, returning `None` and the
+/// CPU path verbatim (the offload is bit-identical to the CPU form,
+/// det-gated ON-vs-OFF at smoke and the arm shape, so the fallback
+/// changes no recorded bit). `--no-gpu-offload` forces the CPU arm.
+/// Non-ternary models have nothing to offload — silent `None`.
+#[cfg(feature = "cutile")]
+fn build_offload(cfg: &GrokConfig, model: &dyn Lm) -> Option<dashi_model::tiny::gpu_offload::GpuOffload> {
+    if cfg.gpu_offload == OffloadMode::Off || cfg.model != ModelKind::TinyTernary {
+        return None;
+    }
+    let tiny = model.as_any().downcast_ref::<TinyModel>()?;
+    match dashi_model::tiny::gpu_offload::GpuOffload::new(tiny, cfg.batch) {
+        Ok(o) => {
+            println!(
+                "run: gpu offload ACTIVE (dashi #4 production wiring: the ternary class on the GPU, bit-identical to CPU)"
+            );
+            Some(o)
+        }
+        Err(e) => {
+            println!("run: gpu offload UNAVAILABLE ({e}) — CPU path (bit-identical)");
+            None
+        }
+    }
+}
+
 pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
     let data = GrokData::new(cfg);
     assert!(
@@ -552,7 +605,13 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
         cfg.eps,
         cfg.weight_decay,
     );
-    run_loop(cfg, &data, 0, model, &mut opt, out)
+    #[cfg(feature = "cutile")]
+    let mut offload = build_offload(cfg, model.as_ref());
+    #[cfg(feature = "cutile")]
+    let result = run_loop(cfg, &data, 0, model, &mut opt, out, offload.as_mut());
+    #[cfg(not(feature = "cutile"))]
+    let result = run_loop(cfg, &data, 0, model, &mut opt, out);
+    result
 }
 
 /// A loaded resume point: the model rebuilt from a `resume-<n>.dshk`
@@ -626,7 +685,39 @@ pub fn run_resumed(cfg: &GrokConfig, start: SegmentStart, out: &mut Option<RunOu
         cfg.batch
     );
     let mut opt = start.opt;
-    run_loop(cfg, &data, start.step, start.model, &mut opt, out)
+    #[cfg(feature = "cutile")]
+    let mut offload = build_offload(cfg, start.model.as_ref());
+    #[cfg(feature = "cutile")]
+    let result = run_loop(cfg, &data, start.step, start.model, &mut opt, out, offload.as_mut());
+    #[cfg(not(feature = "cutile"))]
+    let result = run_loop(cfg, &data, start.step, start.model, &mut opt, out);
+    result
+}
+
+/// The production per-sequence CPU batch step, VERBATIM (the op order
+/// every recorded trajectory encodes): each sequence's
+/// `loss_and_backward` at `d_loss`, gradients accumulated
+/// parameter-ascending into `grad_acc`, losses summed
+/// sequence-ascending. One definition shared by both cfg worlds so the
+/// feature-on CPU arm IS the feature-off arm — the same code, not a
+/// copy of it.
+fn train_batch_cpu(
+    model: &dyn Lm,
+    batch: &[(u32, u32)],
+    p: u32,
+    d_loss: f32,
+    grad_acc: &mut [f32],
+) -> f32 {
+    let mut acc = 0.0f32;
+    for &(a, b) in batch {
+        let tokens = encode(a, b, p);
+        let (loss, grads) = model.loss_and_backward(&tokens, d_loss);
+        acc += loss;
+        for (g_acc, g) in grad_acc.iter_mut().zip(&grads) {
+            *g_acc += *g;
+        }
+    }
+    acc
 }
 
 /// The shared per-step body of [`run`] and [`run_resumed`]: eval → train →
@@ -643,6 +734,8 @@ fn run_loop(
     mut model: Box<dyn Lm>,
     opt: &mut AdamW,
     out: &mut Option<RunOutput>,
+    #[cfg(feature = "cutile")]
+    mut offload: Option<&mut dashi_model::tiny::gpu_offload::GpuOffload>,
 ) -> RunResult {
     let n_params = model.param_count();
     let mut combine = LocalCombine;
@@ -674,15 +767,24 @@ fn run_loop(
         }
         let batch = data.train_batch(step as usize);
         let d_loss = 1.0 / cfg.batch as f32;
-        let mut batch_loss_sum = 0.0f32;
-        for &(a, b) in &batch {
-            let tokens = encode(a, b, cfg.p);
-            let (loss, grads) = model.loss_and_backward(&tokens, d_loss);
-            batch_loss_sum += loss;
-            for (acc, g) in grad_acc.iter_mut().zip(&grads) {
-                *acc += *g;
+        #[cfg(feature = "cutile")]
+        let batch_loss_sum = match offload.as_deref_mut() {
+            Some(off) => {
+                let seqs: Vec<Vec<u32>> =
+                    batch.iter().map(|&(a, b)| encode(a, b, cfg.p).to_vec()).collect();
+                let tiny = model
+                    .as_ref()
+                    .as_any()
+                    .downcast_ref::<TinyModel>()
+                    .expect("build_offload constructs the offload only for tiny-ternary");
+                let (loss_sum, grads) = off.batch_step(tiny, &seqs, d_loss);
+                grad_acc.copy_from_slice(&grads);
+                loss_sum
             }
-        }
+            None => train_batch_cpu(model.as_ref(), &batch, cfg.p, d_loss, &mut grad_acc),
+        };
+        #[cfg(not(feature = "cutile"))]
+        let batch_loss_sum = train_batch_cpu(model.as_ref(), &batch, cfg.p, d_loss, &mut grad_acc);
         {
             let mut params = model.params_data_mut();
             dp_step(&mut params, &mut grad_acc, &mut combine, opt).expect("dp_step failed");
@@ -1264,6 +1366,8 @@ mod tests {
             beta2: 0.999,
             eps: 1e-8,
             weight_decay: 0.0,
+            #[cfg(feature = "cutile")]
+            gpu_offload: OffloadMode::Off,
         }
     }
 
