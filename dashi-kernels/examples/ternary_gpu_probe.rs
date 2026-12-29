@@ -105,7 +105,6 @@ fn gpu_arm(
     stream: &Arc<cuda_core::Stream>,
     m: usize,
     n: usize,
-    k: usize,
     x: &[f32],
     codes: &[i8],
 ) -> GpuArm {
@@ -170,7 +169,7 @@ fn main() {
         let inp = arm_inputs(n, k, m, seed, x_bound);
 
         let cpu = cpu_reference(m, n, k, &inp.x, &inp.codes, inp.scale);
-        let arm = gpu_arm(&stream, m, n, k, &inp.x, &inp.codes);
+        let arm = gpu_arm(&stream, m, n, &inp.x, &inp.codes);
         tern
             .accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, m, n, k)
             .expect("launch 1");
@@ -222,7 +221,7 @@ fn main() {
         for j in 0..k {
             corrupted[7 * k + j] = 1;
         }
-        let arm = gpu_arm(&stream, m, n, k, &inp.x, &corrupted);
+        let arm = gpu_arm(&stream, m, n, &inp.x, &corrupted);
         tern
             .accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, m, n, k)
             .expect("launch");
@@ -243,7 +242,7 @@ fn main() {
         let mut arms: Vec<(usize, usize, usize, GpuArm, ArmInputs)> = Vec::new();
         for &(n, k, launches) in &CLASS_SHAPES {
             let inp = arm_inputs(n, k, TOKENS, 0x7E4B_E4Cu64 ^ ((n as u64) << 20) ^ k as u64, 3.0);
-            let arm = gpu_arm(&stream, TOKENS, n, k, &inp.x, &inp.codes);
+            let arm = gpu_arm(&stream, TOKENS, n, &inp.x, &inp.codes);
             arms.push((n, k, launches, arm, inp));
         }
 
