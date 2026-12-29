@@ -44,6 +44,18 @@ close-out:
   rung-3 record (the recorded smoke checksum `0x76bf0ad4de3fd350` is
   from rung-3's own elided smoke flags — the arm-shape pin is the
   reproduction evidence).
+- **Rung 4 (the stretch, all three classes landed)**: rmsnorm
+  (G11 `0xb2cfd348c45c34df` — bit-exact vs the PRODUCTION CPU
+  kernels, the sqrt.rn probe answered POSITIVE, wireable into the
+  offload as-is), attention head forward (G12
+  `0xd31f7f194b10b49e` — the bitexact-exp companion, seam ~1.3e-4 vs
+  libm), softmax-CE fwd+bwd (G13 `0x6afe598e29b2e064` — the
+  Newton-log: Chebyshev seed + 4 fixed Newton steps; seams loss
+  ~1.1e-5 / d_logits ~2e-8, BETTER than the exp seam alone); the
+  exp/log classes sit beside the path (wiring them = a new
+  experiment identity, the owner's); ON≡OFF untouched by all three.
+  Full probe battery at the rung-4 tip: ALL GATES PASS, 0 failures
+  (G5-G10 preserved); d33b joins as the third validation node.
 - **The merge sequencing**: behind org #9 wave 3's b128x-t90 byte-gate
   (a772) + its repo-dashi claim; the merged-tip gates (det-gate both
   shapes, workspace, deny) + the full-record byte-gate through the

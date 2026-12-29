@@ -54,7 +54,23 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     MLGRU recurrence: forward t-ascending, BPTT with the
                     state-adjoint chain t-descending, FD-gated); glu.rs's
                     sigmoid/silu/silu' helpers are the crate's single
-                     definitions, shared by GLU and MLGRU; cutile_ternary.rs
+                     definitions, shared by GLU and MLGRU; cutile_rung4.rs
+                    (dashi #4 rung 4, behind `cutile`): the NON-TERNARY
+                    classes — rmsnorm fwd+bwd bit-exact vs the PRODUCTION
+                    CPU kernels (sqrt/divf at explicit NearestEven+no-FTZ =
+                    IEEE; NO companion; wireable into the offload as-is)
+                    + the bitexact attention head forward and softmax-CE
+                    fwd+bwd vs their CPU COMPANIONS behind the same
+                    feature (exp = the shared fixed-order polynomial,
+                    ln = the Chebyshev-seed Newton-log; production CPU
+                    paths untouched — wiring the exp/log classes makes a
+                    bitexact-trained model a NEW experiment identity,
+                    the owner's call); per-element [1] grid forms where
+                    the DSL's power-of-two tile-dim constraint demands
+                    them; fingerprints G11-G13, gated at zero delta;
+                    the flip's ON≡OFF invariant is untouched by all
+                    three (rmsnorm preserves it; the others sit beside
+                    the path); cutile_ternary.rs
                     (feat/gpu-kernels, dashi #4 rungs 1-2, DEFAULT-OFF
                     `cutile` feature): the batched ternary kernel family
                     on the GB10s' sm_121 GPU through the org's cuda-oxide
