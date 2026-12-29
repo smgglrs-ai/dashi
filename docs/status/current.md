@@ -1,6 +1,68 @@
 # dashi status — current
 
-Last updated: 2026-12-29 (dashi #4 rung 1 — **THE FIRST GPU
+Last updated: 2026-12-29 (dashi #4 rung 2 — **THE BACKWARD KERNEL
+CLASS + THE BATCHED BRIDGE + COALESCING ARE LANDED, ALL BIT-EXACT AT
+ZERO DELTA, AND THE TERNARY STEP-CLASS RUNS 17.7× VS THE PRODUCTION
+CPU FORM ON THE GB10 PAIR — the whole rung behind the default-off
+`cutile` feature; the flip-on stays the owner's (runbook gate 5)**.
+Three waves, one per kernel-class commit on `feat/gpu-kernels`
+(16f7f6c / 6d63b8f / c1115b0, pushed NOT merged):
+- **Wave A — the backward kernels** (the transpose input adjoint, the
+  STE outer product, the two-phase ternarize): every kernel BIT-EXACT
+  at ZERO delta vs the f32 CPU reference on every class shape
+  (128×128 / 512×128 / 128×512 @ 256 tokens) + genericity, both draw
+  classes. **The STE kernel — where bit-exactness was NOT claimable a
+  priori (generic f32 products, the FMA-contraction seam) — measured
+  bit_mismatches=0: the cutile compiler emits SEPARATELY-ROUNDED
+  mul+add on this toolchain** (empirically; a cutile update re-runs the
+  gate, fail-closed). FD obligations run regardless per dashi law
+  (f64 formula 1e-6 + f32 band 1e-4, the CPU proptest's two-tier
+  structure, GPU arms). TWO LIVE FINDINGS: `ftof` REJECTS f32→f32 in
+  this cutile (the design's `ftof::NearestAway` round route is DEAD) —
+  the landed round is composed EXACTLY from floor + Sterbenz-exact
+  fraction + exact comparisons (bit-equal to `f32::round` for every
+  finite input; the unsound `floor(x+0.5)` is NOT used); and `ftoi`
+  never loads (the cutile-0.3.1 signedness bug) — the clamped value
+  ∈ {−1,0,+1} exactly, a comparison select-chain produces the
+  identical i8 bytes including the NaN class.
+- **Wave B — the batched step-level bridge** (codes quantized ONCE
+  per step): **the 64× re-quantization kill is MEASURED at
+  79.3 ms/step on the CPU ALONE** — 30% of the production ternary step
+  (896 ternarizes for 14 distinct results; pure hoist, no GPU needed).
+  The composed bridge (14 ternarize P1+P2 + 42 batched launches) is
+  BIT-IDENTICAL to the production per-token call form (BR2 PASS,
+  every output class compared). Crossings stay μs-class individually
+  (scale_sync 0.12 ms; each API copy ~28 μs); the aggregate 1.2 ms
+  over 42 unbatched copies is the recorded rung-3 lever.
+- **Wave C — order-preserving coalescing** (the pre-declared 20-50×
+  lever): the wide kernel family — the LANE form (W adjacent outputs
+  per program; element-wise tile ops never reorder within a lane, so
+  each output runs the CPU kernel's own serial chain) for the
+  transpose/STE/absmean, the EXTRACT form (W-wide tile loads consumed
+  serially) for the forward. ALL BIT-EXACT at ZERO delta at W ∈
+  {8, 16, 32}. W=32 wins: forward 21.8 → 3.41 ms/step-class (6× vs
+  the rung-1 scalar kernel, **28-47× vs CPU**), transpose 18.6 → 3.40,
+  STE 21.3 → 3.68. **The COALESCED bridge: 14.96 ms/step full =
+  17.7× vs the 265 ms production CPU form** (16.4× with per-step
+  crossings).
+- **Cross-host, three fingerprints, one family**: the SAME
+  sha-verified binary (1f14f822…) runs ALL GATES PASS on BOTH GB10s
+  with IDENTICAL fingerprints — G5 0x9d8951b27a8bfb8e (rung-1,
+  preserved — the rung-1 arms untouched), G6 0x1805be4fc7050f2c
+  (rung-2 scalar backward), G7 0xeb9e4563c19c350a (the wide family —
+  rung-2's final form). Provenance: built on 9b99 against the fork
+  c47e0ce15, every crate in dashi's build graph hash-verified
+  identical between the laptop tree and 9b99 (cutile c0bf78a8,
+  cutile-compiler 662c595a, cutile-macro a6a641ea, cutile-ir 6f9fd64e,
+  cuda-tile-rs 63792d0f, cuda-core 6d348bd8, cuda-async 56c681df,
+  cuda-bindings bbb1a1d7); a772's divergent tree never used.
+- **Rung 3 recorded** (on the issue): the forward's warp-scatter on
+  codes rows (a codes^T-layout variant removes it), W > 32 tuning, the
+  scale-sync + crossing batching, and the offload switch in the
+  training loop + det-gate at smoke config — the flip-on decision's
+  prerequisite evidence is now complete (every kernel bit-exact, the
+  bridge composition bit-exact, the step-class measured end-to-end).
+  Before this: dashi #4 rung 1 — **THE FIRST GPU
 TRAINING KERNEL IS LANDED, GATED BIT-EXACT, AND MEASURED ON THE GB10
 CLUSTER: the batched ternary accumulate on the GB10s' sm_121 GPU
 through the org's cuda-oxide fork (cutile JIT), BEHIND THE DEFAULT-OFF

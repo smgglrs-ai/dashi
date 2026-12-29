@@ -55,13 +55,23 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     state-adjoint chain t-descending, FD-gated); glu.rs's
                     sigmoid/silu/silu' helpers are the crate's single
                      definitions, shared by GLU and MLGRU; cutile_ternary.rs
-                    (feat/gpu-kernels, dashi #4 rung 1, DEFAULT-OFF `cutile`
-                    feature): the batched ternary accumulate on the GB10s'
-                    sm_121 GPU through the org's cuda-oxide fork,
-                    bit-identical to the CPU reference by the exact-product
-                    argument (ternary products are exact so FMA fusion
-                    cannot change bits; one program per output element,
-                    serial j-loop, no atomics); the gate battery is
+                    (feat/gpu-kernels, dashi #4 rungs 1-2, DEFAULT-OFF
+                    `cutile` feature): the batched ternary kernel family
+                    on the GB10s' sm_121 GPU through the org's cuda-oxide
+                    fork — forward accumulate + transpose input adjoint +
+                    STE outer product + two-phase ternarize + the W-wide
+                    coalesced variants (W lanes / W-wide extract loads,
+                    order-preserving: each output runs the CPU reference's
+                    own serial chain) + the step-level bridge (codes
+                    quantized once per step — kills the 64× re-quant
+                    waste, measured 79.3 ms/step on the CPU alone) — ALL
+                    BIT-EXACT to the CPU reference at zero delta (the
+                    exact-product argument for the ternary kernels; the
+                    STE's generic products measured uncontracted on this
+                    toolchain, gate-pinned per W, fail-closed on a cutile
+                    update); ternary step-class 17.7× vs the production
+                    CPU form, cross-host fingerprints G5/G6/G7 identical
+                    on the GB10 pair; the gate battery is
                     examples/ternary_gpu_probe.rs behind required-features;
                     the flip-on is the owner's decision, never the code's
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules;
