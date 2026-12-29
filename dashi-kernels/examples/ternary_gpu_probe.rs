@@ -1896,8 +1896,6 @@ fn main() {
             let g9 = hash_outs(&b8_outs);
             println!("G9 segmented-STE gpu-output fingerprint: 0x{g9:016x}");
         }
-
-        }
     }
 
     // ---- rung 2 wave C: order-preserving coalescing — C1..C3 ------------
