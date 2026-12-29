@@ -866,3 +866,39 @@ impl CutileTernary {
         Ok(())
     }
 }
+
+/// A borrowed 1-D view into `buf` at `elem_offset` — the rung-3
+/// batched-buffer primitive: ONE device allocation per data class
+/// (latents, codes, activations, scales), slot views per tensor. This is
+/// what turns the rung-2 bridge's per-tensor crossing copies (42 unbatched
+/// H2D/D2H, 1.2 ms aggregate) into one copy per direction, and the 14
+/// separate 4-byte scale reads into one batched read. The view borrows
+/// `buf`'s memory (no allocation, no copy): `buf` must outlive the view
+/// and every launch consuming it, and `elem_offset + len` must lie within
+/// `buf`'s extent — the wrapper-side size checks assert the latter the
+/// same way every kernel wrapper does.
+pub fn slot_view_f32(buf: &Tensor<f32>, elem_offset: usize, len: usize) -> Tensor<f32> {
+    let base = buf.device_pointer().cu_deviceptr();
+    let off_bytes = (elem_offset * std::mem::size_of::<f32>()) as u64;
+    unsafe {
+        Tensor::borrow_raw_parts(
+            base + off_bytes,
+            buf.context().clone(),
+            vec![len as i32],
+            vec![1],
+        )
+    }
+}
+
+/// The i8 codes-buffer slot view (see [`slot_view_f32`]).
+pub fn slot_view_i8(buf: &Tensor<i8>, elem_offset: usize, len: usize) -> Tensor<i8> {
+    let base = buf.device_pointer().cu_deviceptr();
+    unsafe {
+        Tensor::borrow_raw_parts(
+            base + elem_offset as u64,
+            buf.context().clone(),
+            vec![len as i32],
+            vec![1],
+        )
+    }
+}

@@ -156,6 +156,12 @@ fn hash_b_outputs(
     fnv1a64(&buf)
 }
 
+/// Context-wide sync through the stream's parent context (the probe's
+/// existing sync discipline, reachable from the BR5 bridge code).
+fn ctx_sync(stream: &Arc<cuda_core::Stream>) {
+    stream.context().synchronize().expect("ctx sync");
+}
+
 fn bit_compare(gpu: &[f32], cpu: &[f32]) -> (usize, f64) {
     let mut mismatches = 0usize;
     let mut max_delta = 0.0f64;
@@ -1250,6 +1256,7 @@ fn main() {
             }
             scales
         };
+        let (mut br4_full32, mut br4_rt32) = (0.0f64, 0.0f64);
         for w in [8usize, 16, 32] {
             // correctness first: the wide bridge must reproduce the
             // production form bit-for-bit before it is timed
@@ -1314,6 +1321,451 @@ fn main() {
                 sp = cpu_prod_ms / full_w.max(1e-9),
                 sp_rt = cpu_prod_ms / rt_w.max(1e-9),
             );
+            if w == 32 {
+                br4_full32 = full_w;
+                br4_rt32 = rt_w;
+            }
+        }
+
+        // ---- BR5: the rung-3 batched-crossing bridge --------------------
+        // BR3's two measured seams are crossing-COUNT artifacts: the
+        // scale-sync (14 synchronous 4-byte D2H reads, 0.121 ms — every
+        // launch needs its tensor's scale as a HOST scalar) and the
+        // per-tensor copy API (42 unbatched H2D/D2H crossings, ~1.2 ms
+        // aggregate). BR5 batches BOTH: ONE device buffer per data class
+        // (latents/codes/x/d_y/scales/outputs) with slot views, pinned
+        // host staging, ONE async copy per direction, and ONE synchronous
+        // scale read per step (the only host sync before the launch
+        // scalars exist). Gates: BR5a composition bit-exact vs the
+        // per-tensor production references, BR5b determinism, BR5c fault
+        // injection, BR5d the decomposition vs BR4's 15.0/16.2 ms — and
+        // the outputs hash into the G8 batched-bridge fingerprint.
+        {
+            const BW: usize = 32; // the shipping W (the W>=64 register-spill cliff)
+            struct Slot {
+                n: usize,
+                k: usize,
+                lat_off: usize,
+                codes_off: usize,
+                x_off: usize,
+                dy_off: usize,
+                fwd_off: usize,
+                dx_off: usize,
+                dl_off: usize,
+            }
+            let mut slots: Vec<Slot> = Vec::with_capacity(bt.len());
+            let (mut lat_off, mut codes_off, mut x_off, mut dy_off) = (0usize, 0usize, 0usize, 0usize);
+            let (mut fwd_off, mut dx_off, mut dl_off) = (0usize, 0usize, 0usize);
+            for b in &bt {
+                slots.push(Slot {
+                    n: b.n, k: b.k, lat_off, codes_off, x_off, dy_off, fwd_off, dx_off, dl_off,
+                });
+                lat_off += b.n * b.k;
+                codes_off += b.n * b.k;
+                x_off += TOKENS * b.k;
+                dy_off += TOKENS * b.n;
+                fwd_off += TOKENS * b.n;
+                dx_off += TOKENS * b.k;
+                dl_off += b.n * b.k;
+            }
+            let n_tensors = bt.len();
+
+            struct BatchedBridge {
+                lat_pin: cuda_core::PinnedHostBuffer<f32>,
+                x_pin: cuda_core::PinnedHostBuffer<f32>,
+                dy_pin: cuda_core::PinnedHostBuffer<f32>,
+                scales_pin: cuda_core::PinnedHostBuffer<f32>,
+                fwd_pin: cuda_core::PinnedHostBuffer<f32>,
+                dx_pin: cuda_core::PinnedHostBuffer<f32>,
+                dl_pin: cuda_core::PinnedHostBuffer<f32>,
+                lat_dev: Arc<Tensor<f32>>,
+                codes_dev: Arc<Tensor<i8>>,
+                x_dev: Arc<Tensor<f32>>,
+                dy_dev: Arc<Tensor<f32>>,
+                scales_dev: Arc<Tensor<f32>>,
+                fwd_dev: Arc<Tensor<f32>>,
+                dx_dev: Arc<Tensor<f32>>,
+                dl_dev: Arc<Tensor<f32>>,
+            }
+            let mut bb = BatchedBridge {
+                lat_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, lat_off).expect("pinned latents"),
+                x_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, x_off).expect("pinned x"),
+                dy_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, dy_off).expect("pinned d_y"),
+                scales_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, n_tensors).expect("pinned scales"),
+                fwd_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, fwd_off).expect("pinned fwd"),
+                dx_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, dx_off).expect("pinned dx"),
+                dl_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, dl_off).expect("pinned dl"),
+                lat_dev: Arc::new(api::zeros::<f32>(&[lat_off]).sync_on(&stream).expect("dev latents")),
+                codes_dev: Arc::new(api::zeros::<i8>(&[codes_off]).sync_on(&stream).expect("dev codes")),
+                x_dev: Arc::new(api::zeros::<f32>(&[x_off]).sync_on(&stream).expect("dev x")),
+                dy_dev: Arc::new(api::zeros::<f32>(&[dy_off]).sync_on(&stream).expect("dev d_y")),
+                scales_dev: Arc::new(api::zeros::<f32>(&[n_tensors]).sync_on(&stream).expect("dev scales")),
+                fwd_dev: Arc::new(api::zeros::<f32>(&[fwd_off]).sync_on(&stream).expect("dev fwd")),
+                dx_dev: Arc::new(api::zeros::<f32>(&[dx_off]).sync_on(&stream).expect("dev dx")),
+                dl_dev: Arc::new(api::zeros::<f32>(&[dl_off]).sync_on(&stream).expect("dev dl")),
+            };
+
+            impl BatchedBridge {
+                /// One batched step: fill pinned staging (the write-into-
+                /// pinned pattern — the real offload's producing code
+                /// writes here directly), 3 async H2D, 28 ternarize
+                /// launches into scale/codes slots, ONE async D2H of the
+                /// whole scale batch + the step's only pre-launch sync,
+                /// 42 wide launches, 3 async D2H, one final sync. Returns
+                /// owned host copies of every output class.
+                fn step(
+                    &mut self,
+                    slots: &[Slot],
+                    bt: &[BridgeTensorRef],
+                    tern: &CutileTernary,
+                    stream: &Arc<cuda_core::Stream>,
+                    w: usize,
+                ) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
+                    for (s, b) in slots.iter().zip(bt.iter()) {
+                        self.lat_pin.as_mut_slice()[s.lat_off..s.lat_off + b.n * b.k]
+                            .copy_from_slice(&b.latent);
+                        self.x_pin.as_mut_slice()[s.x_off..s.x_off + TOKENS * b.k]
+                            .copy_from_slice(&b.x);
+                        self.dy_pin.as_mut_slice()[s.dy_off..s.dy_off + TOKENS * b.n]
+                            .copy_from_slice(&b.d_y);
+                    }
+                    unsafe {
+                        cuda_core::memcpy_htod_async::<f32>(
+                            self.lat_dev.device_pointer().cu_deviceptr(),
+                            self.lat_pin.as_ptr(),
+                            self.lat_pin.len(),
+                            stream,
+                        )
+                        .expect("H2D latents");
+                        cuda_core::memcpy_htod_async::<f32>(
+                            self.x_dev.device_pointer().cu_deviceptr(),
+                            self.x_pin.as_ptr(),
+                            self.x_pin.len(),
+                            stream,
+                        )
+                        .expect("H2D x");
+                        cuda_core::memcpy_htod_async::<f32>(
+                            self.dy_dev.device_pointer().cu_deviceptr(),
+                            self.dy_pin.as_ptr(),
+                            self.dy_pin.len(),
+                            stream,
+                        )
+                        .expect("H2D d_y");
+                    }
+                    for (i, s) in slots.iter().enumerate() {
+                        let len = s.n * s.k;
+                        let scale_view = dashi_kernels::cutile_ternary::slot_view_f32(
+                            &self.scales_dev, i, 1,
+                        );
+                        let codes_view = dashi_kernels::cutile_ternary::slot_view_i8(
+                            &self.codes_dev, s.codes_off, len,
+                        );
+                        let lat_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
+                            &self.lat_dev, s.lat_off, len,
+                        ));
+                        tern.ternarize_wide_into(&scale_view, &codes_view, &lat_view, len, w)
+                            .expect("batched ternarize");
+                    }
+                    unsafe {
+                        cuda_core::memcpy_dtoh_async::<f32>(
+                            self.scales_pin.as_mut_ptr(),
+                            self.scales_dev.device_pointer().cu_deviceptr(),
+                            self.scales_pin.len(),
+                            stream,
+                        )
+                        .expect("D2H scales");
+                    }
+                    ctx_sync(stream);
+                    let scales = self.scales_pin.as_slice().to_vec();
+                    for (i, s) in slots.iter().enumerate() {
+                        let codes_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_i8(
+                            &self.codes_dev, s.codes_off, s.n * s.k,
+                        ));
+                        let x_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
+                            &self.x_dev, s.x_off, TOKENS * s.k,
+                        ));
+                        let fwd_view = dashi_kernels::cutile_ternary::slot_view_f32(
+                            &self.fwd_dev, s.fwd_off, TOKENS * s.n,
+                        );
+                        tern.accumulate_batched_wide_into(
+                            &fwd_view, &x_view, &codes_view, scales[i], TOKENS, s.n, s.k, w,
+                        )
+                        .expect("batched fwd");
+                    }
+                    for (i, s) in slots.iter().enumerate() {
+                        let codes_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_i8(
+                            &self.codes_dev, s.codes_off, s.n * s.k,
+                        ));
+                        let dy_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
+                            &self.dy_dev, s.dy_off, TOKENS * s.n,
+                        ));
+                        let dx_view = dashi_kernels::cutile_ternary::slot_view_f32(
+                            &self.dx_dev, s.dx_off, TOKENS * s.k,
+                        );
+                        tern.transpose_batched_wide_into(
+                            &dx_view, &dy_view, &codes_view, scales[i], TOKENS, s.n, s.k, w,
+                        )
+                        .expect("batched transpose");
+                    }
+                    for s in slots.iter() {
+                        let dy_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
+                            &self.dy_dev, s.dy_off, TOKENS * s.n,
+                        ));
+                        let x_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
+                            &self.x_dev, s.x_off, TOKENS * s.k,
+                        ));
+                        let dl_view = dashi_kernels::cutile_ternary::slot_view_f32(
+                            &self.dl_dev, s.dl_off, s.n * s.k,
+                        );
+                        tern.ste_grad_batched_wide_into(
+                            &dl_view, &dy_view, &x_view, TOKENS, s.n, s.k, w,
+                        )
+                        .expect("batched ste");
+                    }
+                    unsafe {
+                        cuda_core::memcpy_dtoh_async::<f32>(
+                            self.fwd_pin.as_mut_ptr(),
+                            self.fwd_dev.device_pointer().cu_deviceptr(),
+                            self.fwd_pin.len(),
+                            stream,
+                        )
+                        .expect("D2H fwd");
+                        cuda_core::memcpy_dtoh_async::<f32>(
+                            self.dx_pin.as_mut_ptr(),
+                            self.dx_dev.device_pointer().cu_deviceptr(),
+                            self.dx_pin.len(),
+                            stream,
+                        )
+                        .expect("D2H dx");
+                        cuda_core::memcpy_dtoh_async::<f32>(
+                            self.dl_pin.as_mut_ptr(),
+                            self.dl_dev.device_pointer().cu_deviceptr(),
+                            self.dl_pin.len(),
+                            stream,
+                        )
+                        .expect("D2H dl");
+                    }
+                    ctx_sync(stream);
+                    (
+                        scales,
+                        self.fwd_pin.as_slice().to_vec(),
+                        self.dx_pin.as_slice().to_vec(),
+                        self.dl_pin.as_slice().to_vec(),
+                    )
+                }
+            }
+
+            // the borrowed view of the pinned inputs the step consumes
+            #[derive(Clone)]
+            struct BridgeTensorRef<'a> {
+                n: usize,
+                k: usize,
+                latent: &'a [f32],
+                x: &'a [f32],
+                d_y: &'a [f32],
+            }
+            let bt_refs: Vec<BridgeTensorRef> = bt
+                .iter()
+                .map(|b| BridgeTensorRef { n: b.n, k: b.k, latent: &b.latent, x: &b.x, d_y: &b.d_y })
+                .collect();
+
+            // BR5a: composition bit-exact vs the per-tensor production
+            // references (the same comparisons as BR2/BR4, through the
+            // batched buffers) + the codes bytes
+            let (scales_a, fwd_a, dx_a, dl_a) = bb.step(&slots, &bt_refs, &tern, &stream, BW);
+            let (scales_b, fwd_b, dx_b, dl_b) = bb.step(&slots, &bt_refs, &tern, &stream, BW);
+            let mut br5_ok = true;
+            for (i, (s, b)) in slots.iter().zip(bt.iter()).enumerate() {
+                if scales_a[i].to_bits() != b.scale_ref.to_bits() {
+                    br5_ok = false;
+                    println!("BR5 tensor {i}: scale bits differ");
+                }
+                let fwd_ref = cpu_reference(TOKENS, b.n, b.k, &b.x, &b.codes_ref, b.scale_ref);
+                let (m1, d1) = bit_compare(&fwd_a[s.fwd_off..s.fwd_off + TOKENS * b.n], &fwd_ref);
+                let dx_ref = cpu_transpose_reference(TOKENS, b.n, b.k, &b.d_y, &b.codes_ref, b.scale_ref);
+                let (m2, d2) = bit_compare(&dx_a[s.dx_off..s.dx_off + TOKENS * b.k], &dx_ref);
+                let dl_ref = cpu_ste_reference(TOKENS, b.n, b.k, &b.d_y, &b.x);
+                let (m3, d3) = bit_compare(&dl_a[s.dl_off..s.dl_off + b.n * b.k], &dl_ref);
+                if m1 != 0 || m2 != 0 || m3 != 0 {
+                    br5_ok = false;
+                    println!(
+                        "BR5 tensor {i} (n={} k={}): fwd={m1} (max {d1:.3e}) dx={m2} (max {d2:.3e}) dl={m3} (max {d3:.3e})",
+                        b.n, b.k
+                    );
+                }
+            }
+            // BR5b: determinism — two batched steps bit-identical
+            let (det_f, _) = bit_compare(&fwd_a, &fwd_b);
+            let (det_x, _) = bit_compare(&dx_a, &dx_b);
+            let (det_l, _) = bit_compare(&dl_a, &dl_b);
+            let sa_bits: Vec<u32> = scales_a.iter().map(|v| v.to_bits()).collect();
+            let sb_bits: Vec<u32> = scales_b.iter().map(|v| v.to_bits()).collect();
+            if sa_bits != sb_bits || det_f != 0 || det_x != 0 || det_l != 0 {
+                br5_ok = false;
+                println!("BR5 determinism: two batched steps differ");
+            }
+            println!("BR5a+BR5b batched-crossing bridge: {}", if br5_ok { "PASS" } else { "FAIL" });
+            if !br5_ok {
+                failures.push("BR5 batched bridge composition".into());
+            }
+
+            // the codes slot check (D2H the batch, compare bytes per slot)
+            let codes_host = {
+                let mut pin = cuda_core::PinnedHostBuffer::<i8>::zeroed(&ctx, codes_off)
+                    .expect("pinned codes");
+                unsafe {
+                    cuda_core::memcpy_dtoh_async::<i8>(
+                        pin.as_mut_ptr(),
+                        bb.codes_dev.device_pointer().cu_deviceptr(),
+                        pin.len(),
+                        &stream,
+                    )
+                    .expect("D2H codes");
+                }
+                ctx_sync(&stream);
+                pin.as_slice().to_vec()
+            };
+            let mut codes_ok = true;
+            for (s, b) in slots.iter().zip(bt.iter()) {
+                if codes_host[s.codes_off..s.codes_off + b.n * b.k] != b.codes_ref[..] {
+                    codes_ok = false;
+                    println!("BR5 codes differ for tensor n={} k={}", b.n, b.k);
+                }
+            }
+            println!("BR5a codes bytes: {}", if codes_ok { "PASS" } else { "FAIL" });
+            if !codes_ok {
+                failures.push("BR5 codes bytes".into());
+            }
+
+            // BR5c: fault injection — one latent forced far outside its
+            // draw class must trip the comparison (the absmean shifts by
+            // thousands of ULPs — the trip is by construction, proving the
+            // gates see real data)
+            {
+                let mut bad = bt_refs.clone();
+                let mut bad_lat = bad[3].latent.to_vec();
+                bad_lat[7] = 4.0;
+                let (bn, bk) = (bad[3].n, bad[3].k);
+                let (bx, bdy) = (bad[3].x, bad[3].d_y);
+                let latent = bad_lat;
+                bad[3] = BridgeTensorRef { n: bn, k: bk, latent: &latent, x: bx, d_y: bdy };
+                let (scales_c, fwd_c, _, _) = bb.step(&slots, &bad, &tern, &stream, BW);
+                let b3 = &bt[3];
+                let trip = scales_c[3].to_bits() != b3.scale_ref.to_bits()
+                    || bit_compare(
+                        &fwd_c[slots[3].fwd_off..slots[3].fwd_off + TOKENS * b3.n],
+                        &cpu_reference(TOKENS, b3.n, b3.k, &b3.x, &b3.codes_ref, b3.scale_ref),
+                    )
+                    .0
+                        != 0;
+                println!("BR5c fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+                if !trip {
+                    failures.push("BR5c fault injection".into());
+                }
+            }
+
+            // BR5d: the decomposition — the batched seams isolated, then
+            // the full step (staging fill + copies + launches + syncs)
+            // vs BR4's full/roundtrip baselines
+            for _ in 0..3 {
+                let _ = bb.step(&slots, &bt_refs, &tern, &stream, BW);
+            }
+            // (i) the batched scale read alone: ONE 56B D2H + sync
+            {
+                const SYNC_ITERS: usize = 200;
+                let t0 = Instant::now();
+                for _ in 0..SYNC_ITERS {
+                    unsafe {
+                        cuda_core::memcpy_dtoh_async::<f32>(
+                            bb.scales_pin.as_mut_ptr(),
+                            bb.scales_dev.device_pointer().cu_deviceptr(),
+                            bb.scales_pin.len(),
+                            &stream,
+                        )
+                        .expect("D2H scales timed");
+                    }
+                    ctx_sync(&stream);
+                }
+                let batched_scale_ms = t0.elapsed().as_secs_f64() * 1e3 / SYNC_ITERS as f64;
+                println!(
+                    "BR5d batched scale read: {batched_scale_ms:.6} ms/step (ONE {n}x4B D2H + sync; BR3 unbatched: {scale_sync_ms:.3} ms over 14 reads)",
+                    n = n_tensors,
+                );
+            }
+            // (ii) the batched crossing API alone: 3 H2D + 4 D2H
+            {
+                const CROSS_ITERS: usize = 100;
+                let t0 = Instant::now();
+                for _ in 0..CROSS_ITERS {
+                    unsafe {
+                        cuda_core::memcpy_htod_async::<f32>(
+                            bb.lat_dev.device_pointer().cu_deviceptr(),
+                            bb.lat_pin.as_ptr(),
+                            bb.lat_pin.len(),
+                            &stream,
+                        )
+                        .expect("H2D timed");
+                        cuda_core::memcpy_htod_async::<f32>(
+                            bb.x_dev.device_pointer().cu_deviceptr(),
+                            bb.x_pin.as_ptr(),
+                            bb.x_pin.len(),
+                            &stream,
+                        )
+                        .expect("H2D timed");
+                        cuda_core::memcpy_htod_async::<f32>(
+                            bb.dy_dev.device_pointer().cu_deviceptr(),
+                            bb.dy_pin.as_ptr(),
+                            bb.dy_pin.len(),
+                            &stream,
+                        )
+                        .expect("H2D timed");
+                        cuda_core::memcpy_dtoh_async::<f32>(
+                            bb.fwd_pin.as_mut_ptr(),
+                            bb.fwd_dev.device_pointer().cu_deviceptr(),
+                            bb.fwd_pin.len(),
+                            &stream,
+                        )
+                        .expect("D2H timed");
+                        cuda_core::memcpy_dtoh_async::<f32>(
+                            bb.dl_pin.as_mut_ptr(),
+                            bb.dl_dev.device_pointer().cu_deviceptr(),
+                            bb.dl_pin.len(),
+                            &stream,
+                        )
+                        .expect("D2H timed");
+                    }
+                    ctx_sync(&stream);
+                }
+                let cross_ms = t0.elapsed().as_secs_f64() * 1e3 / CROSS_ITERS as f64;
+                println!(
+                    "BR5d batched crossings (3 H2D + 2 D2H, {mb:.1} MB): {cross_ms:.3} ms/step vs BR3's 42 unbatched copies (~1.2 ms)",
+                    mb = (bb.lat_pin.num_bytes() + bb.x_pin.num_bytes() + bb.dy_pin.num_bytes()
+                        + bb.fwd_pin.num_bytes() + bb.dl_pin.num_bytes()) as f64 / 1e6,
+                );
+            }
+            // (iii) the full batched step
+            let t0 = Instant::now();
+            for _ in 0..FULL_ITERS {
+                let _ = bb.step(&slots, &bt_refs, &tern, &stream, BW);
+            }
+            let br5_full_ms = t0.elapsed().as_secs_f64() * 1e3 / FULL_ITERS as f64;
+            println!(
+                "BR5d batched bridge full step (incl. staging fill + all crossings): {br5_full_ms:.3} ms/step — {sp:.1}x vs cpu_production, vs BR4 full {br4_full32:.3} / roundtrip {br4_rt32:.3} ms",
+                sp = cpu_prod_ms / br5_full_ms.max(1e-9),
+            );
+            if !(br5_full_ms > 0.0) {
+                failures.push("BR5 timing degenerate".into());
+            }
+
+            // G8: the batched-bridge fingerprint (the cross-host check for
+            // the rung-3 form — the same binary on 9b99 and a772)
+            let mut br5_outs: Vec<Vec<f32>> = Vec::new();
+            br5_outs.push(scales_a.clone());
+            br5_outs.push(fwd_a.clone());
+            br5_outs.push(dx_a.clone());
+            br5_outs.push(dl_a.clone());
+            let g8 = hash_outs(&br5_outs);
+            println!("G8 batched-bridge gpu-output fingerprint: 0x{g8:016x}");
         }
     }
 
