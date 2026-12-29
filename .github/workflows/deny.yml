@@ -1,0 +1,85 @@
+# cargo-deny supply-chain gate (org #9 wave 3, org #5's rung).
+#
+# DEVIATION FROM THE TURNKEY RECIPE, AND WHY (recorded per the sweep's
+# honesty rule): this is a REPO-LOCAL job (noren's shape), not the
+# reusable `uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v5`
+# call the other org repos use. Two structural reasons, both verified
+# on the laptop against the exact CI condition (2026-12-29):
+#
+# 1. The committed Cargo.lock carries the serve-oracle arm's
+#    tempura-engine subtree (tempura-engine/kernel-api/kernels/staticpar
+#    as path packages), so `cargo metadata` validates those manifests
+#    even under the DEFAULT feature set — the optional path dep
+#    `../../tempura/engine` must EXIST or metadata fails hard
+#    ("failed to load manifest for workspace member dashi-exp"). The
+#    reusable workflow checks out exactly one repo and cannot provide
+#    the sibling.
+# 2. The cargo-deny action runs in a Docker container mounting the
+#    workspace at /github/workspace; a sibling checked out OUTSIDE the
+#    workspace (path: ../tempura) would be invisible to it. So both
+#    repos are checked out NESTED INSIDE the workspace (dashi/,
+#    tempura/) and the path dep resolves within the mount:
+#    <ws>/dashi/dashi-exp/../../tempura/engine = <ws>/tempura/engine.
+#
+# The tempura checkout is MANIFEST-LOAD SCAFFOLDING ONLY: the default
+# resolve never enters it (58 packages, tempura-engine absent — the
+# checked graph is dashi's own supply chain; see deny.toml's SCOPE
+# header for why the serve-oracle subtree is deliberately not gated
+# here).
+#
+# FAIL-CLOSED contract (the reusable workflow's, preserved): a missing
+# deny.toml hard-fails BEFORE cargo-deny runs — cargo-deny 0.21
+# silently falls back to its empty-default config on a missing
+# --config path, and a silently-defaulted policy is a vacuous pass.
+# Any advisory/ban/license/source violation fails the job.
+
+name: cargo-deny Supply-Chain Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deny-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deny:
+    name: cargo-deny (default tree)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout dashi (nested — the tempura sibling sits beside it)
+        uses: actions/checkout@v4
+        with:
+          path: dashi
+
+      - name: Checkout sibling tempura (manifest-load scaffolding, see header)
+        uses: actions/checkout@v4
+        with:
+          repository: smgglrs-ai/tempura
+          ref: main
+          path: tempura
+
+      - name: Resolve deny config (fail-closed)
+        run: |
+          CFG="dashi/deny.toml"
+          if [ ! -f "$CFG" ]; then
+            echo "::error::deny config '$CFG' not found in the workspace"
+            exit 1
+          fi
+          echo "using in-tree config: $CFG (shared default @ v5 + the collectives git-source allow)"
+
+      - name: Check advisories, bans, licenses, sources
+        # Pinned to release v2.1.2 by commit SHA (noren's pin, the same
+        # one the org's reusable workflow carries). NO --all-features:
+        # the default tree is the checked scope (deny.toml's header).
+        uses: EmbarkStudios/cargo-deny-action@70f81531115945ba6eb6b941ec9d39d063438eb9 # v2.1.2
+        with:
+          command: check advisories bans licenses sources
+          arguments: --config dashi/deny.toml
+          manifest-path: dashi/Cargo.toml
