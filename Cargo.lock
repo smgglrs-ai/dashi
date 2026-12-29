@@ -377,7 +377,7 @@ dependencies = [
  "dashi-data",
  "dashi-kernel-api",
  "dashi-opt",
- "tp-ring",
+ "tp-ring 0.2.0 (git+https://github.com/smgglrs-ai/collectives?tag=v0.2.1)",
 ]
 
 [[package]]
@@ -1467,7 +1467,7 @@ dependencies = [
  "tempura-kernels",
  "thiserror 2.0.24",
  "tokenizers",
- "tp-ring",
+ "tp-ring 0.2.0 (git+https://github.com/smgglrs-ai/collectives?tag=v0.2.0)",
  "vstd",
 ]
 
@@ -1496,7 +1496,7 @@ dependencies = [
  "staticpar",
  "tempura-kernel-api",
  "thiserror 2.0.24",
- "tp-ring",
+ "tp-ring 0.2.0 (git+https://github.com/smgglrs-ai/collectives?tag=v0.2.0)",
 ]
 
 [[package]]
@@ -1616,6 +1616,11 @@ dependencies = [
 name = "tp-ring"
 version = "0.2.0"
 source = "git+https://github.com/smgglrs-ai/collectives?tag=v0.2.0#0dcbad33e6a8463606ab4367bf9d585d477f47bc"
+
+[[package]]
+name = "tp-ring"
+version = "0.2.0"
+source = "git+https://github.com/smgglrs-ai/collectives?tag=v0.2.1#abb687053fe15d94d2f668c426254186138ad731"
 
 [[package]]
 name = "typenum"

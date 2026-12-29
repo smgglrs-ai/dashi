@@ -27,5 +27,10 @@ dashi-exp = { path = "dashi-exp" }
 # The org's collectives crate (org #7): consumed via git dep pinned to a
 # tag — the cross-repo PATH dep (../tempura/crates/tp-ring) is DEAD, and
 # with it the sibling-tempura requirement for dashi's own battery.
-tp-ring = { git = "https://github.com/smgglrs-ai/collectives", tag = "v0.2.0" }
+# org #9 wave 3: re-pin v0.2.0 -> v0.2.1 (the upstream D0 style burn-down
+# + its own org #9 round: fmt-only on dashi's consumed surface —
+# driver/mem — but alltoall/uvwire carry src churn, so this is a
+# SRC-LEVEL change in the allreduce path: the b128x-t90 byte-gate re-run
+# is the mandatory empirical gate).
+tp-ring = { git = "https://github.com/smgglrs-ai/collectives", tag = "v0.2.1" }
 proptest = "1"
