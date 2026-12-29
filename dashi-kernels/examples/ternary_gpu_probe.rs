@@ -1584,6 +1584,80 @@ fn main() {
         // check for rung-2's final (coalesced) form.
         let c_fp = hash_b_outputs(&c_outs, &[], &c_scales, &c_codes);
         println!("G7 wide-kernel gpu-output fingerprint: 0x{c_fp:016x}");
+
+        // C5: the software-pipelining SPIKE (timeboxed rung-3 question:
+        // can double-buffered prefetch break the serial-chain latency
+        // floor?). Minimal matrix: class shapes x realistic draw at the
+        // shipping W=32, bit-exact + determinism + the timing verdict.
+        for &(n, k, launches) in &CLASS_SHAPES {
+            let inp = arm_inputs(n, k, TOKENS, 0x7E4B_E4Cu64 ^ ((n as u64) << 20) ^ k as u64, 3.0);
+            let mut rng = SplitMix64::new(0x7E4B_E4Cu64 ^ ((n as u64) << 22) ^ k as u64);
+            let d_y: Vec<f32> = (0..TOKENS * n).map(|_| rng.uniform(-3.0, 6.0)).collect();
+            let cpu_dx = cpu_transpose_reference(TOKENS, n, k, &d_y, &inp.codes, inp.scale);
+            let dy_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(d_y.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D dy"),
+            );
+            let codes_dev = Arc::new(
+                api::copy_host_vec_to_device::<i8>(&Arc::new(inp.codes.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D codes"),
+            );
+            let dx_dev = Arc::new(api::zeros::<f32>(&[TOKENS * k]).sync_on(&stream).expect("dx"));
+
+            tern.transpose_batched_wide_pipe_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32)
+                .expect("pipe 1");
+            let p1 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("d2h p1");
+            tern.transpose_batched_wide_pipe_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32)
+                .expect("pipe 2");
+            let p2 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("d2h p2");
+            let (pm, pmax) = bit_compare(&p1, &cpu_dx);
+            let (pm2, _) = bit_compare(&p2, &p1);
+            let ok = pm == 0 && pm2 == 0;
+            println!(
+                "C5a pipe-transpose n={n} k={k} w=32: mismatches_vs_cpu={pm} det={pm2} max_delta={pmax:.1e} {}",
+                if ok { "PASS" } else { "FAIL" }
+            );
+            if !ok {
+                failures.push(format!("C5a pipe-transpose n={n} k={k}"));
+            }
+
+            const C5_ITERS: usize = 50;
+            let time_pipe = |launch: &dyn Fn()| -> f64 {
+                for _ in 0..5 {
+                    launch();
+                }
+                ctx.synchronize().expect("c5 warm");
+                let start = stream
+                    .record_event(Some(cuda_core::sys::CUevent_flags_enum_CU_EVENT_DEFAULT))
+                    .expect("ev s");
+                for _ in 0..C5_ITERS {
+                    launch();
+                }
+                let end = stream
+                    .record_event(Some(cuda_core::sys::CUevent_flags_enum_CU_EVENT_DEFAULT))
+                    .expect("ev e");
+                ctx.synchronize().expect("c5 sync");
+                start.elapsed_ms(&end).expect("ms") as f64 / C5_ITERS as f64
+            };
+            let plain = time_pipe(&|| {
+                for _ in 0..launches {
+                    tern.transpose_batched_wide_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32)
+                        .expect("plain");
+                }
+            });
+            let piped = time_pipe(&|| {
+                for _ in 0..launches {
+                    tern.transpose_batched_wide_pipe_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32)
+                        .expect("pipe");
+                }
+            });
+            println!(
+                "C5b pipe-transpose timing n={n} k={k} x{launches}: plain={plain:.2} ms piped={piped:.2} ms -> {ratio:.2}x",
+                ratio = plain / piped.max(1e-9),
+            );
+        }
     }
 
     println!("== verdict: {} failure(s) ==", failures.len());

@@ -204,6 +204,51 @@ pub mod kernels {
         d_x.store(acc * s);
     }
 
+    /// Batched transpose accumulate, WIDE + SOFTWARE-PIPELINED (the
+    /// rung-3 latency SPIKE — its question is ANSWERED NEGATIVE, kept as
+    /// the re-runnable record): identical math and op order to
+    /// [`ternary_transpose_batched_wide`] — each lane's i-ascending
+    /// serial chain verbatim — chunk i+1's loads issue before chunk i's
+    /// consume (double buffering), the prefetch wraps modulo at the last
+    /// iteration (an in-bounds re-read, never consumed). **Measured
+    /// verdict (9b99, C5b): 0.61-0.68× — a 1.5× REGRESSION vs the
+    /// natural loop at every class shape: the Tile compiler already
+    /// extracts more ILP from the natural form, and the second live tile
+    /// pair adds register pressure. Manual double-buffering does NOT
+    /// break the serial-chain latency floor on this toolchain; do not
+    /// re-try without a cutile-compiler change.** Bit-exact at zero
+    /// delta (C5a PASS) — the negative is purely a scheduling one.
+    #[cutile::entry()]
+    pub fn ternary_transpose_batched_wide_pipe<const K: i32, const W: i32>(
+        d_x: &mut Tensor<f32, { [W] }>,
+        d_y: &Tensor<f32, { [-1] }>,
+        codes: &Tensor<i8, { [-1] }>,
+        scale: f32,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let blocks = K / W;
+        let t = pid / blocks;
+        let jb = pid % blocks;
+        let part_dy = d_y.partition(shape![1]);
+        let part_c = codes.partition(shape![W]);
+        let dy_base = t * n;
+        let mut acc: Tile<f32, { [W] }> = broadcast_scalar(0.0_f32, shape![W]);
+        let mut ct: Tile<i8, { [W] }> = part_c.load([jb]);
+        let mut dyv: Tile<f32, { [1] }> = part_dy.load([dy_base]);
+        for i in 0i32..n {
+            let cn: Tile<i8, { [W] }> = part_c.load([((i + 1) % n) * blocks + jb]);
+            let dn: Tile<f32, { [1] }> = part_dy.load([dy_base + ((i + 1) % n)]);
+            let cf: Tile<f32, { [W] }> = convert_tile(ct);
+            let dyb: Tile<f32, { [W] }> = dyv.broadcast(shape![W]);
+            acc = acc + cf * dyb;
+            ct = cn;
+            dyv = dn;
+        }
+        let s: Tile<f32, { [W] }> = broadcast_scalar(scale, shape![W]);
+        d_x.store(acc * s);
+    }
+
     /// Batched STE weight gradient, WIDE (order-preserving coalescing):
     /// one program per (row, W-column block), W LANES = W adjacent
     /// columns. Each lane runs the production t-ascending accumulation
@@ -679,6 +724,50 @@ impl CutileTernary {
             )
         };
         kernels::ternary_transpose_batched_wide(
+            out_view.partition([w]),
+            Arc::clone(d_y),
+            Arc::clone(codes),
+            scale,
+            n as i32,
+        )
+        .generics(vec![k.to_string(), w.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The WIDE + PIPELINED transpose (the rung-3 latency SPIKE, answered
+    /// NEGATIVE — see the kernel docs for the measured verdict; kept as
+    /// the re-runnable record): bit-identical math to
+    /// [`Self::transpose_batched_wide_into`], double-buffered loads.
+    /// Requires `k % w == 0`.
+    pub fn transpose_batched_wide_pipe_into(
+        &self,
+        d_x: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        codes: &Arc<Tensor<i8>>,
+        scale: f32,
+        m: usize,
+        n: usize,
+        k: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if d_x.size() < m * k || d_y.size() < m * n || codes.size() < n * k {
+            return Err(KernelError::Shape { expected: m * k, got: d_x.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_x.device_pointer().cu_deviceptr(),
+                d_x.context().clone(),
+                vec![(m * k) as i32],
+                vec![1],
+            )
+        };
+        kernels::ternary_transpose_batched_wide_pipe(
             out_view.partition([w]),
             Arc::clone(d_y),
             Arc::clone(codes),
