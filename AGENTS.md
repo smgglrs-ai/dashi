@@ -73,7 +73,25 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     CPU form, cross-host fingerprints G5/G6/G7 identical
                     on the GB10 pair; the gate battery is
                     examples/ternary_gpu_probe.rs behind required-features;
-                    the flip-on is the owner's decision, never the code's
+                    rung 3 (same branch): the SEGMENTED STE (the harness's
+                    per-sequence accumulation grouping reproduced by
+                    construction — the flat token chain is provably
+                    non-identical, B8d's adversarial control), the slot-view
+                    + pinned-staging batched crossings (scale-sync 0.12 →
+                    0.006 ms, crossings 1.2 → 0.25 ms), the OFFLOAD SWITCH
+                    (dashi-model tiny/gpu_offload.rs: the batched
+                    stage-synchronized forward/backward — the offloaded
+                    training step is BIT-IDENTICAL to the production CPU
+                    path, det-gated ON-vs-OFF at smoke AND the arm shape,
+                    293 → ~32 ms/step = 9.2× end-to-end) + the rung-4 POC
+                    bitexact_exp (exp as a fixed-order f32 polynomial
+                    shared verbatim by CPU and GPU — bit-exact at zero
+                    mismatches, 1.4e-5 relative seam vs libm; the
+                    transcendental classes are bit-exactable by
+                    ELIMINATING the transcendental, not by matching libm);
+                    fingerprints G5-G10 cross-host identical on the GB10
+                    pair; the flip-on is the owner's decision, never the
+                    code's
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules;
                     AdamWState (m/v as exact bits + step_count) with
                     state()/from_state() — the resume-grade optimizer

@@ -1,6 +1,64 @@
 # dashi status — current
 
-Last updated: 2026-12-29 (dashi #4 rung 2 — **THE BACKWARD KERNEL
+Last updated: 2026-12-29 (dashi #4 rung 3 — **THE OFFLOAD SWITCH IS
+GATED GREEN: the offloaded training step is BIT-IDENTICAL to the
+production CPU path (det-gate ON-vs-OFF at smoke AND the arm shape —
+losses, eval records, weights, optimizer moments, checksums), and the
+ternary step runs 293 → ~32 ms/step = 9.2× end-to-end at the recorded
+0.294 s/step recipe; the rung-4 spike answers the transcendental
+question POSITIVE (bit-exact exp by shared formula, 0 mismatches,
+1.4e-5 relative seam) — the whole line still behind the default-off
+`cutile` feature; the flip-on stays the owner's (runbook gate 5)**.
+Commits `2ca6718` / `4988f05`+`3ba809d` / `80e674d` on
+`feat/gpu-kernels` (pushed NOT merged), full battery ALL GATES PASS
+with fingerprints G5-G10 cross-host:
+- **Wave 1 — the scale-sync/crossing batching** (the rung-2 close's
+  recorded levers, landed): slot views (`slot_view_f32`/`i8` — one
+  device buffer per data class, borrowed views at element offsets) +
+  pinned host staging + one async copy per direction. **The measured
+  seams collapse: scale-sync 0.120 → 0.0059 ms (ONE 56B batched D2H
+  replacing 14 synchronous reads — 20×), crossings ~1.2 → 0.253 ms (5
+  copies replacing 42)**; BR5a/b/c PASS at zero delta (composition +
+  determinism + fault injection vs the per-tensor production
+  references), G8 `0xfb5fc49a728e6ab8`.
+- **Wave 2 — the offload switch + det-gate**: the SEGMENTED STE kernel
+  reproduces the production harness's per-sequence accumulation
+  grouping BY CONSTRUCTION (per-seq inner chains from 0, sequence sums
+  added s-ascending — the flat token-ascending chain is provably
+  different, and B8d's adversarial control trips it live: a 2²⁴
+  baseline + per-seq +4s vs flat +1s, 128 mismatches). The offload
+  module (`dashi-model/src/tiny/gpu_offload.rs`, child of `tiny`,
+  zero production-code changes): batched stage-synchronized
+  forward/backward, codes quantized once per step, per-layer device
+  residency for the STE x-operands, per-seq scratch accumulation for
+  the CPU-side parameters. The 3-arm det-gate (production `run` /
+  driver-CPU / driver-GPU): **driver == production bit-identical;
+  offload == CPU bit-identical** at smoke (d32/b16 ×100) and the arm
+  shape (d128/f512/b64 ×40/×60 — checksums `0x5363a3bc2f32defc`
+  identical). **Throughput: 293 → ~32 ms/step = 9.2×** (eval costs are
+  identical in both arms and subtract out; the ternary class is now
+  μs-class GPU + crossings, the step bounded by the ~28 ms non-ternary
+  CPU stages — the rung-4 inventory). TWO BUGS the gate caught live
+  (both structural, fixed, re-gated): the embedding backward consumed
+  the head's d_resid (production runs it after the layers), and the
+  STE x-operands were shared across layers (l0 read l1's data). G9
+  `0x062a72fe13a20daf`.
+- **The rung-4 spike (timeboxed)**: **bit-exactness across CPU/GPU
+  does not require correctly-rounded transcendentals — it requires
+  ELIMINATING them** (a fixed sequence of IEEE f32 ops defined once,
+  evaluated verbatim by both sides; the no-FMA-contraction finding now
+  pinned three ways). The PoC `bitexact_exp` (exact 2⁻⁸ scaling +
+  degree-8 Horner + 8 squarings + the −87 clamp that keeps everything
+  normal — zero IR gaps): **BIT-EXACT GPU-vs-CPU at 0 mismatches**
+  (4096 realistic + 11 boundary draws), accuracy seam 1.4e-5 relative
+  vs libm, E1-E4 gated, G10 `0x717b09302b7fdb63`. The class verdicts:
+  rmsnorm needs only a `sqrt.rn`-emission probe (sqrt is
+  IEEE-mandated on CPU); attention-row softmax is feasible TODAY;
+  softmax-CE via a fixed Newton-log on the shared exp. The IR's lack
+  of bit reinterpretation is the recorded blocker for the
+  higher-accuracy k-reduction constructions. Implementation of all
+  three is a LATER round, post-owner-review.
+Before this: dashi #4 rung 2 — **THE BACKWARD KERNEL
 CLASS + THE BATCHED BRIDGE + COALESCING ARE LANDED, ALL BIT-EXACT AT
 ZERO DELTA, AND THE TERNARY STEP-CLASS RUNS 17.7× VS THE PRODUCTION
 CPU FORM ON THE GB10 PAIR — the whole rung behind the default-off
