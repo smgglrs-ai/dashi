@@ -220,11 +220,12 @@ pub mod kernels {
         let part_k = k.partition(shape![1]);
         let scale_t: Tile<f32, { [1] }> = broadcast_scalar(scale, shape![1]);
         let ninf: Tile<f32, { [1] }> = broadcast_scalar(-3.4028235e38_f32, shape![1]);
+        let j_end = i + 1;
 
         // pass 1: the row max over the scores (the j-ascending max
         // chain of the production row-softmax)
         let mut m = ninf;
-        for j in 0i32..=i {
+        for j in 0i32..j_end {
             let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..D {
                 let qe: Tile<f32, { [1] }> = part_q.load([i * D + e]);
@@ -236,7 +237,7 @@ pub mod kernels {
 
         // pass 2: exp + denom (the j-ascending sum)
         let mut denom: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-        for j in 0i32..=i {
+        for j in 0i32..j_end {
             let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..D {
                 let qe: Tile<f32, { [1] }> = part_q.load([i * D + e]);
@@ -253,7 +254,7 @@ pub mod kernels {
         // j-ascending in [D] lanes (each lane: 0 + p_0·v_0 + p_1·v_1 …)
         let part_v = v.partition(shape![D]);
         let mut out_acc: Tile<f32, { [D] }> = broadcast_scalar(0.0_f32, shape![D]);
-        for j in 0i32..=i {
+        for j in 0i32..j_end {
             let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..D {
                 let qe: Tile<f32, { [1] }> = part_q.load([i * D + e]);
