@@ -3044,8 +3044,6 @@ fn main() {
             }
             // the bit re-pin: the companion vs the GPU kernel on the
             // same draws
-            let target_logits: Vec<f32> =
-                (0..rows).map(|r| l32[r * v + targets[r]]).collect();
             let delta: Vec<f32> = (0..rows * v)
                 .map(|idx| {
                     let (r, c) = (idx / v, idx % v);
@@ -3053,7 +3051,7 @@ fn main() {
                 })
                 .collect();
             let l_dev = Arc::new(
-                api::copy_host_vec_to_device::<f32>(&Arc::new(l32))
+                api::copy_host_vec_to_device::<f32>(&Arc::new(l32.clone()))
                     .sync_on(&stream)
                     .expect("H2D fd l"),
             );
