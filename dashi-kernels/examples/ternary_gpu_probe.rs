@@ -1896,6 +1896,114 @@ fn main() {
             let g9 = hash_outs(&b8_outs);
             println!("G9 segmented-STE gpu-output fingerprint: 0x{g9:016x}");
         }
+
+        // ---- E: the rung-4 spike's POC — bit-exact exp by shared ------
+        // formula. The transcendental is ELIMINATED (a fixed-order f32
+        // polynomial defined ONCE, evaluated by both sides); the gate
+        // question is whether the two evaluations round identically —
+        // the FMA-contraction seam lives in exactly these Horner
+        // mul+add pairs (the rung-2 STE finding says this toolchain
+        // emits separately-rounded ops; E1 pins it for the polynomial
+        // class). E4 records the ACCURACY seam vs libm (the Horner
+        // rounding amplified 256× by the squarings — a property of the
+        // construction, not a gate failure).
+        {
+            use dashi_kernels::cutile_ternary::bitexact_exp;
+            let mut e_outs: Vec<Vec<f32>> = Vec::new();
+            // draw classes: the realistic softmax domain (score −
+            // rowmax, bounded by the max subtraction) and the boundary
+            // probes (the clamp edge, zero, tiny, subnormal-territory)
+            let mut draws: Vec<(String, Vec<f32>)> = Vec::new();
+            {
+                let mut rng = SplitMix64::new(0xE4_0000);
+                let realistic: Vec<f32> = (0..4096).map(|_| (rng.uniform(-40.0, 0.0)) as f32).collect();
+                draws.push(("realistic[-40,0]".into(), realistic));
+                let boundary: Vec<f32> = vec![
+                    0.0,
+                    -0.0,
+                    -1e-30,
+                    -1.0,
+                    -86.9,
+                    -87.0,
+                    -87.1,
+                    -100.0,
+                    -104.0,
+                    -150.0,
+                    -1e38,
+                ];
+                draws.push(("boundary".into(), boundary));
+            }
+            let mut e_ok = true;
+            let mut max_rel: f64 = 0.0;
+            let mut worst_x: f32 = 0.0;
+            for (name, xs) in &draws {
+                let n = xs.len();
+                let x_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(xs.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D exp x"),
+                );
+                let out_dev = Arc::new(api::zeros::<f32>(&[n]).sync_on(&stream).expect("alloc exp out"));
+                tern.bitexact_exp_poc_into(&out_dev, &x_dev, n).expect("exp poc");
+                let gpu1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H exp 1");
+                tern.bitexact_exp_poc_into(&out_dev, &x_dev, n).expect("exp poc 2");
+                let gpu2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H exp 2");
+                let cpu: Vec<f32> = xs.iter().map(|&v| bitexact_exp(v)).collect();
+                let (mm, _) = bit_compare(&gpu1, &cpu);
+                let (det, _) = bit_compare(&gpu1, &gpu2);
+                // E4: the accuracy seam vs libm (recorded, not gated)
+                for (i, &v) in xs.iter().enumerate() {
+                    if v >= -87.0 && v <= 0.0 {
+                        let want = v.exp();
+                        let rel = if want.abs() > 0.0 {
+                            ((gpu1[i] - want) / want).abs() as f64
+                        } else {
+                            0.0
+                        };
+                        if rel > max_rel {
+                            max_rel = rel;
+                            worst_x = v;
+                        }
+                    }
+                }
+                println!(
+                    "E1+E2 bitexact_exp {name}: bit_mismatches_vs_cpu={mm} det={det} (n={n})"
+                );
+                if mm != 0 || det != 0 {
+                    e_ok = false;
+                }
+                e_outs.push(gpu1);
+            }
+            // E3: fault injection — one perturbed input must trip
+            {
+                let mut bad = draws[0].1.clone();
+                bad[7] += 0.5;
+                let x_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(bad.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D exp bad"),
+                );
+                let out_dev = Arc::new(api::zeros::<f32>(&[bad.len()]).sync_on(&stream).expect("alloc"));
+                tern.bitexact_exp_poc_into(&out_dev, &x_dev, bad.len()).expect("poc bad");
+                let gpu = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H bad");
+                let ref_cpu: Vec<f32> = draws[0].1.iter().map(|&v| bitexact_exp(v)).collect();
+                let (mm, _) = bit_compare(&gpu, &ref_cpu);
+                let trip = mm != 0;
+                println!("E3 fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+                if !trip {
+                    e_ok = false;
+                }
+            }
+            println!(
+                "E4 accuracy seam vs libm: max relative error {max_rel:.3e} (worst at x={worst_x}) — the construction's recorded cost (Horner rounding ×256 amplification)"
+            );
+            println!("E verdict: {}", if e_ok { "PASS" } else { "FAIL" });
+            if !e_ok {
+                failures.push("E bitexact exp".into());
+            }
+            let g10 = hash_outs(&e_outs);
+            println!("G10 bitexact-exp gpu-output fingerprint: 0x{g10:016x}");
+        }
     }
 
     // ---- rung 2 wave C: order-preserving coalescing — C1..C3 ------------

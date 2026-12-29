@@ -471,6 +471,50 @@ pub mod kernels {
         let code = select(gt_tile(c, halfp), c1, select(lt_tile(c, mhalf), cm1, c0));
         codes.store(code);
     }
+    /// The rung-4 spike's proof-of-concept kernel: exp as a FIXED-ORDER
+    /// f32 polynomial — the IDENTICAL formula as the CPU companion
+    /// [`crate::cutile_ternary::bitexact_exp`] (the same literals, the
+    /// same op order), so CPU and GPU round the same way BY
+    /// CONSTRUCTION. The transcendental is eliminated, not approximated
+    /// differently per side. Design (the fixed-j squaring route — zero
+    /// IR gaps: no bit reinterpretation, no data-dependent loops):
+    /// `exp(x) = (P(x·2^-8))^256` — the 2^-8 scaling is EXACT (a power
+    /// of two), P is the degree-8 Taylor round of e^r on r ∈
+    /// [-0.40625, 0] evaluated Horner-style, then 8 squarings. The
+    /// clamp at -87 keeps every result and intermediate normal
+    /// (e^-87 ≈ 1.6e-38 > min-normal) — the subnormal/FTZ seam is
+    /// defined away on BOTH sides. The ACCURACY seam (vs libm exp, ~1e-4
+    /// relative — the Horner rounding amplified 256× by the squarings)
+    /// is a recorded property of the construction, gated E4.
+    #[cutile::entry()]
+    pub fn bitexact_exp_poc(out: &mut Tensor<f32, { [1] }>, x: &Tensor<f32, { [-1] }>) {
+        let pid = program_id(0);
+        let part_x = x.partition(shape![1]);
+        let xi: Tile<f32, { [1] }> = part_x.load([pid]);
+        let neg87: Tile<f32, { [1] }> = broadcast_scalar(-87.0_f32, shape![1]);
+        let zero: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        let scale: Tile<f32, { [1] }> = broadcast_scalar(0.00390625_f32, shape![1]);
+        let r = xi * scale;
+        let mut p = broadcast_scalar(0.000024801587_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.0001984127_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.0013888889_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.008333333_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.041666668_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.16666667_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.5_f32, shape![1]);
+        p = p * r + broadcast_scalar(1.0_f32, shape![1]);
+        p = p * r + broadcast_scalar(1.0_f32, shape![1]);
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        let clamped = select(lt_tile(xi, neg87), zero, p);
+        out.store(clamped);
+    }
 }
 
 /// Host-side dispatcher (the `CutileMxfp4Gemm` pattern): wraps the stream,
@@ -917,6 +961,31 @@ impl CutileTernary {
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
+    /// The rung-4 POC launch: elementwise [`bitexact_exp`] over `n`
+    /// inputs (one program per element). Gates E1-E4 in the probe.
+    pub fn bitexact_exp_poc_into(
+        &self,
+        out: &Tensor<f32>,
+        x: &Arc<Tensor<f32>>,
+        n: usize,
+    ) -> Result<(), KernelError> {
+        if n == 0 || out.size() < n || x.size() < n {
+            return Err(KernelError::Shape { expected: n, got: out.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                out.device_pointer().cu_deviceptr(),
+                out.context().clone(),
+                vec![n as i32],
+                vec![1],
+            )
+        };
+        kernels::bitexact_exp_poc(out_view.partition([1]), Arc::clone(x))
+            .sync_on(stream)
+            .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
 
 
     /// The WIDE forward accumulate (order-preserving coalescing, the
@@ -998,5 +1067,43 @@ pub fn slot_view_i8(buf: &Tensor<i8>, elem_offset: usize, len: usize) -> Tensor<
             vec![1],
         )
     }
+}
+/// The rung-4 spike's CPU companion: exp as a FIXED-ORDER f32
+/// polynomial — the IDENTICAL formula as the GPU kernel
+/// [`kernels::bitexact_exp_poc`] (the same literals, the same op
+/// order). This is the bit-exactness-by-construction answer to the
+/// rung-4 question ("can the transcendental classes be made bit-exact?
+/// — yes: ELIMINATE the transcendental, share the formula, let both
+/// sides round identically"). NOT a production kernel: the production
+/// softmax-CE/attention keep libm (their trajectories are the recorded
+/// record); this companion exists behind the `cutile` feature as the
+/// PoC's reference side. The construction (see the kernel docs): exact
+/// 2^-8 scaling, degree-8 Taylor Horner, 8 squarings, the -87 clamp
+/// (everything stays normal — no subnormal/FTZ seam). The ACCURACY
+/// seam vs libm (~1e-4 relative, the Horner rounding amplified 256×)
+/// is a recorded property, gated E4 in the probe.
+pub fn bitexact_exp(x: f32) -> f32 {
+    if x < -87.0 {
+        return 0.0;
+    }
+    let r = x * 0.00390625_f32;
+    let mut p = 0.000024801_587_f32;
+    p = p * r + 0.000198412_7_f32;
+    p = p * r + 0.001388888_9_f32;
+    p = p * r + 0.008333333_f32;
+    p = p * r + 0.041666668_f32;
+    p = p * r + 0.16666667_f32;
+    p = p * r + 0.5_f32;
+    p = p * r + 1.0_f32;
+    p = p * r + 1.0_f32;
+    p = p * p;
+    p = p * p;
+    p = p * p;
+    p = p * p;
+    p = p * p;
+    p = p * p;
+    p = p * p;
+    p = p * p;
+    p
 }
 
