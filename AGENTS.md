@@ -54,7 +54,16 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     MLGRU recurrence: forward t-ascending, BPTT with the
                     state-adjoint chain t-descending, FD-gated); glu.rs's
                     sigmoid/silu/silu' helpers are the crate's single
-                    definitions, shared by GLU and MLGRU
+                     definitions, shared by GLU and MLGRU; cutile_ternary.rs
+                    (feat/gpu-kernels, dashi #4 rung 1, DEFAULT-OFF `cutile`
+                    feature): the batched ternary accumulate on the GB10s'
+                    sm_121 GPU through the org's cuda-oxide fork,
+                    bit-identical to the CPU reference by the exact-product
+                    argument (ternary products are exact so FMA fusion
+                    cannot change bits; one program per output element,
+                    serial j-loop, no atomics); the gate battery is
+                    examples/ternary_gpu_probe.rs behind required-features;
+                    the flip-on is the owner's decision, never the code's
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules;
                     AdamWState (m/v as exact bits + step_count) with
                     state()/from_state() — the resume-grade optimizer
