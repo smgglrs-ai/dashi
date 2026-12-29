@@ -458,6 +458,21 @@ curriculum in the same commit that adds a capability an article covers.
   Cross-branch API drift (a branch cut before a struct grew fields) is the
   other merge-time failure class: the compiler catches it, so the gate is
   the fix.
+- **Byte-gate tiering (owner ruling 2026-12-29 — the org risk-tiering
+  applied to the replay gates; the tier follows the CHANGE CLASS, never
+  caution-by-default)**: ROUND-CLASS closes (dep upgrades, fmt-class
+  churn, config/wiring rounds) pay ring gates (bit-exact vs
+  `ring_reference`) + the det-gate at the recorded-recipe arm shape +
+  the RESUME-TAIL byte-gate — replay the record's tail from a preserved
+  resume point against the preserved continuation shas (minutes-class;
+  the resume machinery needs the store's sidecar adjacent to the resume
+  point, so the preserved sidecars are load-bearing); the full 0→N
+  replay is NOT required at round close. ARC/MERGE-CLASS sweeps
+  (numerics-path semantic changes, merges, arc closures) pay the
+  full-replay byte-gate — launched async with a completion watcher when
+  it outlives the session window, recorded as the queued sweep. A
+  Tier-0 gate on a Tier-2 change burns a night of GB10 time for
+  near-zero marginal information.
 - **Watcher discipline (2026-12-23, user directive; corrected same day
   after the arms10 incident)**: monitoring backgrounded/remote jobs uses
   ACTIVE pollers that wait on CAPTURED PIDs — at launch, record the
