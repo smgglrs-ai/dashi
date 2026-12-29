@@ -43,6 +43,14 @@ use dashi_kernels::ternary::{ternary_accumulate, ternary_accumulate_transpose, t
 
 use crate::param_store::{Init, ParamSpec, ParamStore};
 
+/// The rung-3 offload switch (dashi #4): the ternary training step's
+/// kernel class on the GB10 GPU, bit-identical to this module's CPU
+/// path by construction. Child of `tiny` so it reads the private
+/// manifest indices; DEFAULT-OFF `cutile` feature — the default build
+/// never compiles it.
+#[cfg(feature = "cutile")]
+pub mod gpu_offload;
+
 /// RMSNorm epsilon — matches the kernel test fixtures.
 const EPS: f32 = 1e-6;
 

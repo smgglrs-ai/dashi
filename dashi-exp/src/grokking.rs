@@ -706,6 +706,282 @@ fn run_loop(
     RunResult { records, step_losses, verdict }
 }
 
+/// The rung-3 offload det-gate driver (dashi #4, behind the `cutile`
+/// feature): [`run_loop`]'s scaffolding verbatim (eval schedule, batch
+/// draw, `dp_step`, the mean-loss form) with the batch's ternary class
+/// switchable — `None` runs the production per-sequence
+/// `loss_and_backward` loop VERBATIM; `Some(offload)` runs the GPU
+/// offload's `batch_step`. Returns the run result PLUS the final
+/// parameter vector and optimizer state — the bit-compare targets the
+/// gate needs (run_loop itself drops the model).
+#[cfg(feature = "cutile")]
+fn detgate_loop(
+    cfg: &GrokConfig,
+    data: &GrokData,
+    model: &mut TinyModel,
+    opt: &mut AdamW,
+    mut offload: Option<&mut dashi_model::tiny::gpu_offload::GpuOffload>,
+) -> (RunResult, Vec<f32>, dashi_opt::AdamWState) {
+    use dashi_model::lm::Lm;
+    let n_params = model.param_count();
+    let mut combine = LocalCombine;
+    let mut grad_acc = vec![0.0f32; n_params];
+    let train_sample = subsample(&data.train_pairs, cfg.eval_train_pairs);
+    let val_sample = subsample(&data.val_pairs, cfg.eval_val_pairs);
+
+    let mut records = Vec::new();
+    let mut step_losses = Vec::with_capacity(cfg.steps);
+    for step in 0..=cfg.steps as u64 {
+        if step as usize % cfg.eval_every == 0 || step as usize == cfg.steps {
+            let (tl, ta) = eval_subset(&*model, &train_sample, cfg.p);
+            let (vl, va) = eval_subset(&*model, &val_sample, cfg.p);
+            records.push(EvalRecord {
+                step: step as usize,
+                train_loss: tl,
+                train_acc: ta,
+                val_loss: vl,
+                val_acc: va,
+            });
+        }
+        if step as usize == cfg.steps {
+            break;
+        }
+        let batch = data.train_batch(step as usize);
+        let d_loss = 1.0 / cfg.batch as f32;
+        let batch_loss_sum = match offload.as_deref_mut() {
+            None => {
+                // the production per-sequence form, verbatim
+                let mut acc = 0.0f32;
+                for &(a, b) in &batch {
+                    let tokens = encode(a, b, cfg.p);
+                    let (loss, grads) = model.loss_and_backward(&tokens, d_loss);
+                    acc += loss;
+                    for (g_acc, g) in grad_acc.iter_mut().zip(&grads) {
+                        *g_acc += *g;
+                    }
+                }
+                acc
+            }
+            Some(off) => {
+                let seqs: Vec<Vec<u32>> =
+                    batch.iter().map(|&(a, b)| encode(a, b, cfg.p).to_vec()).collect();
+                let (loss_sum, grads) = off.batch_step(model, &seqs, d_loss);
+                grad_acc.copy_from_slice(&grads);
+                loss_sum
+            }
+        };
+        {
+            let mut params = model.params_data_mut();
+            dp_step(&mut params, &mut grad_acc, &mut combine, opt).expect("dp_step failed");
+        }
+        for g in grad_acc.iter_mut() {
+            *g = 0.0;
+        }
+        step_losses.push(batch_loss_sum / cfg.batch as f32);
+    }
+    let verdict = analyze(&records);
+    let params = model.params_data().to_vec();
+    let opt_state = opt.state();
+    (RunResult { records, step_losses, verdict }, params, opt_state)
+}
+
+/// The rung-3 det-gate (dashi #4): the offload switch's EXIT CRITERION —
+/// a training sequence with the GPU offload ON must produce bit-identical
+/// state (per-step losses, eval records, final weights, optimizer
+/// moments, checksums) vs the production CPU path at the same
+/// seed/config. Three arms, fail closed:
+///
+/// - **A** — the production `run` entry (the reference path);
+/// - **B** — the detgate driver in CPU mode: must equal A bit-for-bit
+///   (proves the driver IS the production path);
+/// - **C** — the driver with the offload ON: must equal B bit-for-bit
+///   (the switch under test).
+///
+/// Prints the per-arm timing (the change-acceptance ruling) and the
+/// parameter checksums; returns the overall verdict.
+#[cfg(feature = "cutile")]
+pub fn det_gate_gpu(cfg: &GrokConfig) -> bool {
+    use dashi_data::fingerprint::fnv1a64;
+    use dashi_model::tiny::gpu_offload::GpuOffload;
+    use std::time::Instant;
+
+    assert!(
+        cfg.model == ModelKind::TinyTernary,
+        "det-gate --gpu-offload requires --model tiny-ternary (the offload is the ternary class)"
+    );
+    let data = GrokData::new(cfg);
+    assert!(
+        data.train_pairs.len() >= cfg.batch,
+        "train split {} smaller than batch {}",
+        data.train_pairs.len(),
+        cfg.batch
+    );
+
+    let checksum = |params: &[f32]| -> u64 {
+        let mut bytes = Vec::with_capacity(params.len() * 4);
+        for p in params {
+            bytes.extend_from_slice(&p.to_bits().to_le_bytes());
+        }
+        fnv1a64(&bytes)
+    };
+
+    // arm A: the production entry
+    let a = run(cfg, &mut None);
+
+    // arm B: the driver, CPU mode
+    let mut model_b = TinyModel::new(cfg.tiny_config());
+    let mut opt_b = AdamW::with_schedule(
+        model_b.param_count(),
+        cfg.lr_schedule(),
+        cfg.beta1,
+        cfg.beta2,
+        cfg.eps,
+        cfg.weight_decay,
+    );
+    let t0 = Instant::now();
+    let (b, params_b, opt_state_b) = detgate_loop(cfg, &data, &mut model_b, &mut opt_b, None);
+    let cpu_secs = t0.elapsed().as_secs_f64();
+
+    // arm C: the driver, GPU offload ON
+    let mut model_c = TinyModel::new(cfg.tiny_config());
+    let mut opt_c = AdamW::with_schedule(
+        model_c.param_count(),
+        cfg.lr_schedule(),
+        cfg.beta1,
+        cfg.beta2,
+        cfg.eps,
+        cfg.weight_decay,
+    );
+    let mut offload = GpuOffload::new(&model_c, cfg.batch).expect("gpu offload init");
+    // one warmup batch_step on a throwaway model: pays the cutile JIT
+    // (one compile per distinct (K, W, SEQ) instantiation) BEFORE the
+    // timed arm — the reported ms/step is the steady state, not
+    // amortized compile time
+    {
+        let warm = TinyModel::new(cfg.tiny_config());
+        let first = data.train_batch(0);
+        let seqs: Vec<Vec<u32>> =
+            first.iter().map(|&(a, b)| encode(a, b, cfg.p).to_vec()).collect();
+        let _ = offload.batch_step(&warm, &seqs, 1.0 / cfg.batch as f32);
+    }
+    let t0 = Instant::now();
+    let (c, params_c, opt_state_c) =
+        detgate_loop(cfg, &data, &mut model_c, &mut opt_c, Some(&mut offload));
+    let gpu_secs = t0.elapsed().as_secs_f64();
+
+    let mut ok = true;
+    // B == A: the driver is the production path (losses + records)
+    if b.step_losses.len() != a.step_losses.len() || b.records.len() != a.records.len() {
+        ok = false;
+        println!("det-gate-gpu: driver-vs-production length mismatch");
+    }
+    for (i, (x, y)) in b.step_losses.iter().zip(&a.step_losses).enumerate() {
+        if x.to_bits() != y.to_bits() {
+            println!("det-gate-gpu: driver-vs-production step loss {i} diverged: {x} vs {y}");
+            ok = false;
+            break;
+        }
+    }
+    for (x, y) in b.records.iter().zip(&a.records) {
+        let same = x.step == y.step
+            && x.train_loss.to_bits() == y.train_loss.to_bits()
+            && x.train_acc.to_bits() == y.train_acc.to_bits()
+            && x.val_loss.to_bits() == y.val_loss.to_bits()
+            && x.val_acc.to_bits() == y.val_acc.to_bits();
+        if !same {
+            println!("det-gate-gpu: driver-vs-production eval record diverged at step {}", x.step);
+            ok = false;
+            break;
+        }
+    }
+
+    // C == B: the offload switch (losses + records + weights + opt state)
+    if c.step_losses.len() != b.step_losses.len() {
+        ok = false;
+        println!("det-gate-gpu: offload-vs-cpu length mismatch");
+    }
+    let mut first_loss_div = None;
+    for (i, (x, y)) in c.step_losses.iter().zip(&b.step_losses).enumerate() {
+        if x.to_bits() != y.to_bits() {
+            first_loss_div = Some((i, *x, *y));
+            ok = false;
+            break;
+        }
+    }
+    if let Some((i, x, y)) = first_loss_div {
+        println!("det-gate-gpu: offload-vs-cpu step loss {i} diverged: {x} vs {y}");
+    }
+    let mut rec_div = false;
+    for (x, y) in c.records.iter().zip(&b.records) {
+        let same = x.step == y.step
+            && x.train_loss.to_bits() == y.train_loss.to_bits()
+            && x.train_acc.to_bits() == y.train_acc.to_bits()
+            && x.val_loss.to_bits() == y.val_loss.to_bits()
+            && x.val_acc.to_bits() == y.val_acc.to_bits();
+        if !same {
+            rec_div = true;
+            println!("det-gate-gpu: offload-vs-cpu eval record diverged at step {}", x.step);
+            break;
+        }
+    }
+    if rec_div {
+        ok = false;
+    }
+    let mut param_mm = 0usize;
+    for (x, y) in params_c.iter().zip(&params_b) {
+        if x.to_bits() != y.to_bits() {
+            param_mm += 1;
+        }
+    }
+    if param_mm != 0 {
+        ok = false;
+        println!("det-gate-gpu: final weights diverged at {param_mm}/{} elements", params_b.len());
+    }
+    let opt_same = opt_state_c.step_count == opt_state_b.step_count
+        && opt_state_c.m.len() == opt_state_b.m.len()
+        && opt_state_c
+            .m
+            .iter()
+            .zip(&opt_state_b.m)
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+        && opt_state_c
+            .v
+            .iter()
+            .zip(&opt_state_b.v)
+            .all(|(x, y)| x.to_bits() == y.to_bits());
+    if !opt_same {
+        ok = false;
+        println!("det-gate-gpu: optimizer state diverged");
+    }
+
+    let cks = [checksum(&params_b), checksum(&params_c)];
+    println!(
+        "det-gate-gpu: {} steps, {} seqs/step ({} tokens); cpu={:.1} ms/step, gpu-offload={:.1} ms/step ({:.2}x)",
+        cfg.steps,
+        cfg.batch,
+        cfg.batch * 4,
+        cpu_secs * 1e3 / cfg.steps.max(1) as f64,
+        gpu_secs * 1e3 / cfg.steps.max(1) as f64,
+        cpu_secs / gpu_secs.max(1e-9),
+    );
+    println!(
+        "det-gate-gpu: param checksums cpu=0x{:016x} gpu=0x{:016x} (identical: {})",
+        cks[0],
+        cks[1],
+        cks[0] == cks[1],
+    );
+    if ok {
+        println!(
+            "det-gate-gpu: PASS — {} step losses + {} eval records + weights + optimizer moments BIT-IDENTICAL on vs off",
+            c.step_losses.len(),
+            c.records.len(),
+        );
+    } else {
+        println!("det-gate-gpu: FAIL");
+    }
+    ok
+}
+
 /// Re-run helper for the determinism gate: the pure CSV text of a record
 /// list (header included, no config comment — the caller writes that).
 pub fn records_csv(records: &[EvalRecord]) -> String {

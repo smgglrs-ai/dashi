@@ -281,6 +281,55 @@ pub mod kernels {
         d_latent.store(acc);
     }
 
+    /// The SEGMENTED STE weight gradient — the rung-3 offload's
+    /// harness-faithful accumulation form. The production harness
+    /// accumulates gradients PER SEQUENCE: each sequence's
+    /// `loss_and_backward` builds a per-sequence grads buffer (the
+    /// STE's per-token outer products added t-ascending from 0), and
+    /// the caller adds the whole per-sequence buffer into the batch
+    /// accumulator, sequences ascending. Per output element that is
+    /// `acc = 0; for s { S_s = 0; for t { S_s += d_y[s·SEQ+t]·x[s·SEQ+t] }; acc += S_s }`
+    /// — NOT the flat t-ascending chain (`(0+S_0)+S_1 ≠ 0+t_0+…+t_4+t_5+…`
+    /// in general: the inner sums round independently). This kernel
+    /// reproduces the two-level grouping BIT-EXACTLY by construction:
+    /// each program computes its output element's per-sequence sums from
+    /// 0 and adds them s-ascending — the exact op sequence the harness
+    /// performs. `d_y` is `[m, n]` row-major with `m % SEQ == 0` and
+    /// sequences contiguous (token `(s·SEQ+t)`), `x` is `[m, K]`
+    /// row-major, `d_latent` is `[n, K]` row-major. W lanes = W adjacent
+    /// columns (the lane form; element-wise tile ops never reorder
+    /// within a lane — the C1 gate's proven property).
+    #[cutile::entry()]
+    pub fn ternary_ste_grad_segmented_wide<const K: i32, const W: i32, const SEQ: i32>(
+        d_latent: &mut Tensor<f32, { [W] }>,
+        d_y: &Tensor<f32, { [-1] }>,
+        x: &Tensor<f32, { [-1] }>,
+        m: i32,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let blocks = K / W;
+        let i = pid / blocks;
+        let jb = pid % blocks;
+        let part_dy = d_y.partition(shape![1]);
+        let part_x = x.partition(shape![W]);
+        let mut acc: Tile<f32, { [W] }> = broadcast_scalar(0.0_f32, shape![W]);
+        let seqs = m / SEQ;
+        for s in 0i32..seqs {
+            let mut seq_sum: Tile<f32, { [W] }> = broadcast_scalar(0.0_f32, shape![W]);
+            for t in 0i32..SEQ {
+                let xt: Tile<f32, { [W] }> = part_x.load([(s * SEQ + t) * blocks + jb]);
+                let dyt: Tile<f32, { [1] }> = part_dy.load([(s * SEQ + t) * n + i]);
+                let dyb: Tile<f32, { [W] }> = dyt.broadcast(shape![W]);
+                seq_sum = seq_sum + dyb * xt;
+            }
+            acc = acc + seq_sum;
+        }
+        d_latent.store(acc);
+    }
+
+
+
     /// Batched ternary accumulate, WIDE (order-preserving coalescing, the
     /// extract form): one program per output element (the rung-1 grid),
     /// but the operands load as W-wide tiles and the serial j-ascending
@@ -822,6 +871,54 @@ impl CutileTernary {
         Ok(())
     }
 
+    /// The SEGMENTED STE (the rung-3 offload's harness-faithful form):
+    /// `d_latent[i·k + j] = Σ_s (Σ_t d_y[s·seq + t, i] · x[s·seq + t, j])`
+    /// — per-sequence inner sums from 0, sequence sums added s-ascending.
+    /// BIT-IDENTICAL to the production two-level accumulation (the
+    /// per-sequence grads buffer + the caller's element-wise adds) BY
+    /// CONSTRUCTION — see the kernel docs for the argument (the flat
+    /// t-ascending chain is NOT bit-identical to it in general).
+    /// Requires `k % w == 0` and `m % seq == 0`.
+    pub fn ste_grad_segmented_wide_into(
+        &self,
+        d_latent: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        x: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+        seq: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w == 0 || seq == 0 || k % w != 0 || m % seq != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if d_latent.size() < n * k || d_y.size() < m * n || x.size() < m * k {
+            return Err(KernelError::Shape { expected: n * k, got: d_latent.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_latent.device_pointer().cu_deviceptr(),
+                d_latent.context().clone(),
+                vec![(n * k) as i32],
+                vec![1],
+            )
+        };
+        kernels::ternary_ste_grad_segmented_wide(
+            out_view.partition([w]),
+            Arc::clone(d_y),
+            Arc::clone(x),
+            m as i32,
+            n as i32,
+        )
+        .generics(vec![k.to_string(), w.to_string(), seq.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+
     /// The WIDE forward accumulate (order-preserving coalescing, the
     /// extract form): bit-identical to looping
     /// [`crate::ternary::ternary_accumulate`] over the `m` tokens; the
@@ -902,3 +999,4 @@ pub fn slot_view_i8(buf: &Tensor<i8>, elem_offset: usize, len: usize) -> Tensor<
         )
     }
 }
+

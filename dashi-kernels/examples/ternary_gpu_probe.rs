@@ -130,6 +130,42 @@ fn cpu_ste_reference(m: usize, n: usize, k: usize, d_y: &[f32], x: &[f32]) -> Ve
     d_latent
 }
 
+/// The SEGMENTED STE reference — the production harness's two-level
+/// accumulation: each sequence's per-seq grads buffer built t-ascending
+/// from 0 (the per-token outer products `add_into`'d), then the whole
+/// per-seq buffer added element-wise into the batch accumulator,
+/// sequences ascending. This is the op sequence the rung-3 offload must
+/// reproduce bit-for-bit; the flat t-ascending chain above does NOT.
+fn cpu_ste_segmented_reference(
+    m: usize,
+    n: usize,
+    k: usize,
+    seq: usize,
+    d_y: &[f32],
+    x: &[f32],
+) -> Vec<f32> {
+    assert!(m % seq == 0, "m {m} not a multiple of seq {seq}");
+    let mut acc = vec![0.0f32; n * k];
+    let mut g = vec![0.0f32; n * k];
+    let mut scratch = vec![0.0f32; n * k];
+    for s in 0..(m / seq) {
+        for e in 0..n * k {
+            g[e] = 0.0;
+        }
+        for t in 0..seq {
+            let ti = s * seq + t;
+            ternary_weight_grad(n, k, &d_y[ti * n..(ti + 1) * n], &x[ti * k..(ti + 1) * k], &mut scratch);
+            for e in 0..n * k {
+                g[e] += scratch[e];
+            }
+        }
+        for e in 0..n * k {
+            acc[e] += g[e];
+        }
+    }
+    acc
+}
+
 /// The rung-2 fingerprint: every B-gate output — transposes and STE
 /// outputs as f32 bits, scales as f32 bits, codes as raw bytes.
 fn hash_b_outputs(
@@ -1766,6 +1802,101 @@ fn main() {
             br5_outs.push(dl_a.clone());
             let g8 = hash_outs(&br5_outs);
             println!("G8 batched-bridge gpu-output fingerprint: 0x{g8:016x}");
+        }
+
+        // ---- B8: the SEGMENTED STE — the rung-3 offload's ---------------
+        // harness-faithful accumulation form. The production harness
+        // accumulates gradients PER SEQUENCE (per-seq grads buffers built
+        // t-ascending from 0, then element-wise seq-ascending adds into the
+        // batch accumulator) — a TWO-LEVEL grouping the flat t-ascending
+        // chain does NOT reproduce bit-for-bit in general. B8 gates the
+        // segmented kernel against the two-level reference, pins its
+        // determinism, and proves NON-VACUITY with a crafted adversarial
+        // input where the flat and grouped forms provably diverge.
+        {
+            const SEQ4: usize = 4;
+            const BW8: usize = 32;
+            let mut b8_outs: Vec<Vec<f32>> = Vec::new();
+            let mut b8_ok = true;
+            for (i, (a, b)) in arms.iter().zip(bt.iter()).enumerate() {
+                let dl_scratch = Arc::new(api::zeros::<f32>(&[b.n * b.k]).sync_on(&stream).expect("alloc dl b8"));
+                tern.ste_grad_segmented_wide_into(
+                    &dl_scratch, &a.dy, &a.x, TOKENS, b.n, b.k, SEQ4, BW8,
+                )
+                .expect("segmented ste");
+                let gpu1 = dl_scratch.clone().to_host_vec().sync_on(&stream).expect("D2H b8 1");
+                tern.ste_grad_segmented_wide_into(
+                    &dl_scratch, &a.dy, &a.x, TOKENS, b.n, b.k, SEQ4, BW8,
+                )
+                .expect("segmented ste 2");
+                let gpu2 = dl_scratch.clone().to_host_vec().sync_on(&stream).expect("D2H b8 2");
+                let seg_ref = cpu_ste_segmented_reference(TOKENS, b.n, b.k, SEQ4, &b.d_y, &b.x);
+                let (mm, _) = bit_compare(&gpu1, &seg_ref);
+                let (det, _) = bit_compare(&gpu1, &gpu2);
+                if mm != 0 || det != 0 {
+                    b8_ok = false;
+                    println!("B8 tensor {i} (n={} k={}): vs_seg_ref={mm} det={det}", b.n, b.k);
+                }
+                b8_outs.push(gpu1);
+            }
+            println!("B8a+8b segmented STE vs the two-level reference: {}", if b8_ok { "PASS" } else { "FAIL" });
+            if !b8_ok {
+                failures.push("B8 segmented STE".into());
+            }
+
+            // B8d: the non-vacuity control — a crafted input where the
+            // flat and grouped accumulations PROVABLY diverge: sequence
+            // 0 sums to exactly 2^24 (four 2^22 terms — exact), then
+            // every later sequence contributes four +1s — per-sequence
+            // sums S_s = 4, and 2^24 + 4 is EXACT (a multiple of
+            // ulp(2^24) = 2), so the grouped chain grows
+            // 2^24 + 4 + 4 + … while the flat chain's +1s each hit
+            // 2^24 + 1 — not representable, ties-to-even — and round
+            // back to 2^24 forever.
+            // Both kernels run on it; the segmented must match the
+            // grouped reference AND differ from the flat reference —
+            // proving the gate sees the grouping, not a shared bug.
+            {
+                let (n8, k8) = (4usize, 32usize);
+                let mut d_y = vec![0.0f32; TOKENS * n8];
+                let x8 = vec![1.0f32; TOKENS * k8];
+                for t in 0..TOKENS {
+                    for i in 0..n8 {
+                        d_y[t * n8 + i] = if t < SEQ4 { 4_194_304.0 } else { 1.0 };
+                    }
+                }
+                let dy_dev =
+                    Arc::new(api::copy_host_vec_to_device::<f32>(&Arc::new(d_y.clone())).sync_on(&stream).expect("H2D adv dy"));
+                let x_dev =
+                    Arc::new(api::copy_host_vec_to_device::<f32>(&Arc::new(x8.clone())).sync_on(&stream).expect("H2D adv x"));
+                let dl_dev = Arc::new(api::zeros::<f32>(&[n8 * k8]).sync_on(&stream).expect("alloc adv dl"));
+                tern.ste_grad_segmented_wide_into(&dl_dev, &dy_dev, &x_dev, TOKENS, n8, k8, SEQ4, BW8)
+                    .expect("adv segmented");
+                let seg_gpu = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H adv seg");
+                tern.ste_grad_batched_wide_into(&dl_dev, &dy_dev, &x_dev, TOKENS, n8, k8, BW8)
+                    .expect("adv flat");
+                let flat_gpu = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H adv flat");
+                let seg_ref = cpu_ste_segmented_reference(TOKENS, n8, k8, SEQ4, &d_y, &x8);
+                let flat_ref = cpu_ste_reference(TOKENS, n8, k8, &d_y, &x8);
+                let (mm_seg, _) = bit_compare(&seg_gpu, &seg_ref);
+                let (mm_flat_vs_segref, _) = bit_compare(&flat_gpu, &seg_ref);
+                let (refs_differ, _) = bit_compare(&flat_ref, &seg_ref);
+                let control = mm_seg == 0 && mm_flat_vs_segref != 0 && refs_differ != 0;
+                println!(
+                    "B8d adversarial control: segmented==grouped_ref ({mm_seg} mismatches), flat!=grouped_ref ({mm_flat_vs_segref} mismatches), refs differ ({refs_differ}) — {}",
+                    if control { "PASS (the grouping is real)" } else { "FAIL" }
+                );
+                if !control {
+                    failures.push("B8d adversarial control".into());
+                }
+                b8_outs.push(seg_gpu);
+            }
+
+            // G9: the segmented-STE fingerprint (the cross-host pair-check)
+            let g9 = hash_outs(&b8_outs);
+            println!("G9 segmented-STE gpu-output fingerprint: 0x{g9:016x}");
+        }
+
         }
     }
 
