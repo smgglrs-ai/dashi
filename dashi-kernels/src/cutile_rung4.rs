@@ -125,10 +125,12 @@ pub mod kernels {
         let one: Tile<f32, { [1] }> = broadcast_scalar(1.0_f32, shape![1]);
         let s = divf(one, sqrt_ms, rounding::NearestEven, ftz::Disabled);
         // the row, element-wise in the reference's order: w*s then *x
+        // (w is the SHARED gain row — one [D] chunk, read by every
+        // program; x is [rows, D], chunked per program)
         let part_xr = x.partition(shape![D]);
         let part_wr = w.partition(shape![D]);
         let xt: Tile<f32, { [D] }> = part_xr.load([pid]);
-        let wt: Tile<f32, { [D] }> = part_wr.load([pid]);
+        let wt: Tile<f32, { [D] }> = part_wr.load([0]);
         let sb = s.broadcast(shape![D]);
         out.store(wt * sb * xt);
     }
@@ -178,7 +180,7 @@ pub mod kernels {
         let part_wr = w.partition(shape![D]);
         let part_dr = d_out.partition(shape![D]);
         let xt: Tile<f32, { [D] }> = part_xr.load([pid]);
-        let wt: Tile<f32, { [D] }> = part_wr.load([pid]);
+        let wt: Tile<f32, { [D] }> = part_wr.load([0]);
         let dt: Tile<f32, { [D] }> = part_dr.load([pid]);
         // d_x = (s·w)·d − (s³/n · x)·dot ; d_w = (d·s)·x — the
         // reference's left-associative orders
