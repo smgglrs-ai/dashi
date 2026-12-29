@@ -1,47 +1,45 @@
 # dashi status — current
 
-Last updated: 2026-12-28/29 (dashi #3 T_90 extensions round, IN
-FLIGHT — **THE U-LAW'S T_90(B) CURVE IS BEING PINNED AT ITS TWO
-REMAINING POINTS; THE LEFT ARM IS MEASURED**. Protocol note: the
-mandated resume-from-preserved-resume-40000 path is BLOCKED — the
+Last updated: 2026-12-29 (dashi #3 T_90 extensions round — **THE
+U-LAW'S T_90(B) CURVE IS COMPLETE, MEASURED AT ALL THREE POINTS:
+40,250 — 15,000 — 41,750**. The extensions round's own recorded
+follow-ups — the 90% pins for b32 (~40-41k) and b128 (~42k) from the
+preserved resume-40000 points — are run and both projections HELD
+(40,250 within the band, 41,750 within 1%). Protocol note: the
+mandated resume-from-preserved-resume-40000 path was BLOCKED — the
 parent sidecars were drained with the stores (only the bare
-resume-*.dshk are preserved on the laptop), and the resume
-machinery fail-closes on a short log (read_range: "log is shorter
-than the referenced range") — so the recorded round's validated
-FRESH-RUN-THEN-EXTEND pattern runs instead: a fresh 0->N run,
-BYTE-GATED at 40k (data rows 0..40000 vs the committed b32x/b128x
-CSVs + the preserved resume-40000 shas `8f76f4f2…`/`f148f1ec…`,
-fail-closed) before any extension row is trusted. Host: gx10-a772
-(the only free GB10 — the m>16 bisect holds 9b99, StreamK holds
-d33b), both arms SERIAL (b32 first, b128 overnight), the recorded
-round's c34bffb binary reused (sha-verified copy from 9b99,
-precheck-proven per arm on a772), X925-pinned single-threaded
-under systemd-run --user (Nice=15, MemoryMax=4G/SwapMax=0), leases
-gb10-a772 + repo-dashi held. **ARM 1 LANDED: T_90(B=32) = 40,250**
-(first eval grid point with val_acc >= 0.90, CE 0.520; the recorded
-projection ~40-41k HOLDS) — the rise completes to 96.7% @43k with
-the S-curve's wobble (0.846 dip @40.5k inside the climb); the ball
-does NOT contract post-crossing at B=32 (wnorm 129.5 -> 130.8 ->
-129.9 through 40k-43k, gamma ~0.106, noise_rel 0.785-0.789 — the
-standing mask holds; contrast the wd-restore branches' 238->105
-contraction); byte-gates PASS (rc=0, 2h32m, 4.7 steps/s); artifacts
-grok-tern-b32x-t90.* + b32x-t90-wnorm-* committed, continuation
-points resume-{41000,42000,43000}.dshk + chronology.dshl preserved
-(hash-verified) in results/checkpoints-b32x-t90/ (git-ignored).
-**ARM 2 IN FLIGHT on a772**: tern-b128x-t90 fresh 0->46,000
-(projected T_90 ~42-44k from the fast mid-climb 65.2% @40k),
-started 23:26:50 CET, ETA ~07:45 + wnorm ~08:10; driver
-results/t90-driver-a772.sh (the full fail-closed chain:
-fingerprint -> precheck -> det-gate per arm, byte-gates at 40k),
-unit dashi-t90-a772.service (MainPID 1024430), marker t90-b128 at
-~/dashi-t90-markers/. RESUME-IF-FOUND: collect
-~/dashi-t90-round/results/grok-tern-b128x-t90.{csv,log,manifest,
-stdout.log} + b128x-t90-wnorm-* + precheck/detgate txts + the
-store's resume-{44000,45000,46000}.dshk + chronology.dshl to
-results/ + results/checkpoints-b128x-t90/, sha-verify against the
-node, commit -s, drain BOTH stores from a772 after collection,
-disable linger, release gb10-a772 + repo-dashi, then write the
-completed-curve analysis + the dashi #3 milestone. Before this:
+resume-*.dshk were preserved), and the resume machinery fail-closes
+on a short log (read_range: "log is shorter than the referenced
+range") — so the recorded round's validated FRESH-RUN-THEN-EXTEND
+pattern ran instead: fresh 0->43k/46k runs on gx10-a772 (the one
+free GB10 that night — the m>16 bisect held 9b99, StreamK held d33b;
+both arms SERIAL), driving the recorded round's c34bffb binary
+(sha-verified copy, precheck-proven per arm), BYTE-GATED at 40k
+fail-closed (data rows 0..40000 vs the committed b32x/b128x CSVs +
+the regenerated resume-40000 shas == the preserved points), all four
+pre-burn gates PASS (fingerprint + precheck + det-gate at each arm's
+own config), rc=0 in 2h32m / 8h19m, X925-pinned single-threaded
+under systemd-run --user. **T_90(B=32) = 40,250** (CE 0.520 at the
+crossing; rise completes to 96.7% @43k, still descending — the ball
+HOLDS ~130 through the rise, gamma ~0.106: at B=32 the per-step wd
+decay cannot contract the ball and the rise stretches with it,
+12,000 steps onset->90% ~ 4x the baseline's 3,000).
+**T_90(B=128) = 41,750** (CE 0.345; the rise is baseline-class
+3,750 steps — B=128's collapse is paid ENTIRELY in the onset burn,
+5.07x examples to ignition; the ball CONTRACTS 165 -> 150 @46k,
+gamma re-fining 0.110 -> 0.099, noise_rel 0.851; plateau 99.4% /
+CE 0.037 — a HIGHER plateau than b32's: the batch optimum is a
+SPEED optimum, not a quality optimum). Neither arm reaches the B=64
+recipe's own post-transition ball (~100-116): the crossing is
+gradient-quality-paced, not ball-gated. Artifacts:
+grok-tern-{b32x,b128x}-t90.* + {b32x,b128x}-t90-wnorm-* +
+t90-driver-a772.{sh,log} + t90-provenance.txt; continuation points
+at every 1k steps 41k-43k / 41k-46k + both chronology sidecars
+preserved hash-verified in results/checkpoints-{b32x,b128x}-t90/
+(git-ignored; the parent-regeneration wrinkle stays closed past
+40k); the full record is results/extensions-analysis.md's final
+section. Node drained after hash-verified collection, linger
+restored, leases released. Before this:
 dashi #3 extensions round — **THE
 PROJECTED IGNITIONS ARE MEASURED: the U-law holds on both arms, and
 the recovery is branch-anchored**. The b32 extension (0->40k, fresh

@@ -1,4 +1,4 @@
-# The projected-ignition extensions + the recovery-basin bracket (dashi #3 recorded follow-ups)
+# The projected-ignition extensions + the recovery-basin bracket + the T_90 curve (dashi #3 recorded follow-ups, closed 2026-12-29)
 
 The items-4+5 close recorded three bounded follow-ups; this round runs
 all three. Two questions re-test the U-shaped batch law's PROJECTIONS
@@ -9,7 +9,10 @@ bit-identical at its own config first (fail-closed), X925-pinned
 host-class fingerprint 0x4558c3d239152736 gated at every chain start.
 Protocol record: `results/ext-driver-{9b99,a772}.sh` + logs, the
 precheck/det-gate/byte-gate artifacts, full host+fingerprint
-provenance in every manifest.
+provenance in every manifest. The extensions round's own recorded
+follow-ups — the T_90 pins for b32/b128 from the preserved
+resume-40000 points — are run in "The T_90 round" (the final section);
+the T_90(B) curve is now measured at all three points.
 
 ## The continuation protocol (a validated extension of the recorded one)
 
@@ -135,7 +138,8 @@ from the wd-engine-paced onset.
 - **The rise is step-anchored at fixed batch, batch-anchored across
   the bracket**: at B=64 (from-scratch or recovered) ignition->90% is
   ~2,250-3,000 steps; at B=32 it stretches ~2x; at B=128 it is fast
-  again. T_90(B) = ~40k — 15k — ~42k: B=64 optimal.
+  again. T_90(B) = ~40k — 15k — ~42k: B=64 optimal (now MEASURED:
+  40,250 — 15,000 — 41,750 — see "The T_90 round").
 - **The recovery is branch-anchored**: restoring wd 0.1 anywhere in
   the wd-0.01 plateau re-engages the engine and the transition fires
   ~10-11.5k steps later (band) / ~13-14.5k (90%), the state at restore
@@ -160,3 +164,69 @@ alongside resume points, closing the parent-regeneration wrinkle**
 recorded round's drained-sidecar protocol cost this round a 2.5h
 replay). Nodes drained after hash-verified collection; a772's
 isolated clone deleted; linger restored; leases released.
+
+## The T_90 round (the curve completed, 2026-12-28/29)
+
+The two bounded follow-ups the round above recorded: the b32 arm's 90%
+mark projected ~40-41k, the b128's ~42k. Both are now MEASURED, and the
+U-shaped batch law's T_90(B) curve is complete at all three points.
+
+Protocol: the resume-from-preserved-resume-40000 path was BLOCKED — the
+parent sidecars were drained with the stores (only the bare resume-*.dshk
+preserved), and the resume machinery fail-closes on a short log
+(read_range: "log is shorter than the referenced range") — so the
+recorded fresh-run-then-extend pattern ran instead: fresh 0->43000
+(b32) / 0->46000 (b128) runs on gx10-a772 (the one free GB10 that
+night; the bisect round held 9b99, StreamK held d33b; the arms ran
+SERIALLY), driving the recorded round's c34bffb binary (sha-verified
+copy, precheck-proven per arm on the host), BYTE-GATED at 40k
+fail-closed: data rows 0..40000 vs the committed b32x/b128x CSVs + the
+regenerated resume-40000 shas == the preserved points
+(`8f76f4f2…`/`f148f1ec…`). All four pre-burn gates PASS (fingerprint +
+precheck + det-gate at each arm's own config); rc=0, 2h32m / 8h19m;
+`--resume-every 1000` so each arm's final state is itself a preserved
+continuation point.
+
+| mark | tern-b32 | baseline B=64 | tern-b128 |
+|---|---:|---:|---:|
+| T_onset (CE band entry) | 28,250 | 12,000 | 38,000 |
+| **T_90 (val_acc >= 0.90)** | **40,250** | **15,000** | **41,750** |
+| rise width (onset -> 90%) | 12,000 (~4x) | 3,000 | 3,750 (baseline-class) |
+| T_90 in examples | 1.288M (1.34x) | 960k (1x) | 5.344M (5.57x) |
+| val acc / CE @ horizon | 96.7% / 0.262 @43k (still descending) | 99.1%+ / <=0.06 | 99.4% / 0.037 @46k (plateau) |
+| ball through the rise | HOLDS ~130 (129.5 -> 129.9) | settles ~100-116 | CONTRACTS 165 -> 150, gamma 0.110 -> 0.099 |
+| noise_rel @ end | 0.789 | — | 0.851 |
+
+**Verdicts.**
+
+1. **The U is confirmed at the 90% mark: T_90(B) = 40,250 — 15,000 —
+   41,750** (the recorded projections held: ~40-41k and ~42k measured
+   at 40,250 and 41,750 — within 1% on b128). B=64 is the optimum on
+   BOTH curves; its neighbours cost 2.68x / 2.78x more steps to T_90.
+2. **The rise is batch-ASYMMETRIC**: b32 walks ignition->90% in 12,000
+   steps (~4x the baseline's 3,000), b128 in 3,750 (baseline-class) —
+   confirming the recorded read that the rise is paced by the batch's
+   gradient quality per step, NOT by the wd-engine that paces the
+   onset. B=128's collapse is paid ENTIRELY in the onset burn (5.07x
+   examples to ignition); its rise is baseline-fast.
+3. **The ball's post-transition behaviour splits the same way**: b32
+   HOLDS flat through the rise (129.5 -> 129.9, gamma ~0.106 — at B=32
+   the per-step wd decay cannot contract the ball and the rise
+   stretches with it), while b128 CONTRACTS slowly (165 -> 150 @46k,
+   gamma re-fining 0.110 -> 0.099, noise_rel rising to 0.851). Neither
+   reaches the B=64 recipe's own post-transition ball (~100-116): the
+   T_90 crossing does NOT require the recipe's ball — the trigger is
+   CE, the crossing is gradient-quality-paced.
+4. **The batch optimum is a SPEED optimum, not a quality optimum**:
+   b128 reaches a higher, cleaner plateau than b32 (99.4% / CE 0.037
+   vs 96.7% / CE 0.262 and still descending) — B=128 buys a better
+   plateau for 5.57x the examples-to-90%.
+
+Artifacts + protocol: `grok-tern-{b32x,b128x}-t90.*`,
+`{b32x,b128x}-t90-wnorm-*`, `precheck-t90-*`, `detgate-t90-*`,
+`t90-driver-a772.{sh,log}`, `t90-provenance.txt`. Continuation points
+preserved + hash-verified in `results/checkpoints-{b32x,b128x}-t90/`
+(resume at every 1k steps 41k-43k / 41k-46k + both chronology
+sidecars — a future branch from any point past 40k runs directly; the
+parent-regeneration wrinkle stays closed). Node drained after
+hash-verified collection; linger restored; leases released.

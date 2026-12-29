@@ -1,0 +1,47 @@
+[2026-12-28 20:36:22] === t90 driver a772 start (pid 1024430, host gx10-a772.local, binary 2026-12-28 20:36:14) ===
+[2026-12-28 20:36:22] stage 0: fingerprint gate PASS (0x4558c3d239152736)
+[2026-12-28 20:36:22] stage 1: precheck b32 starting (500 steps vs committed b32x rows)
+[2026-12-28 20:38:24] stage 1: PRECHECK-PASS (b32 rows bit-identical)
+[2026-12-28 20:38:24] stage 2: det-gate b32 (B=32, wd 0.1) starting
+[2026-12-28 20:41:28] stage 2: det-gate b32 PASS
+[2026-12-28 20:41:28] stage 3: precheck b128 starting (500 steps vs committed b128x rows)
+[2026-12-28 20:47:10] stage 3: PRECHECK-PASS (b128 rows bit-identical)
+[2026-12-28 20:47:10] stage 4: det-gate b128 (B=128, wd 0.1) starting
+[2026-12-28 20:54:38] stage 4: det-gate b128 PASS; all gates green — the b32 arm starting
+[2026-12-28 20:54:38] stage 5: b32x-t90 run starting (0->43000)
+[2026-12-28 23:26:50] stage 5: b32x-t90 run exited rc=0 (124 = deadline truncation, partials on disk)
+[2026-12-28 23:26:50] stage 5: b32x-t90 BYTE-GATES PASS (rows 0..40000 + resume-40000 sha == the preserved point)
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=32 steps=43000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=1000
+wall: 2h32m11s (4.7 steps/s)
+memorization step: 8500 (val_acc 0.4143 there)
+generalization step (val_acc >= 0.90): 40250
+final @ step 43000: train_loss=0.024301 train_acc=1.0000 val_loss=0.261707 val_acc=0.9667
+GROKKING SIGNATURE: NOT observed
+[2026-12-28 23:26:50] stage 6: wnorm b32x-t90 starting (40000:43000:500)
+wnorm: config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=30000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tiny-ternary
+wnorm: stream: /home/fdupont/dashi-t90-round/results/grok-tern-b32x-t90-store/run-2416795373
+wnorm: 7 checkpoints
+wnorm: wrote /home/fdupont/dashi-t90-round/results/b32x-t90-wnorm-tensors.csv
+wnorm: wrote /home/fdupont/dashi-t90-round/results/b32x-t90-wnorm-steps.csv
+wnorm: wrote /home/fdupont/dashi-t90-round/results/b32x-t90-wnorm-summary.md
+[2026-12-28 23:26:50] stage 6: wnorm b32x-t90 done
+[2026-12-28 23:26:50] STAGE t90-b32 COMPLETE
+[2026-12-28 23:26:50] stage 7: b128x-t90 run starting (0->46000)
+[2026-12-29 07:46:02] stage 7: b128x-t90 run exited rc=0 (124 = deadline truncation, partials on disk)
+[2026-12-29 07:46:02] stage 7: b128x-t90 BYTE-GATES PASS (rows 0..40000 + resume-40000 sha == the preserved point)
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=128 steps=46000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=1000
+wall: 8h19m12s (1.5 steps/s)
+memorization step: 1250 (val_acc 0.4067 there)
+generalization step (val_acc >= 0.90): 41750
+final @ step 46000: train_loss=0.004301 train_acc=1.0000 val_loss=0.036830 val_acc=0.9940
+GROKKING SIGNATURE: NOT observed
+[2026-12-29 07:46:02] stage 8: wnorm b128x-t90 starting (40000:46000:500)
+wnorm: config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=30000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tiny-ternary
+wnorm: stream: /home/fdupont/dashi-t90-round/results/grok-tern-b128x-t90-store/run-2416795373
+wnorm: 13 checkpoints
+wnorm: wrote /home/fdupont/dashi-t90-round/results/b128x-t90-wnorm-tensors.csv
+wnorm: wrote /home/fdupont/dashi-t90-round/results/b128x-t90-wnorm-steps.csv
+wnorm: wrote /home/fdupont/dashi-t90-round/results/b128x-t90-wnorm-summary.md
+[2026-12-29 07:46:02] stage 8: wnorm b128x-t90 done
+[2026-12-29 07:46:02] STAGE t90-b128 COMPLETE
+[2026-12-29 07:46:02] === t90 driver a772 COMPLETE (both arms + gates + wnorm) ===

@@ -1,0 +1,11 @@
+t90 provenance 2026-12-29T07:46:02+01:00
+host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39
+binary sha256: bb1833849e5e7ded36f78fcedf7ebf10c4fd7240ca3d83eed9e1dd8d0b4120a4 (the recorded round's 9b99 c34bffb build)
+fingerprint: 0x4558c3d239152736 (gated at chain start)
+b32x-t90 continuation points:
+2e97dfe66a00b002c62bc32eff641c791943603334b185165161138f28e01823  /home/fdupont/dashi-t90-round/results/grok-tern-b32x-t90-store/run-2416795373/resume-43000.dshk
+c27b90d2c7dc71243f96c97c2d1e557a4fb7fa4b5dc36f7bfb54236ab7438bdd  /home/fdupont/dashi-t90-round/results/grok-tern-b32x-t90-store/run-2416795373/chronology.dshl
+b128x-t90 continuation points:
+59ad92c8e77c2baf4d073766feaa33cd08a6b96085937914e4347ca86b7e7247  /home/fdupont/dashi-t90-round/results/grok-tern-b128x-t90-store/run-2416795373/resume-46000.dshk
+0dc0269cda2ebcf77203df8ff070f226047c036040c3707e77c635fcde6f6434  /home/fdupont/dashi-t90-round/results/grok-tern-b128x-t90-store/run-2416795373/chronology.dshl
+T90-CHAIN-COMPLETE
