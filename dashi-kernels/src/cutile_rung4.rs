@@ -127,6 +127,122 @@ pub mod kernels {
         d_x.store(sb * wt * dt - s3b * xt * dotb);
         d_w.store(dt * sb * xt);
     }
+
+    /// The bit-exact attention head forward (dashi #4 rung 4 class 2):
+    /// one program per query row `i`, the production single-head op
+    /// sequence verbatim with the ONE transcendental swapped — exp is
+    /// the shared fixed-order polynomial (the E1-gated construction:
+    /// exact 2⁻⁸ scaling, degree-8 Horner, 8 squarings, the −87
+    /// clamp), everything else IEEE primitives (the e-ascending score
+    /// dots, the j-ascending max and sum chains, the nearest-even
+    /// division, the j-ascending P·V lane accumulation). The scores
+    /// are RECOMPUTED per pass instead of staged — each recomputed
+    /// value runs the same op sequence on the same inputs, so every
+    /// VALUE is bit-identical to the staged form (the companion's);
+    /// only compute count differs. `q`/`k`/`v` are `[t, D]` row-major;
+    /// `out` is `[t, D]` with each program storing its row; `scale` is
+    /// the host-computed `1/√d` launch scalar.
+    #[cutile::entry()]
+    pub fn attention_forward_bitexact<const D: i32>(
+        out: &mut Tensor<f32, { [D] }>,
+        q: &Tensor<f32, { [-1] }>,
+        k: &Tensor<f32, { [-1] }>,
+        v: &Tensor<f32, { [-1] }>,
+        scale: f32,
+    ) {
+        let i = program_id(0);
+        let part_q = q.partition(shape![1]);
+        let part_k = k.partition(shape![1]);
+        let scale_t: Tile<f32, { [1] }> = broadcast_scalar(scale, shape![1]);
+        let ninf: Tile<f32, { [1] }> = broadcast_scalar(f32::NEG_INFINITY, shape![1]);
+
+        // pass 1: the row max over the scores (the j-ascending max
+        // chain of the production row-softmax)
+        let mut m = ninf;
+        for j in 0i32..=i {
+            let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+            for e in 0i32..D {
+                let qe: Tile<f32, { [1] }> = part_q.load([i * D + e]);
+                let ke: Tile<f32, { [1] }> = part_k.load([j * D + e]);
+                acc = acc + qe * ke;
+            }
+            m = maxf(m, acc * scale_t);
+        }
+
+        // pass 2: exp + denom (the j-ascending sum)
+        let neg87: Tile<f32, { [1] }> = broadcast_scalar(-87.0_f32, shape![1]);
+        let zero: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        let escale: Tile<f32, { [1] }> = broadcast_scalar(0.00390625_f32, shape![1]);
+        let mut denom: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        for j in 0i32..=i {
+            let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+            for e in 0i32..D {
+                let qe: Tile<f32, { [1] }> = part_q.load([i * D + e]);
+                let ke: Tile<f32, { [1] }> = part_k.load([j * D + e]);
+                acc = acc + qe * ke;
+            }
+            let x = acc * scale_t - m;
+            let r = x * escale;
+            let mut p = broadcast_scalar(0.000024801587_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.0001984127_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.0013888889_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.008333333_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.041666668_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.16666667_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.5_f32, shape![1]);
+            p = p * r + broadcast_scalar(1.0_f32, shape![1]);
+            p = p * r + broadcast_scalar(1.0_f32, shape![1]);
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            let e_j = select(lt_tile(x, neg87), zero, p);
+            denom = denom + e_j;
+        }
+
+        // pass 3: the P·V accumulation — p_j = e_j/denom (nearest-even
+        // division, the production's per-j divide), out row built
+        // j-ascending in [D] lanes (each lane: 0 + p_0·v_0 + p_1·v_1 …)
+        let part_v = v.partition(shape![D]);
+        let mut out_acc: Tile<f32, { [D] }> = broadcast_scalar(0.0_f32, shape![D]);
+        for j in 0i32..=i {
+            let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+            for e in 0i32..D {
+                let qe: Tile<f32, { [1] }> = part_q.load([i * D + e]);
+                let ke: Tile<f32, { [1] }> = part_k.load([j * D + e]);
+                acc = acc + qe * ke;
+            }
+            let x = acc * scale_t - m;
+            let r = x * escale;
+            let mut p = broadcast_scalar(0.000024801587_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.0001984127_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.0013888889_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.008333333_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.041666668_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.16666667_f32, shape![1]);
+            p = p * r + broadcast_scalar(0.5_f32, shape![1]);
+            p = p * r + broadcast_scalar(1.0_f32, shape![1]);
+            p = p * r + broadcast_scalar(1.0_f32, shape![1]);
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            p = p * p;
+            let e_j = select(lt_tile(x, neg87), zero, p);
+            let p_j = divf(e_j, denom, rounding::NearestEven, ftz::Disabled);
+            let vt: Tile<f32, { [D] }> = part_v.load([j]);
+            let pb = p_j.broadcast(shape![D]);
+            out_acc = out_acc + pb * vt;
+        }
+        out.store(out_acc);
+    }
 }
 
 /// Host-side dispatcher for the rung-4 kernel family (the
@@ -232,5 +348,112 @@ impl CutileRung4 {
         .sync_on(stream)
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
+    }
+
+    /// The bit-exact attention head forward over `t` query rows of head
+    /// dim `d` (one program per row). Fails closed on shape mismatch or
+    /// launch error.
+    pub fn attention_forward_bitexact_into(
+        &self,
+        out: &Tensor<f32>,
+        q: &Arc<Tensor<f32>>,
+        k: &Arc<Tensor<f32>>,
+        v: &Arc<Tensor<f32>>,
+        t: usize,
+        d: usize,
+    ) -> Result<(), KernelError> {
+        if d == 0 || t == 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if out.size() < t * d || q.size() < t * d || k.size() < t * d || v.size() < t * d {
+            return Err(KernelError::Shape { expected: t * d, got: out.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                out.device_pointer().cu_deviceptr(),
+                out.context().clone(),
+                vec![(t * d) as i32],
+                vec![1],
+            )
+        };
+        // the production kernel's OWN host-side scale form — identical
+        // bits on both sides by construction
+        let scale = 1.0f32 / (d as f32).sqrt();
+        kernels::attention_forward_bitexact(
+            out_view.partition([d]),
+            Arc::clone(q),
+            Arc::clone(k),
+            Arc::clone(v),
+            scale,
+        )
+        .generics(vec![d.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+}
+
+/// The bit-exact attention companion (dashi #4 rung 4 class 2, behind
+/// `cutile`): the PRODUCTION single-head attention forward's op
+/// sequence verbatim (the row-softmax pipeline of
+/// [`crate::attention::attention_row_probs`]) with the ONE
+/// transcendental swapped — exp is
+/// [`crate::cutile_ternary::bitexact_exp`] (the shared fixed-order
+/// polynomial). The production CPU paths are untouched; the gate
+/// proves the GPU kernel ≡ this companion at ZERO delta, and the
+/// accuracy arm records the companion-vs-production seam (the exp
+/// construction's ~1.4e-5 relative). `probs_out` is `[t*t]` row-major
+/// (row `i` at `i*t..`, entries `j > i` zeroed).
+pub fn attention_head_forward_bitexact(
+    t: usize,
+    d: usize,
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    out: &mut [f32],
+    probs_out: &mut [f32],
+) {
+    assert_eq!(q.len(), t * d, "q: {} elements, expected {}x{}", q.len(), t, d);
+    assert_eq!(k.len(), t * d, "k: {} elements, expected {}x{}", k.len(), t, d);
+    assert_eq!(v.len(), t * d, "v: {} elements, expected {}x{}", v.len(), t, d);
+    assert_eq!(out.len(), t * d, "out: {} elements, expected {}x{}", out.len(), t, d);
+    assert_eq!(probs_out.len(), t * t, "probs: {} elements, expected {}x{}", probs_out.len(), t, t);
+    assert!(t >= 1, "attention needs at least one token");
+    assert!(d >= 1, "head dim must be >= 1");
+    let scale = 1.0f32 / (d as f32).sqrt();
+    for i in 0..t {
+        for j in 0..t {
+            probs_out[i * t + j] = 0.0;
+        }
+        for j in 0..=i {
+            let mut acc = 0.0f32;
+            for e in 0..d {
+                acc += q[i * d + e] * k[j * d + e];
+            }
+            probs_out[i * t + j] = acc * scale;
+        }
+        let mut m = f32::NEG_INFINITY;
+        for j in 0..=i {
+            m = m.max(probs_out[i * t + j]);
+        }
+        let mut denom = 0.0f32;
+        for j in 0..=i {
+            probs_out[i * t + j] =
+                crate::cutile_ternary::bitexact_exp(probs_out[i * t + j] - m);
+            denom += probs_out[i * t + j];
+        }
+        for j in 0..=i {
+            probs_out[i * t + j] /= denom;
+        }
+        for e in 0..d {
+            out[i * d + e] = 0.0;
+        }
+        for j in 0..=i {
+            let p = probs_out[i * t + j];
+            for e in 0..d {
+                out[i * d + e] += p * v[j * d + e];
+            }
+        }
     }
 }

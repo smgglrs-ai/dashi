@@ -2380,15 +2380,15 @@ fn main() {
                     // the real class: post-attention O(1) activations,
                     // trained sub-norm gains O(1), upstream grads O(1e-2)
                     (
-                        (0..rows * d).map(|_| rng.uniform(-2.0, 2.0)).collect::<Vec<f32>>(),
-                        (0..d).map(|_| rng.uniform(0.25, 2.0)).collect::<Vec<f32>>(),
-                        (0..rows * d).map(|_| rng.uniform(-0.05, 0.05)).collect::<Vec<f32>>(),
+                        (0..rows * d).map(|_| rng.uniform(-2.0, 4.0)).collect::<Vec<f32>>(),
+                        (0..d).map(|_| rng.uniform(0.25, 1.75)).collect::<Vec<f32>>(),
+                        (0..rows * d).map(|_| rng.uniform(-0.05, 0.1)).collect::<Vec<f32>>(),
                     )
                 } else {
                     (
-                        (0..rows * d).map(|_| rng.uniform(-80.0, 80.0)).collect::<Vec<f32>>(),
-                        (0..d).map(|_| rng.uniform(-4.0, 4.0)).collect::<Vec<f32>>(),
-                        (0..rows * d).map(|_| rng.uniform(-3.0, 3.0)).collect::<Vec<f32>>(),
+                        (0..rows * d).map(|_| rng.uniform(-80.0, 160.0)).collect::<Vec<f32>>(),
+                        (0..d).map(|_| rng.uniform(-4.0, 8.0)).collect::<Vec<f32>>(),
+                        (0..rows * d).map(|_| rng.uniform(-3.0, 6.0)).collect::<Vec<f32>>(),
                     )
                 };
                 let x_dev = Arc::new(
@@ -2475,8 +2475,8 @@ fn main() {
         {
             let (d, rows) = (128usize, 32usize);
             let mut rng = SplitMix64::new(0xFA17_u64);
-            let xr: Vec<f32> = (0..rows * d).map(|_| rng.uniform(-2.0, 2.0)).collect();
-            let mut wr: Vec<f32> = (0..d).map(|_| rng.uniform(0.25, 2.0)).collect();
+            let xr: Vec<f32> = (0..rows * d).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let mut wr: Vec<f32> = (0..d).map(|_| rng.uniform(0.25, 1.75)).collect();
             let mut cpu_out = vec![0.0f32; rows * d];
             for r in 0..rows {
                 rmsnorm_forward_f32(&xr[r * d..(r + 1) * d], &wr, eps, &mut cpu_out[r * d..(r + 1) * d]);
@@ -2513,7 +2513,7 @@ fn main() {
         // with the bit re-pin vs the CPU kernel.
         for &(d, rows) in &[(32usize, 4usize), (8usize, 3usize)] {
             let mut rng = SplitMix64::new(0xF0_u64 ^ (d as u64));
-            let draw = |rng: &mut SplitMix64| rng.uniform(-2.0, 4.0);
+            let draw = |rng: &mut SplitMix64| rng.uniform(-2.0, 6.0) as f64;
             let x: Vec<f64> = (0..rows * d).map(|_| draw(&mut rng)).collect();
             let w: Vec<f64> = (0..d).map(|_| draw(&mut rng)).collect();
             let dout: Vec<f64> = (0..rows * d).map(|_| draw(&mut rng)).collect();
@@ -2672,6 +2672,166 @@ fn main() {
         }
         let g11 = hash_outs(&r_outs);
         println!("G11 rmsnorm gpu-output fingerprint: 0x{g11:016x}");
+    }
+
+    // ---- rung 4 class 2: the bitexact attention forward — A1..A4 ------
+    // The row-softmax + P·V pipeline with exp swapped for the shared
+    // fixed-order polynomial — gated vs the COMPANION (the production
+    // op sequence with bitexact_exp), NOT vs the production kernel
+    // (whose libm exp differs by the recorded ~1.4e-5 seam — a model
+    // trained on the bitexact path is a NEW experiment identity; the
+    // owner's wiring decision, per the rung-4 spike). Production CPU
+    // paths untouched.
+    {
+        use dashi_kernels::attention::attention_head_forward;
+        use dashi_kernels::cutile_rung4::{
+            attention_head_forward_bitexact, CutileRung4,
+        };
+
+        let rung4 = CutileRung4::from_stream(stream.clone());
+        let mut a_outs: Vec<Vec<f32>> = Vec::new();
+        let mut a_ok = true;
+
+        // shapes: the class head (t=4, hd=32 — the grokking recipe),
+        // the smoke head (t=4, hd=8), degenerate (t=1), genericity
+        let a_shapes: [(usize, usize); 4] = [(4, 32), (4, 8), (1, 32), (7, 5)];
+        for &(t, d) in &a_shapes {
+            for draw in ["realistic", "stress"] {
+                let seed = 0xA77_u64
+                    ^ ((t as u64) << 20)
+                    ^ ((d as u64) << 8)
+                    ^ draw.as_bytes().len() as u64;
+                let mut rng = SplitMix64::new(seed);
+                let (qr, kr, vr) = if draw == "realistic" {
+                    // the real class: post-rmsnorm O(1) activations
+                    (
+                        (0..t * d).map(|_| rng.uniform(-2.0, 4.0)).collect::<Vec<f32>>(),
+                        (0..t * d).map(|_| rng.uniform(-2.0, 4.0)).collect::<Vec<f32>>(),
+                        (0..t * d).map(|_| rng.uniform(-2.0, 4.0)).collect::<Vec<f32>>(),
+                    )
+                } else {
+                    (
+                        (0..t * d).map(|_| rng.uniform(-40.0, 80.0)).collect::<Vec<f32>>(),
+                        (0..t * d).map(|_| rng.uniform(-40.0, 80.0)).collect::<Vec<f32>>(),
+                        (0..t * d).map(|_| rng.uniform(-40.0, 80.0)).collect::<Vec<f32>>(),
+                    )
+                };
+                let q_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(qr.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D attn q"),
+                );
+                let k_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(kr.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D attn k"),
+                );
+                let v_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(vr.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D attn v"),
+                );
+                let out_dev = Arc::new(api::zeros::<f32>(&[t * d]).sync_on(&stream).expect("alloc attn out"));
+
+                rung4
+                    .attention_forward_bitexact_into(&out_dev, &q_dev, &k_dev, &v_dev, t, d)
+                    .expect("attn 1");
+                let g1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H attn 1");
+                rung4
+                    .attention_forward_bitexact_into(&out_dev, &q_dev, &k_dev, &v_dev, t, d)
+                    .expect("attn 2");
+                let g2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H attn 2");
+
+                // the companion (the production op sequence, bitexact exp)
+                let mut cpu_out = vec![0.0f32; t * d];
+                let mut cpu_probs = vec![0.0f32; t * t];
+                attention_head_forward_bitexact(t, d, &qr, &kr, &vr, &mut cpu_out, &mut cpu_probs);
+
+                let (mm, maxd) = bit_compare(&g1, &cpu_out);
+                let (det, _) = bit_compare(&g1, &g2);
+                let ok = mm == 0 && det == 0;
+                println!(
+                    "A1+A2 attention-bitexact t={t} d={d} draw={draw}: bit_mismatches_vs_companion={mm} (max|d|={maxd:.1e}) det={det} {}",
+                    if ok { "PASS" } else { "FAIL" }
+                );
+                if !ok {
+                    a_ok = false;
+                    failures.push(format!("A1/A2 attention t={t} d={d} draw={draw}"));
+                }
+                a_outs.push(g1);
+
+                // A4 (recorded, not gated): the companion-vs-production
+                // seam at this shape — the exp construction's cost
+                if draw == "realistic" {
+                    let mut prod_out = vec![0.0f32; t * d];
+                    attention_head_forward(t, d, &qr, &kr, &vr, &mut prod_out);
+                    let mut max_rel = 0.0f64;
+                    let mut sum_abs = 0.0f64;
+                    for i in 0..t * d {
+                        let delta = (cpu_out[i] - prod_out[i]).abs() as f64;
+                        sum_abs += delta;
+                        let rel = delta / prod_out[i].abs().max(1e-9) as f64;
+                        if rel > max_rel {
+                            max_rel = rel;
+                        }
+                    }
+                    println!(
+                        "A4 attention seam vs production t={t} d={d}: mean|d|={:.3e} max_rel={:.3e} (the bitexact-exp construction's recorded cost)",
+                        sum_abs / (t * d) as f64,
+                        max_rel
+                    );
+                }
+            }
+        }
+
+        // A3: fault injection — one perturbed k element must trip
+        {
+            let (t, d) = (4usize, 32usize);
+            let mut rng = SplitMix64::new(0xA17_u64);
+            let qr: Vec<f32> = (0..t * d).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let kr: Vec<f32> = (0..t * d).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let vr: Vec<f32> = (0..t * d).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let mut cpu_out = vec![0.0f32; t * d];
+            let mut cpu_probs = vec![0.0f32; t * t];
+            attention_head_forward_bitexact(t, d, &qr, &kr, &vr, &mut cpu_out, &mut cpu_probs);
+            let mut kr_bad = kr.clone();
+            kr_bad[d + 3] += 1.0;
+            let q_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(qr))
+                    .sync_on(&stream)
+                    .expect("H2D fx q"),
+            );
+            let k_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(kr_bad))
+                    .sync_on(&stream)
+                    .expect("H2D fx k"),
+            );
+            let v_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(vr))
+                    .sync_on(&stream)
+                    .expect("H2D fx v"),
+            );
+            let out_dev = Arc::new(api::zeros::<f32>(&[t * d]).sync_on(&stream).expect("alloc fx"));
+            rung4
+                .attention_forward_bitexact_into(&out_dev, &q_dev, &k_dev, &v_dev, t, d)
+                .expect("attn fx");
+            let gpu = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fx");
+            let (mm, _) = bit_compare(&gpu, &cpu_out);
+            let trip = mm != 0;
+            println!("A3 attention fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+            if !trip {
+                a_ok = false;
+                failures.push("A3 attention fault injection".into());
+            }
+            a_outs.push(gpu);
+        }
+
+        println!("A attention verdict: {}", if a_ok { "PASS" } else { "FAIL" });
+        if !a_ok {
+            failures.push("A attention class".into());
+        }
+        let g12 = hash_outs(&a_outs);
+        println!("G12 attention gpu-output fingerprint: 0x{g12:016x}");
     }
 
     println!("== verdict: {} failure(s) ==", failures.len());
