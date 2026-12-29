@@ -2834,6 +2834,264 @@ fn main() {
         println!("G12 attention gpu-output fingerprint: 0x{g12:016x}");
     }
 
+    // ---- rung 4 class 3: the bitexact softmax-CE — CE1..CE5 ----------
+    // BOTH transcendentals swapped (exp = the shared polynomial, ln =
+    // the Newton-log on it), gated vs the COMPANION at ZERO delta; the
+    // CE4 arm records the seam vs the production loss (libm exp/ln).
+    {
+        use dashi_kernels::cutile_rung4::{
+            softmax_ce_backward_bitexact, softmax_ce_forward_bitexact, CutileRung4,
+        };
+        use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
+
+        let rung4 = CutileRung4::from_stream(stream.clone());
+        let mut ce_outs: Vec<Vec<f32>> = Vec::new();
+        let mut ce_ok = true;
+        let d_loss = 0.05f32;
+
+        // shapes: the class vocab (98 = p 97 + 1), the mod-13 smoke
+        // vocab (14), genericity (5)
+        let ce_shapes: [(usize, usize); 3] = [(98, 64), (14, 16), (5, 8)];
+        for &(v, rows) in &ce_shapes {
+            for draw in ["realistic", "stress"] {
+                let seed = 0xCECE_u64
+                    ^ ((v as u64) << 16)
+                    ^ ((rows as u64) << 4)
+                    ^ draw.as_bytes().len() as u64;
+                let mut rng = SplitMix64::new(seed);
+                let (spread, span) = if draw == "realistic" {
+                    (2.0f32, 4.0f32)
+                } else {
+                    (40.0f32, 80.0f32)
+                };
+                let logits: Vec<f32> =
+                    (0..rows * v).map(|_| rng.uniform(-spread, span)).collect::<Vec<f32>>();
+                let targets: Vec<usize> =
+                    (0..rows).map(|_| (rng.next_u64() % v as u64) as usize).collect();
+                let target_logits: Vec<f32> =
+                    (0..rows).map(|r| logits[r * v + targets[r]]).collect();
+                let delta: Vec<f32> = (0..rows * v)
+                    .map(|idx| {
+                        let (r, c) = (idx / v, idx % v);
+                        if c == targets[r] { 1.0 } else { 0.0 }
+                    })
+                    .collect();
+
+                let l_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(logits.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D ce logits"),
+                );
+                let tl_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(target_logits.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D ce tl"),
+                );
+                let d_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(delta.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D ce delta"),
+                );
+                let loss_dev = Arc::new(api::zeros::<f32>(&[rows]).sync_on(&stream).expect("alloc ce loss"));
+                let dl_dev = Arc::new(api::zeros::<f32>(&[rows * v]).sync_on(&stream).expect("alloc ce dl"));
+
+                rung4
+                    .softmax_ce_forward_bitexact_into(&loss_dev, &l_dev, &tl_dev, rows, v)
+                    .expect("ce fwd 1");
+                let gl1 = loss_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ce 1");
+                rung4
+                    .softmax_ce_backward_bitexact_into(&dl_dev, &l_dev, &d_dev, d_loss, rows, v)
+                    .expect("ce bwd 1");
+                let gd1 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ce d1");
+                rung4
+                    .softmax_ce_forward_bitexact_into(&loss_dev, &l_dev, &tl_dev, rows, v)
+                    .expect("ce fwd 2");
+                let gl2 = loss_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ce 2");
+                rung4
+                    .softmax_ce_backward_bitexact_into(&dl_dev, &l_dev, &d_dev, d_loss, rows, v)
+                    .expect("ce bwd 2");
+                let gd2 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ce d2");
+
+                // the companion, per row (the production call form)
+                let mut cpu_loss = vec![0.0f32; rows];
+                let mut cpu_d = vec![0.0f32; rows * v];
+                for r in 0..rows {
+                    softmax_ce_forward_bitexact(&logits[r * v..(r + 1) * v], targets[r], &mut cpu_loss[r]);
+                    softmax_ce_backward_bitexact(
+                        &logits[r * v..(r + 1) * v],
+                        targets[r],
+                        d_loss,
+                        &mut cpu_d[r * v..(r + 1) * v],
+                    );
+                }
+
+                let (lmm, lmax) = bit_compare(&gl1, &cpu_loss);
+                let (dmm, dmax) = bit_compare(&gd1, &cpu_d);
+                let (ldet, _) = bit_compare(&gl1, &gl2);
+                let (ddet, _) = bit_compare(&gd1, &gd2);
+                let ok = lmm == 0 && dmm == 0 && ldet == 0 && ddet == 0;
+                println!(
+                    "CE1+CE2 softmax-ce v={v} rows={rows} draw={draw}: loss mismatches={lmm} (max|d|={lmax:.1e}) d_logits mismatches={dmm} (max|d|={dmax:.1e}) det={ldet}/{ddet} {}",
+                    if ok { "PASS" } else { "FAIL" }
+                );
+                if !ok {
+                    ce_ok = false;
+                    failures.push(format!("CE1/CE2 softmax-ce v={v} rows={rows} draw={draw}"));
+                }
+                ce_outs.push(gl1);
+                ce_outs.push(gd1);
+
+                // CE4 (recorded, not gated): the companion-vs-production seam
+                if draw == "realistic" {
+                    let mut sum_dl = 0.0f64;
+                    let mut max_dl = 0.0f64;
+                    let mut sum_dd = 0.0f64;
+                    let mut max_dd = 0.0f64;
+                    for r in 0..rows {
+                        let mut prod_loss = 0.0f32;
+                        softmax_ce_forward(&logits[r * v..(r + 1) * v], targets[r] as u32, &mut prod_loss);
+                        sum_dl += (cpu_loss[r] - prod_loss).abs() as f64;
+                        max_dl = max_dl.max((cpu_loss[r] - prod_loss).abs() as f64);
+                        let mut prod_d = vec![0.0f32; v];
+                        softmax_ce_backward(&logits[r * v..(r + 1) * v], targets[r] as u32, d_loss, &mut prod_d);
+                        for c in 0..v {
+                            sum_dd += (cpu_d[r * v + c] - prod_d[c]).abs() as f64;
+                            max_dd = max_dd.max((cpu_d[r * v + c] - prod_d[c]).abs() as f64);
+                        }
+                    }
+                    println!(
+                        "CE4 softmax-ce seam vs production v={v}: loss mean|d|={:.3e} max|d|={:.3e}; d_logits mean|d|={:.3e} max|d|={:.3e} (the exp+ln constructions' recorded cost)",
+                        sum_dl / rows as f64,
+                        max_dl,
+                        sum_dd / (rows * v) as f64,
+                        max_dd
+                    );
+                }
+            }
+        }
+
+        // CE3: fault injection — one perturbed logit must trip
+        {
+            let (v, rows) = (14usize, 8usize);
+            let mut rng = SplitMix64::new(0xCEFA_u64);
+            let logits: Vec<f32> = (0..rows * v).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let targets: Vec<usize> = (0..rows).map(|_| (rng.next_u64() % v as u64) as usize).collect();
+            let target_logits: Vec<f32> = (0..rows).map(|r| logits[r * v + targets[r]]).collect();
+            let mut cpu_loss = vec![0.0f32; rows];
+            for r in 0..rows {
+                softmax_ce_forward_bitexact(&logits[r * v..(r + 1) * v], targets[r], &mut cpu_loss[r]);
+            }
+            let mut bad = logits.clone();
+            bad[v + 2] += 3.0;
+            let l_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(bad))
+                    .sync_on(&stream)
+                    .expect("H2D ce fx"),
+            );
+            let tl_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(target_logits))
+                    .sync_on(&stream)
+                    .expect("H2D ce fx tl"),
+            );
+            let loss_dev = Arc::new(api::zeros::<f32>(&[rows]).sync_on(&stream).expect("alloc fx"));
+            rung4
+                .softmax_ce_forward_bitexact_into(&loss_dev, &l_dev, &tl_dev, rows, v)
+                .expect("ce fx");
+            let gpu = loss_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fx");
+            let (mm, _) = bit_compare(&gpu, &cpu_loss);
+            let trip = mm != 0;
+            println!("CE3 softmax-ce fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+            if !trip {
+                ce_ok = false;
+                failures.push("CE3 softmax-ce fault injection".into());
+            }
+            ce_outs.push(gpu);
+        }
+
+        // CE5: FD — f64 central differences of J = d_loss·loss wrt
+        // l_i validate the backward formula; the companion's f32
+        // d_logits sit in the f32 band (the constructions' seam
+        // absorbed) — the loss proptest's two-tier structure.
+        for &(v, rows) in &[(5usize, 3usize)] {
+            let mut rng = SplitMix64::new(0xFDCE_u64 ^ v as u64);
+            let draw64 = |rng: &mut SplitMix64| rng.uniform(-2.0, 6.0) as f64;
+            let logits: Vec<f64> = (0..rows * v).map(|_| draw64(&mut rng)).collect();
+            let targets: Vec<usize> =
+                (0..rows).map(|_| (rng.next_u64() % v as u64) as usize).collect();
+            let d_loss64 = 1.0f64;
+            let j_fn = |l: &[f64], t: usize| -> f64 {
+                let m = l.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let s: f64 = l.iter().map(|&x| (x - m).exp()).sum();
+                d_loss64 * ((m - l[t]) + s.ln())
+            };
+            let h = 1e-6f64;
+            let mut band_ok = true;
+            let l32: Vec<f32> = logits.iter().map(|&x| x as f32).collect();
+            for r in 0..rows {
+                let mut d32 = vec![0.0f32; v];
+                softmax_ce_backward_bitexact(&l32[r * v..(r + 1) * v], targets[r], d_loss64 as f32, &mut d32);
+                for i in 0..v {
+                    let mut lp = logits.clone();
+                    let mut lm = logits.clone();
+                    lp[r * v + i] += h;
+                    lm[r * v + i] -= h;
+                    let fd = (j_fn(&lp, targets[r]) - j_fn(&lm, targets[r])) / (2.0 * h);
+                    if (fd - d32[i] as f64).abs() > 1e-3 * (1.0 + fd.abs()) {
+                        band_ok = false;
+                    }
+                }
+                ce_outs.push(d32.clone());
+            }
+            // the bit re-pin: the companion vs the GPU kernel on the
+            // same draws
+            let target_logits: Vec<f32> =
+                (0..rows).map(|r| l32[r * v + targets[r]]).collect();
+            let delta: Vec<f32> = (0..rows * v)
+                .map(|idx| {
+                    let (r, c) = (idx / v, idx % v);
+                    if c == targets[r] { 1.0 } else { 0.0 }
+                })
+                .collect();
+            let l_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(l32))
+                    .sync_on(&stream)
+                    .expect("H2D fd l"),
+            );
+            let d_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(delta))
+                    .sync_on(&stream)
+                    .expect("H2D fd d"),
+            );
+            let dl_dev = Arc::new(api::zeros::<f32>(&[rows * v]).sync_on(&stream).expect("alloc fd"));
+            rung4
+                .softmax_ce_backward_bitexact_into(&dl_dev, &l_dev, &d_dev, d_loss64 as f32, rows, v)
+                .expect("ce fd");
+            let gpu = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fd");
+            let mut cpu_d = vec![0.0f32; rows * v];
+            for r in 0..rows {
+                softmax_ce_backward_bitexact(&l32[r * v..(r + 1) * v], targets[r], d_loss64 as f32, &mut cpu_d[r * v..(r + 1) * v]);
+            }
+            let (mm, _) = bit_compare(&gpu, &cpu_d);
+            let ok = band_ok && mm == 0;
+            println!(
+                "CE5 softmax-ce-fd v={v} rows={rows}: f32_band={} bit_vs_companion={mm} {}",
+                if band_ok { "PASS" } else { "FAIL" },
+                if ok { "PASS" } else { "FAIL" }
+            );
+            if !ok {
+                ce_ok = false;
+                failures.push(format!("CE5 softmax-ce-fd v={v} rows={rows}"));
+            }
+        }
+
+        println!("CE softmax-ce verdict: {}", if ce_ok { "PASS" } else { "FAIL" });
+        if !ce_ok {
+            failures.push("CE softmax-ce class".into());
+        }
+        let g13 = hash_outs(&ce_outs);
+        println!("G13 softmax-ce gpu-output fingerprint: 0x{g13:016x}");
+    }
+
     println!("== verdict: {} failure(s) ==", failures.len());
     for f in &failures {
         println!("  FAIL: {f}");

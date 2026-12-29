@@ -32,6 +32,67 @@ use dashi_kernel_api::KernelError;
 pub mod kernels {
     use cutile::core::*;
 
+    /// The bitexact-exp construction as a MODULE-LOCAL helper (the
+    /// shared fixed-order formula of [`crate::cutile_ternary::bitexact_exp`]
+    /// — the same literals, the same op order, evaluated on a `[1]`
+    /// tile). Called from the CE kernels' exp sites (the s-sum, the
+    /// backward's p_i, and the Newton-log's four steps); if the cutile
+    /// compiler declines to trace a plain helper fn, the fallback is
+    /// inlining the construction at every call site (the E1-gated token
+    /// stream).
+    fn bitexact_exp_tile(x: Tile<f32, { [1] }>) -> Tile<f32, { [1] }> {
+        let neg87: Tile<f32, { [1] }> = broadcast_scalar(-87.0_f32, shape![1]);
+        let zero: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        let escale: Tile<f32, { [1] }> = broadcast_scalar(0.00390625_f32, shape![1]);
+        let r = x * escale;
+        let mut p = broadcast_scalar(0.000024801587_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.0001984127_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.0013888889_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.008333333_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.041666668_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.16666667_f32, shape![1]);
+        p = p * r + broadcast_scalar(0.5_f32, shape![1]);
+        p = p * r + broadcast_scalar(1.0_f32, shape![1]);
+        p = p * r + broadcast_scalar(1.0_f32, shape![1]);
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        select(lt_tile(x, neg87), zero, p)
+    }
+
+    /// The row-lane form of the shared exp construction — the identical
+    /// fixed-order formula, element-wise over a `[V]` tile (the lane
+    /// property: element-wise tile ops never reorder within a lane).
+    fn bitexact_exp_row<const V: i32>(x: Tile<f32, { [V] }>) -> Tile<f32, { [V] }> {
+        let neg87: Tile<f32, { [V] }> = broadcast_scalar(-87.0_f32, shape![V]);
+        let zero: Tile<f32, { [V] }> = broadcast_scalar(0.0_f32, shape![V]);
+        let escale: Tile<f32, { [V] }> = broadcast_scalar(0.00390625_f32, shape![V]);
+        let r = x * escale;
+        let mut p = broadcast_scalar(0.000024801587_f32, shape![V]);
+        p = p * r + broadcast_scalar(0.0001984127_f32, shape![V]);
+        p = p * r + broadcast_scalar(0.0013888889_f32, shape![V]);
+        p = p * r + broadcast_scalar(0.008333333_f32, shape![V]);
+        p = p * r + broadcast_scalar(0.041666668_f32, shape![V]);
+        p = p * r + broadcast_scalar(0.16666667_f32, shape![V]);
+        p = p * r + broadcast_scalar(0.5_f32, shape![V]);
+        p = p * r + broadcast_scalar(1.0_f32, shape![V]);
+        p = p * r + broadcast_scalar(1.0_f32, shape![V]);
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        select(lt_tile(x, neg87), zero, p)
+    }
+
     /// RMSNorm forward, one program per row: the CPU reference
     /// ([`crate::rmsnorm::rmsnorm_forward_f32`]) op sequence verbatim —
     /// the j-ascending `ms += x_j·x_j` chain, `ms / n`, `1 / √(ms+eps)`
@@ -166,13 +227,10 @@ pub mod kernels {
                 let ke: Tile<f32, { [1] }> = part_k.load([j * D + e]);
                 acc = acc + qe * ke;
             }
-            m = maxf(m, acc * scale_t);
+            m = maxf(m, acc * scale_t, nan::Disabled, ftz::Disabled);
         }
 
         // pass 2: exp + denom (the j-ascending sum)
-        let neg87: Tile<f32, { [1] }> = broadcast_scalar(-87.0_f32, shape![1]);
-        let zero: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-        let escale: Tile<f32, { [1] }> = broadcast_scalar(0.00390625_f32, shape![1]);
         let mut denom: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
         for j in 0i32..=i {
             let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
@@ -182,25 +240,7 @@ pub mod kernels {
                 acc = acc + qe * ke;
             }
             let x = acc * scale_t - m;
-            let r = x * escale;
-            let mut p = broadcast_scalar(0.000024801587_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.0001984127_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.0013888889_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.008333333_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.041666668_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.16666667_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.5_f32, shape![1]);
-            p = p * r + broadcast_scalar(1.0_f32, shape![1]);
-            p = p * r + broadcast_scalar(1.0_f32, shape![1]);
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            let e_j = select(lt_tile(x, neg87), zero, p);
+            let e_j = bitexact_exp_tile(x);
             denom = denom + e_j;
         }
 
@@ -217,31 +257,120 @@ pub mod kernels {
                 acc = acc + qe * ke;
             }
             let x = acc * scale_t - m;
-            let r = x * escale;
-            let mut p = broadcast_scalar(0.000024801587_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.0001984127_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.0013888889_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.008333333_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.041666668_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.16666667_f32, shape![1]);
-            p = p * r + broadcast_scalar(0.5_f32, shape![1]);
-            p = p * r + broadcast_scalar(1.0_f32, shape![1]);
-            p = p * r + broadcast_scalar(1.0_f32, shape![1]);
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            p = p * p;
-            let e_j = select(lt_tile(x, neg87), zero, p);
+            let e_j = bitexact_exp_tile(x);
             let p_j = divf(e_j, denom, rounding::NearestEven, ftz::Disabled);
             let vt: Tile<f32, { [D] }> = part_v.load([j]);
             let pb = p_j.broadcast(shape![D]);
             out_acc = out_acc + pb * vt;
         }
         out.store(out_acc);
+    }
+
+    /// The bit-exact softmax-CE FORWARD (dashi #4 rung 4 class 3): one
+    /// program per row, the production fixed op sequence with BOTH
+    /// transcendentals swapped — exp is the shared polynomial
+    /// ([`bitexact_exp_tile`]), ln(s) is the NEWTON-LOG construction
+    /// (the rung-4 spike's sketch): a degree-6 Chebyshev seed of ln on
+    /// s ∈ [1, 128] (the CE sum lives there — s ≥ 1 exactly, the max
+    /// term contributes exp(0) = 1; s ≤ n, each term ≤ 1) evaluated by
+    /// the T-recurrence summed n-ascending, then FOUR Newton steps
+    /// `x ← x + s·exp(−x) − 1` on the shared exp — a FIXED op
+    /// sequence, bit-exact by construction on both sides, accuracy
+    /// seam ≈ the exp construction's own (~1.4e-5, the CE4 gate
+    /// records it). `logits` is `[rows, V]` row-major; `target_logits`
+    /// is `[rows]` (the host-staged `logits[r·V + target_r]` — integer
+    /// indexing stays host-side, exact); `loss` is `[rows]`.
+    #[cutile::entry()]
+    pub fn softmax_ce_forward_bitexact<const V: i32>(
+        loss: &mut Tensor<f32, { [1] }>,
+        logits: &Tensor<f32, { [-1] }>,
+        target_logits: &Tensor<f32, { [-1] }>,
+    ) {
+        let i = program_id(0);
+        let part_l = logits.partition(shape![1]);
+        let part_lt = target_logits.partition(shape![1]);
+        let base = i * V;
+        // m = max(logits) — the ascending max chain
+        let ninf: Tile<f32, { [1] }> = broadcast_scalar(f32::NEG_INFINITY, shape![1]);
+        let mut m = ninf;
+        for j in 0i32..V {
+            let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
+            m = maxf(m, lj, nan::Disabled, ftz::Disabled);
+        }
+        // s = Σ exp(l_j − m), j-ascending
+        let mut s: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        for j in 0i32..V {
+            let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
+            s = s + bitexact_exp_tile(lj - m);
+        }
+        // ln(s): the Chebyshev seed (T-recurrence, n-ascending sum),
+        // then 4 Newton steps on the shared exp
+        let c64_5: Tile<f32, { [1] }> = broadcast_scalar(64.5_f32, shape![1]);
+        let c63_5: Tile<f32, { [1] }> = broadcast_scalar(63.5_f32, shape![1]);
+        let two: Tile<f32, { [1] }> = broadcast_scalar(2.0_f32, shape![1]);
+        let one: Tile<f32, { [1] }> = broadcast_scalar(1.0_f32, shape![1]);
+        let u = divf(s - c64_5, c63_5, rounding::NearestEven, ftz::Disabled);
+        let t0: Tile<f32, { [1] }> = broadcast_scalar(1.0_f32, shape![1]);
+        let t1 = u;
+        let t2 = two * u * t1 - t0;
+        let t3 = two * u * t2 - t1;
+        let t4 = two * u * t3 - t2;
+        let t5 = two * u * t4 - t3;
+        let t6 = two * u * t5 - t4;
+        let mut x: Tile<f32, { [1] }> = broadcast_scalar(3.6466057774_f32, shape![1]);
+        x = x + broadcast_scalar(1.6514270384_f32, shape![1]) * t1;
+        x = x + broadcast_scalar(-0.6753743890_f32, shape![1]) * t2;
+        x = x + broadcast_scalar(0.3612259626_f32, shape![1]) * t3;
+        x = x + broadcast_scalar(-0.2088488540_f32, shape![1]) * t4;
+        x = x + broadcast_scalar(0.1177437085_f32, shape![1]) * t5;
+        x = x + broadcast_scalar(-0.0535339114_f32, shape![1]) * t6;
+        for _ in 0i32..4 {
+            x = x + s * bitexact_exp_tile(negf(x)) - one;
+        }
+        // loss = (m − l_target) + ln(s)
+        let lt: Tile<f32, { [1] }> = part_lt.load([i]);
+        loss.store((m - lt) + x);
+    }
+
+    /// The bit-exact softmax-CE BACKWARD: one program per row, the
+    /// production backward's op sequence with exp swapped — recompute
+    /// `m`/`s` (the same chains as the forward), then
+    /// `d_logits[j] = d_loss·(p_j − δ_j)` with `p_j = exp(l_j − m)/s`
+    /// (nearest-even division), element-wise over the `[V]` row.
+    /// `delta` is `[rows, V]` (the host-staged one-hot target row —
+    /// integer indexing stays host-side); `d_logits` is `[rows, V]`.
+    #[cutile::entry()]
+    pub fn softmax_ce_backward_bitexact<const V: i32>(
+        d_logits: &mut Tensor<f32, { [V] }>,
+        logits: &Tensor<f32, { [-1] }>,
+        delta: &Tensor<f32, { [-1] }>,
+        d_loss: f32,
+    ) {
+        let i = program_id(0);
+        let part_l = logits.partition(shape![1]);
+        let base = i * V;
+        let ninf: Tile<f32, { [1] }> = broadcast_scalar(f32::NEG_INFINITY, shape![1]);
+        let mut m = ninf;
+        for j in 0i32..V {
+            let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
+            m = maxf(m, lj, nan::Disabled, ftz::Disabled);
+        }
+        let mut s: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        for j in 0i32..V {
+            let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
+            s = s + bitexact_exp_tile(lj - m);
+        }
+        let part_lr = logits.partition(shape![V]);
+        let part_d = delta.partition(shape![V]);
+        let l_row: Tile<f32, { [V] }> = part_lr.load([i]);
+        let d_row: Tile<f32, { [V] }> = part_d.load([i]);
+        let sb = s.broadcast(shape![V]);
+        let mb = m.broadcast(shape![V]);
+        let dl: Tile<f32, { [V] }> = broadcast_scalar(d_loss, shape![V]);
+        // p = exp(l − m)/s elementwise; d = d_loss·(p − δ)
+        let e_row = bitexact_exp_row(l_row - mb);
+        let p_row = divf(e_row, sb, rounding::NearestEven, ftz::Disabled);
+        d_logits.store(dl * (p_row - d_row));
     }
 }
 
@@ -392,6 +521,83 @@ impl CutileRung4 {
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
+
+    /// The bit-exact softmax-CE forward over `rows` rows of vocab `v`
+    /// (one program per row). Fails closed on shape mismatch or launch
+    /// error.
+    pub fn softmax_ce_forward_bitexact_into(
+        &self,
+        loss: &Tensor<f32>,
+        logits: &Arc<Tensor<f32>>,
+        target_logits: &Arc<Tensor<f32>>,
+        rows: usize,
+        v: usize,
+    ) -> Result<(), KernelError> {
+        if v == 0 || rows == 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if logits.size() < rows * v || target_logits.size() < rows || loss.size() < rows {
+            return Err(KernelError::Shape { expected: rows, got: loss.size() });
+        }
+        let stream = &self.stream;
+        let loss_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                loss.device_pointer().cu_deviceptr(),
+                loss.context().clone(),
+                vec![rows as i32],
+                vec![1],
+            )
+        };
+        kernels::softmax_ce_forward_bitexact(
+            loss_view.partition([1]),
+            Arc::clone(logits),
+            Arc::clone(target_logits),
+        )
+        .generics(vec![v.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The bit-exact softmax-CE backward over `rows` rows of vocab `v`
+    /// (one program per row; `delta` is the host-staged one-hot target
+    /// rows, `[rows, v]`). Fails closed on shape mismatch or launch
+    /// error.
+    pub fn softmax_ce_backward_bitexact_into(
+        &self,
+        d_logits: &Tensor<f32>,
+        logits: &Arc<Tensor<f32>>,
+        delta: &Arc<Tensor<f32>>,
+        d_loss: f32,
+        rows: usize,
+        v: usize,
+    ) -> Result<(), KernelError> {
+        if v == 0 || rows == 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if d_logits.size() < rows * v || logits.size() < rows * v || delta.size() < rows * v {
+            return Err(KernelError::Shape { expected: rows * v, got: d_logits.size() });
+        }
+        let stream = &self.stream;
+        let dl_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_logits.device_pointer().cu_deviceptr(),
+                d_logits.context().clone(),
+                vec![(rows * v) as i32],
+                vec![1],
+            )
+        };
+        kernels::softmax_ce_backward_bitexact(
+            dl_view.partition([v]),
+            Arc::clone(logits),
+            Arc::clone(delta),
+            d_loss,
+        )
+        .generics(vec![v.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
 }
 
 /// The bit-exact attention companion (dashi #4 rung 4 class 2, behind
@@ -455,5 +661,78 @@ pub fn attention_head_forward_bitexact(
                 out[i * d + e] += p * v[j * d + e];
             }
         }
+    }
+}
+
+/// The Newton-log construction (dashi #4 rung 4 class 3, behind
+/// `cutile`): the shared fixed-order sequence the CE kernel evaluates
+/// verbatim — a degree-6 Chebyshev seed of ln on s ∈ [1, 128] (the CE
+/// sum's exact range: s ≥ 1 because the max term contributes
+/// bitexact_exp(0) = 1; s ≤ n because every term ≤ 1) evaluated by the
+/// T-recurrence and summed n-ascending, then FOUR Newton steps
+/// `x ← x + s·bitexact_exp(−x) − 1`. Bit-exact by construction on both
+/// sides (the identical literal/op sequence); the accuracy seam is the
+/// exp construction's own (~1.4e-5 relative — the Newton fixed point
+/// inherits it), recorded by the CE4 gate.
+pub fn bitexact_ln(s: f32) -> f32 {
+    let u = (s - 64.5f32) / 63.5f32;
+    let t0 = 1.0f32;
+    let t1 = u;
+    let t2 = 2.0f32 * u * t1 - t0;
+    let t3 = 2.0f32 * u * t2 - t1;
+    let t4 = 2.0f32 * u * t3 - t2;
+    let t5 = 2.0f32 * u * t4 - t3;
+    let t6 = 2.0f32 * u * t5 - t4;
+    let mut x = 3.6466057774f32;
+    x = x + 1.6514270384f32 * t1;
+    x = x + -0.6753743890f32 * t2;
+    x = x + 0.3612259626f32 * t3;
+    x = x + -0.2088488540f32 * t4;
+    x = x + 0.1177437085f32 * t5;
+    x = x + -0.0535339114f32 * t6;
+    for _ in 0..4 {
+        x = x + s * crate::cutile_ternary::bitexact_exp(-x) - 1.0f32;
+    }
+    x
+}
+
+/// The bit-exact softmax-CE companion, forward (behind `cutile`): the
+/// PRODUCTION [`crate::loss::softmax_ce_forward`] op sequence verbatim
+/// with both transcendentals swapped (exp → bitexact_exp, ln →
+/// bitexact_ln). Production CPU paths untouched; the gate proves the
+/// GPU kernel ≡ this companion at ZERO delta.
+pub fn softmax_ce_forward_bitexact(logits: &[f32], target: usize, loss: &mut f32) {
+    assert!(!logits.is_empty(), "softmax_ce of empty logits");
+    assert!(target < logits.len(), "target {target} out of range {}", logits.len());
+    let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut s = 0.0f32;
+    for &l in logits {
+        s += crate::cutile_ternary::bitexact_exp(l - m);
+    }
+    *loss = (m - logits[target]) + bitexact_ln(s);
+}
+
+/// The bit-exact softmax-CE companion, backward: the production
+/// [`crate::loss::softmax_ce_backward`] op sequence verbatim with exp
+/// swapped — `d_logits[i] = d_loss·(p_i − (i == target))` with
+/// `p_i = bitexact_exp(l_i − m)/s`, both m and s recomputed through
+/// the same chains as the forward.
+pub fn softmax_ce_backward_bitexact(
+    logits: &[f32],
+    target: usize,
+    d_loss: f32,
+    d_logits: &mut [f32],
+) {
+    assert!(!logits.is_empty(), "softmax_ce of empty logits");
+    assert!(target < logits.len(), "target {target} out of range {}", logits.len());
+    assert_eq!(d_logits.len(), logits.len(), "d_logits: {} elements, expected {}", d_logits.len(), logits.len());
+    let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut s = 0.0f32;
+    for &l in logits {
+        s += crate::cutile_ternary::bitexact_exp(l - m);
+    }
+    for i in 0..logits.len() {
+        let p = crate::cutile_ternary::bitexact_exp(logits[i] - m) / s;
+        d_logits[i] = d_loss * (p - if i == target { 1.0 } else { 0.0 });
     }
 }
