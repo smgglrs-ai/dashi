@@ -3038,7 +3038,9 @@ fn main() {
                     let mut lm = logits.clone();
                     lp[r * v + i] += h;
                     lm[r * v + i] -= h;
-                    let fd = (j_fn(&lp, targets[r]) - j_fn(&lm, targets[r])) / (2.0 * h);
+                    let fd = (j_fn(&lp[r * v..(r + 1) * v], targets[r])
+                        - j_fn(&lm[r * v..(r + 1) * v], targets[r]))
+                        / (2.0 * h);
                     if (fd - d32[i] as f64).abs() > 1e-3 * (1.0 + fd.abs()) {
                         band_ok = false;
                     }
