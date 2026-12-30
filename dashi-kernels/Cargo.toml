@@ -29,6 +29,14 @@ proptest.workspace = true
 name = "ternary_gpu_probe"
 required-features = ["cutile"]
 
+[[example]]
+name = "siluglu_gpu_probe"
+required-features = ["cutile"]
+
+[[example]]
+name = "siluglu_wedge_probe"
+required-features = ["cutile"]
+
 [lints.rust]
 # cfg(kani) gates the staged harnesses (inert under cargo build/test);
 # registering it keeps the genuinely-unexpected cfg warnings live.
