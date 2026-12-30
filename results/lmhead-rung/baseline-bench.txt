@@ -1,0 +1,2 @@
+offload-bench: cpu per-sequence form: 290.903 ms/step (10 steps, d=128 f=512 b=64)
+offload-bench: gpu offloaded batch_step: 28.301 ms/step (200 steps, d=128 f=512 b=64, 256-token batch)
