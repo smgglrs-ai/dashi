@@ -2,9 +2,9 @@
 //! kernel class on the GB10 GPU — bit-identical to the production CPU
 //! path BY CONSTRUCTION. Default-off `cutile` feature; a child of
 //! [`crate::tiny`] so it reads the model's private manifest indices and
-//! shares the CPU kernels for the non-offloaded stages (rmsnorm,
-//! attention, SiLU-GLU, softmax-CE, embedding — the transcendental /
-//! HARD bit-exactness classes stay CPU, rung 4's question).
+//! shares the CPU kernels for the non-offloaded stages (attention
+//! backward, SiLU-GLU, the lm_head/embedding linears — the classes
+//! without a rung-4 GPU kernel).
 //!
 //! # What runs where
 //!
@@ -12,9 +12,12 @@
 //! tokens): the seven ternary projections per layer — forward
 //! accumulate, transpose adjoint, STE weight gradient — plus the absmean
 //! quantization run as the rung-2 GPU kernels (codes quantized ONCE per
-//! step: the 64× re-quantization kill); everything else runs the SAME
-//! CPU kernels the production per-sequence path calls, over the flat
-//! batch.
+//! step: the 64× re-quantization kill), and the rmsnorm family
+//! (forward + backward, every stage) as the rung-4 GPU kernels —
+//! bit-identical to the production CPU rmsnorm (G11: sqrt/divf at
+//! explicit NearestEven+no-FTZ = IEEE), so this class preserves the
+//! ON≡OFF invariant bit-for-bit. The remaining stages run the SAME CPU
+//! kernels the production per-sequence path calls, over the flat batch.
 //!
 //! # The bit-identity argument
 //!
@@ -64,6 +67,7 @@ use cuda_core::{Device, PinnedHostBuffer};
 use cutile::api;
 use cutile::tensor::Tensor;
 use cutile::prelude::DeviceOp;
+use dashi_kernels::cutile_rung4::CutileRung4;
 use dashi_kernels::cutile_ternary::{slot_view_f32, slot_view_i8, CutileTernary};
 use dashi_kernels::{
     attention::{attention_backward, attention_forward},
@@ -71,7 +75,6 @@ use dashi_kernels::{
     glu::{silu_glu_backward, silu_glu_forward},
     linear::{linear_backward, linear_forward},
     loss::{softmax_ce_backward, softmax_ce_forward},
-    rmsnorm::{rmsnorm_backward_f32, rmsnorm_forward_f32},
 };
 
 use super::{LayerIdx, TinyModel, EPS};
@@ -101,10 +104,17 @@ struct ProjSlot {
 pub struct GpuOffload {
     stream: Arc<cuda_core::Stream>,
     tern: CutileTernary,
+    rung4: CutileRung4,
     seqs: usize,
     tokens: usize,
     /// per layer, manifest-ordered [wq, wk, wv, wo, w_gate, w_up, w_down]
     proj: Vec<Vec<ProjSlot>>,
+    /// per-layer gain offsets into `gains_dev` — [attn_norm, ffn_norm,
+    /// attn_sub, ffn_sub]; the final norm's offset is `final_gain_off`.
+    /// The rmsnorm family's shared-gain rows, uploaded ONCE per step
+    /// (params are fixed within a step)
+    gain_off: Vec<[usize; 4]>,
+    final_gain_off: usize,
     latents_pin: PinnedHostBuffer<f32>,
     latents_dev: Arc<Tensor<f32>>,
     codes_dev: Arc<Tensor<i8>>,
@@ -112,34 +122,53 @@ pub struct GpuOffload {
     scales_pin: PinnedHostBuffer<f32>,
     dl_dev: Arc<Tensor<f32>>,
     dl_pin: PinnedHostBuffer<f32>,
+    gains_pin: PinnedHostBuffer<f32>,
+    gains_dev: Arc<Tensor<f32>>,
     // per-stage forward staging. The STE x-operands (normed1/n_o/
     // normed2/n_d) are PER-LAYER device buffers — the backward reads
     // every layer's activations, so a shared buffer would hold only the
     // LAST layer's data (found live by the det-gate's first-step
-    // localization test). The transient outputs (qkv/gu/wo_out/
-    // down_out) are single scratch buffers — consumed by host before
-    // the next stage.
-    normed1_pin: PinnedHostBuffer<f32>,
+    // localization test). The rmsnorm x-operands (x_in/attn_raw/
+    // x_attn/h) are per-layer device residents for the same reason; the
+    // transient outputs (qkv/gu/wo_out/down_out) are single scratch
+    // buffers — consumed by host before the next stage.
+    x_pin: PinnedHostBuffer<f32>,
+    x_in_dev: Vec<Arc<Tensor<f32>>>,
     normed1_dev: Vec<Arc<Tensor<f32>>>,
     qkv_dev: Arc<Tensor<f32>>,
     qkv_pin: PinnedHostBuffer<f32>,
-    n_o_pin: PinnedHostBuffer<f32>,
+    attn_raw_dev: Vec<Arc<Tensor<f32>>>,
     n_o_dev: Vec<Arc<Tensor<f32>>>,
     wo_out_dev: Arc<Tensor<f32>>,
     wo_out_pin: PinnedHostBuffer<f32>,
-    normed2_pin: PinnedHostBuffer<f32>,
+    x_attn_dev: Vec<Arc<Tensor<f32>>>,
     normed2_dev: Vec<Arc<Tensor<f32>>>,
     gu_dev: Arc<Tensor<f32>>,
     gu_pin: PinnedHostBuffer<f32>,
-    n_d_pin: PinnedHostBuffer<f32>,
+    h_pin: PinnedHostBuffer<f32>,
+    h_dev: Vec<Arc<Tensor<f32>>>,
     n_d_dev: Vec<Arc<Tensor<f32>>>,
     down_out_dev: Arc<Tensor<f32>>,
     down_out_pin: PinnedHostBuffer<f32>,
+    x_final_dev: Arc<Tensor<f32>>,
+    normed_f_dev: Arc<Tensor<f32>>,
+    normed_f_pin: PinnedHostBuffer<f32>,
+    // backward staging: the shared rmsnorm-backward row outputs (d_x,
+    // d_w — one site at a time; each site's D2H syncs before the next
+    // site's launch) and the staged per-row upstream grads (d_normed_f/
+    // d_normed2/d_normed1; the ffn_sub and attn_sub sites read their
+    // upstream grads straight off the transpose outputs, already
+    // device-side). Sized tokens·max(d,f) — the widest site.
+    dx_dev: Arc<Tensor<f32>>,
+    dw_dev: Arc<Tensor<f32>>,
+    dx_pin: PinnedHostBuffer<f32>,
+    dw_pin: PinnedHostBuffer<f32>,
+    dn_pin: PinnedHostBuffer<f32>,
+    dn_dev: Arc<Tensor<f32>>,
     // backward staging
     d_resid_pin: PinnedHostBuffer<f32>,
     d_resid_dev: Arc<Tensor<f32>>,
     d_nd_dev: Arc<Tensor<f32>>,
-    d_nd_pin: PinnedHostBuffer<f32>,
     dgu_dev: Arc<Tensor<f32>>,
     dgu_pin: PinnedHostBuffer<f32>,
     dgx_ux_dev: Arc<Tensor<f32>>,
@@ -147,7 +176,6 @@ pub struct GpuOffload {
     d_xattn_pin: PinnedHostBuffer<f32>,
     d_xattn_dev: Arc<Tensor<f32>>,
     d_no_dev: Arc<Tensor<f32>>,
-    d_no_pin: PinnedHostBuffer<f32>,
     dqv_dev: Arc<Tensor<f32>>,
     dqv_pin: PinnedHostBuffer<f32>,
     dqx_dev: Arc<Tensor<f32>>,
@@ -164,9 +192,12 @@ impl GpuOffload {
             return Err("gpu-offload requires the ternary model (--model tiny-ternary)".into());
         }
         let (d, f) = (c.d_model, c.d_ff);
-        if d % W != 0 || f % W != 0 || seqs == 0 || c.max_seq < SEQ {
+        // the rmsnorm kernels launch [d]/[f]-wide tiles — the DSL's
+        // power-of-two tile-dim constraint (every recorded config passes;
+        // anything else fails closed at construction, not at launch)
+        if d % W != 0 || f % W != 0 || !d.is_power_of_two() || !f.is_power_of_two() || seqs == 0 || c.max_seq < SEQ {
             return Err(format!(
-                "gpu-offload shape rejected: d={d} f={f} must divide W={W}, seqs={seqs} > 0, max_seq >= {SEQ}"
+                "gpu-offload shape rejected: d={d} f={f} must divide W={W} and be powers of two, seqs={seqs} > 0, max_seq >= {SEQ}"
             ));
         }
         let tokens = seqs * SEQ;
@@ -174,6 +205,22 @@ impl GpuOffload {
         let ctx = device.primary_context().map_err(|e| format!("primary ctx: {e}"))?;
         let stream = ctx.new_stream().map_err(|e| format!("stream: {e}"))?;
         let tern = CutileTernary::from_stream(stream.clone());
+        let rung4 = CutileRung4::from_stream(stream.clone());
+
+        // the rmsnorm gains table: per layer [attn_norm, ffn_norm,
+        // attn_sub, ffn_sub] then the final norm — one device buffer,
+        // one H2D per step
+        let gain_stride = 3 * d + f;
+        let mut gain_off = Vec::with_capacity(c.n_layers);
+        for l in 0..c.n_layers {
+            let li = &model.layers[l];
+            if li.attn_sub_norm.is_none() || li.ffn_sub_norm.is_none() {
+                return Err("gpu-offload: ternary model lacks the sub-norm gains".into());
+            }
+            gain_off.push([l * gain_stride, l * gain_stride + d, l * gain_stride + 2 * d, l * gain_stride + 3 * d]);
+        }
+        let final_gain_off = c.n_layers * gain_stride;
+        let gains_len = final_gain_off + d;
 
         // the projection slot table (per layer, manifest order)
         let shapes = [(d, d), (d, d), (d, d), (d, d), (f, d), (f, d), (d, f)];
@@ -212,9 +259,12 @@ impl GpuOffload {
         Ok(GpuOffload {
             stream: stream_field,
             tern,
+            rung4,
             seqs,
             tokens,
             proj,
+            gain_off,
+            final_gain_off,
             latents_pin: mk_pin(total_latent)?,
             latents_dev: mk_dev(total_latent)?,
             codes_dev,
@@ -222,26 +272,38 @@ impl GpuOffload {
             scales_pin: mk_pin(c.n_layers * 7)?,
             dl_dev: mk_dev(total_latent)?,
             dl_pin: mk_pin(total_latent)?,
-            normed1_pin: mk_pin(tokens * d)?,
+            gains_pin: mk_pin(gains_len)?,
+            gains_dev: mk_dev(gains_len)?,
+            x_pin: mk_pin(tokens * d)?,
+            x_in_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
             normed1_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
             qkv_dev: mk_dev(3 * tokens * d)?,
             qkv_pin: mk_pin(3 * tokens * d)?,
-            n_o_pin: mk_pin(tokens * d)?,
+            attn_raw_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
             n_o_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
             wo_out_dev: mk_dev(tokens * d)?,
             wo_out_pin: mk_pin(tokens * d)?,
-            normed2_pin: mk_pin(tokens * d)?,
+            x_attn_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
             normed2_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
             gu_dev: mk_dev(2 * tokens * f)?,
             gu_pin: mk_pin(2 * tokens * f)?,
-            n_d_pin: mk_pin(tokens * f)?,
+            h_pin: mk_pin(tokens * f)?,
+            h_dev: (0..c.n_layers).map(|_| mk_dev(tokens * f)).collect::<Result<Vec<_>, _>>()?,
             n_d_dev: (0..c.n_layers).map(|_| mk_dev(tokens * f)).collect::<Result<Vec<_>, _>>()?,
             down_out_dev: mk_dev(tokens * d)?,
             down_out_pin: mk_pin(tokens * d)?,
+            x_final_dev: mk_dev(tokens * d)?,
+            normed_f_dev: mk_dev(tokens * d)?,
+            normed_f_pin: mk_pin(tokens * d)?,
+            dx_dev: mk_dev(tokens * d.max(f))?,
+            dw_dev: mk_dev(tokens * d.max(f))?,
+            dx_pin: mk_pin(tokens * d.max(f))?,
+            dw_pin: mk_pin(tokens * d.max(f))?,
+            dn_pin: mk_pin(tokens * d.max(f))?,
+            dn_dev: mk_dev(tokens * d.max(f))?,
             d_resid_pin: mk_pin(tokens * d)?,
             d_resid_dev: mk_dev(tokens * d)?,
             d_nd_dev: mk_dev(tokens * f)?,
-            d_nd_pin: mk_pin(tokens * f)?,
             dgu_dev: mk_dev(2 * tokens * f)?,
             dgu_pin: mk_pin(2 * tokens * f)?,
             dgx_ux_dev: mk_dev(2 * tokens * d)?,
@@ -249,7 +311,6 @@ impl GpuOffload {
             d_xattn_pin: mk_pin(tokens * d)?,
             d_xattn_dev: mk_dev(tokens * d)?,
             d_no_dev: mk_dev(tokens * d)?,
-            d_no_pin: mk_pin(tokens * d)?,
             dqv_dev: mk_dev(3 * tokens * d)?,
             dqv_pin: mk_pin(3 * tokens * d)?,
             dqx_dev: mk_dev(3 * tokens * d)?,
@@ -259,6 +320,41 @@ impl GpuOffload {
 
     fn h2d(&self, dev: &Arc<Tensor<f32>>, pin: &PinnedHostBuffer<f32>) {
         h2d(&self.stream, dev, pin);
+    }
+
+
+    /// One rmsnorm forward launch: `out` rows × `width` over the
+    /// device-resident `x`, the gain at `gain_off` (the G11-gated
+    /// kernel — bit-identical to the production CPU rmsnorm).
+    fn rms_fwd(
+        &self,
+        out: &Arc<Tensor<f32>>,
+        x: &Arc<Tensor<f32>>,
+        gain_off: usize,
+        rows: usize,
+        width: usize,
+    ) {
+        let w = Arc::new(slot_view_f32(&self.gains_dev, gain_off, width));
+        self.rung4
+            .rmsnorm_forward_into(out, x, &w, rows, width, EPS)
+            .expect("offload rmsnorm fwd");
+    }
+
+    /// One rmsnorm backward launch into the shared row buffers
+    /// (`dx_dev`/`dw_dev`); the caller D2Hs and consumes them before the
+    /// next site's launch.
+    fn rms_bwd(
+        &self,
+        x: &Arc<Tensor<f32>>,
+        gain_off: usize,
+        d_out: &Arc<Tensor<f32>>,
+        rows: usize,
+        width: usize,
+    ) {
+        let w = Arc::new(slot_view_f32(&self.gains_dev, gain_off, width));
+        self.rung4
+            .rmsnorm_backward_into(&self.dx_dev, &self.dw_dev, x, &w, d_out, rows, width, EPS)
+            .expect("offload rmsnorm bwd");
     }
 
 
@@ -318,38 +414,47 @@ impl GpuOffload {
         d2h(&self.stream, &mut self.scales_pin, &self.scales_dev);
         let scales: Vec<f32> = self.scales_pin.as_slice().to_vec();
 
+        // the rmsnorm gains: fixed within the step, ONE upload for every
+        // stage's launch (the optimizer updates params between steps)
+        {
+            let g = self.gains_pin.as_mut_slice();
+            for l in 0..c.n_layers {
+                let li = &model.layers[l];
+                let base = self.gain_off[l][0];
+                g[base..base + d].copy_from_slice(model.params.view_at(li.attn_norm));
+                g[base + d..base + 2 * d].copy_from_slice(model.params.view_at(li.ffn_norm));
+                let i_asub = li.attn_sub_norm.expect("ternary model carries attn_sub_norm");
+                g[base + 2 * d..base + 3 * d].copy_from_slice(model.params.view_at(i_asub));
+                let i_fsub = li.ffn_sub_norm.expect("ternary model carries ffn_sub_norm");
+                g[base + 3 * d..base + 3 * d + f].copy_from_slice(model.params.view_at(i_fsub));
+            }
+            let fb = self.final_gain_off;
+            g[fb..fb + d].copy_from_slice(model.params.view_at(model.final_norm));
+            self.h2d(&self.gains_dev, &self.gains_pin);
+        }
+
         // ---- forward: stage-synchronized over the flat batch ----------
         let mut x = vec![0.0f32; tokens * d];
         embedding_forward(&tokens_flat, model.params.view_at(model.tok_emb), v, d, &mut x);
 
-        // host caches the backward needs (the STE x-operands stay device)
+        // host caches the backward needs (the STE x-operands and the
+        // rmsnorm x-operands stay device)
         struct HostLayer {
-            x_in: Vec<f32>,
             q: Vec<f32>,
             k: Vec<f32>,
             v_: Vec<f32>,
-            attn_raw: Vec<f32>,
-            x_attn: Vec<f32>,
             g: Vec<f32>,
             u: Vec<f32>,
-            h: Vec<f32>,
         }
         let mut host_layers: Vec<HostLayer> = Vec::with_capacity(c.n_layers);
 
         for l in 0..c.n_layers {
-            let li = &model.layers[l];
             let ps = &self.proj[l];
-            let w_attn_norm = model.params.view_at(li.attn_norm);
-            // normed1 (rows) → pinned → device (resident for the STE)
-            for ti in 0..tokens {
-                rmsnorm_forward_f32(
-                    &x[ti * d..(ti + 1) * d],
-                    w_attn_norm,
-                    EPS,
-                    &mut self.normed1_pin.as_mut_slice()[ti * d..(ti + 1) * d],
-                );
-            }
-            self.h2d(&self.normed1_dev[l], &self.normed1_pin);
+            // normed1: x → device (resident for the backward's attn_norm
+            // site) → ONE rmsnorm launch (resident for the STE)
+            self.x_pin.as_mut_slice().copy_from_slice(&x);
+            self.h2d(&self.x_in_dev[l], &self.x_pin);
+            self.rms_fwd(&self.normed1_dev[l], &self.x_in_dev[l], self.gain_off[l][0], tokens, d);
             // q/k/v: three launches into the qkv slots
             for j in 0..3 {
                 let p = &ps[j];
@@ -387,18 +492,12 @@ impl GpuOffload {
                 );
             }
 
-            // attn sub-norm → n_o → wo → residual (resident n_o for the STE)
-            let i_sub = li.attn_sub_norm.expect("ternary model carries attn_sub_norm");
-            let w_sub = model.params.view_at(i_sub);
-            for ti in 0..tokens {
-                rmsnorm_forward_f32(
-                    &attn_raw[ti * d..(ti + 1) * d],
-                    w_sub,
-                    EPS,
-                    &mut self.n_o_pin.as_mut_slice()[ti * d..(ti + 1) * d],
-                );
-            }
-            self.h2d(&self.n_o_dev[l], &self.n_o_pin);
+            // attn sub-norm → n_o → wo → residual (resident n_o for the
+            // STE; attn_raw device-resident for the backward's attn_sub
+            // site)
+            self.x_pin.as_mut_slice().copy_from_slice(&attn_raw);
+            self.h2d(&self.attn_raw_dev[l], &self.x_pin);
+            self.rms_fwd(&self.n_o_dev[l], &self.attn_raw_dev[l], self.gain_off[l][2], tokens, d);
             let p_wo = &ps[3];
             self.tern
                 .accumulate_batched_wide_into(
@@ -421,16 +520,10 @@ impl GpuOffload {
             }
 
             // normed2 → gate/up → silu-glu → sub-norm → down → residual
-            let w_ffn_norm = model.params.view_at(li.ffn_norm);
-            for ti in 0..tokens {
-                rmsnorm_forward_f32(
-                    &x_attn[ti * d..(ti + 1) * d],
-                    w_ffn_norm,
-                    EPS,
-                    &mut self.normed2_pin.as_mut_slice()[ti * d..(ti + 1) * d],
-                );
-            }
-            self.h2d(&self.normed2_dev[l], &self.normed2_pin);
+            // (x_attn device-resident for the backward's ffn_norm site)
+            self.x_pin.as_mut_slice().copy_from_slice(&x_attn);
+            self.h2d(&self.x_attn_dev[l], &self.x_pin);
+            self.rms_fwd(&self.normed2_dev[l], &self.x_attn_dev[l], self.gain_off[l][1], tokens, d);
             for j in 0..2 {
                 let p = &ps[4 + j];
                 let out_view = slot_view_f32(&self.gu_dev, j * tokens * f, tokens * f);
@@ -452,18 +545,11 @@ impl GpuOffload {
             let u = self.gu_pin.as_slice()[tokens * f..2 * tokens * f].to_vec();
             let mut h = vec![0.0f32; tokens * f];
             silu_glu_forward(&g, &u, &mut h);
-
-            let i_fsub = li.ffn_sub_norm.expect("ternary model carries ffn_sub_norm");
-            let w_fsub = model.params.view_at(i_fsub);
-            for ti in 0..tokens {
-                rmsnorm_forward_f32(
-                    &h[ti * f..(ti + 1) * f],
-                    w_fsub,
-                    EPS,
-                    &mut self.n_d_pin.as_mut_slice()[ti * f..(ti + 1) * f],
-                );
-            }
-            self.h2d(&self.n_d_dev[l], &self.n_d_pin);
+            // h → device (resident for the backward's ffn_sub site) → ONE
+            // rmsnorm launch into the n_d STE operand
+            self.h_pin.as_mut_slice().copy_from_slice(&h);
+            self.h2d(&self.h_dev[l], &self.h_pin);
+            self.rms_fwd(&self.n_d_dev[l], &self.h_dev[l], self.gain_off[l][3], tokens, f);
             let p_down = &ps[6];
             self.tern
                 .accumulate_batched_wide_into(
@@ -485,16 +571,17 @@ impl GpuOffload {
                 }
             }
 
-            host_layers.push(HostLayer { x_in: std::mem::take(&mut x), q, k, v_, attn_raw, x_attn, g, u, h });
+            host_layers.push(HostLayer { q, k, v_, g, u });
             x = x_out;
         }
 
-        // final norm + lm_head (flat, the production per-row forms)
-        let w_final = model.params.view_at(model.final_norm);
-        let mut normed_f = vec![0.0f32; tokens * d];
-        for ti in 0..tokens {
-            rmsnorm_forward_f32(&x[ti * d..(ti + 1) * d], w_final, EPS, &mut normed_f[ti * d..(ti + 1) * d]);
-        }
+        // final norm + lm_head (flat, the production per-row forms);
+        // x_final device-resident for the backward's final-norm site
+        self.x_pin.as_mut_slice().copy_from_slice(&x);
+        self.h2d(&self.x_final_dev, &self.x_pin);
+        self.rms_fwd(&self.normed_f_dev, &self.x_final_dev, self.final_gain_off, tokens, d);
+        d2h(&self.stream, &mut self.normed_f_pin, &self.normed_f_dev);
+        let normed_f = self.normed_f_pin.as_slice().to_vec();
         let w_lm = model.params.view_at(model.lm_head);
         let mut logits = vec![0.0f32; tokens * v];
         for ti in 0..tokens {
@@ -524,21 +611,21 @@ impl GpuOffload {
         let d_ce = d_loss / positions as f32;
 
         // head + embedding: per-sequence (the CPU-contributed ranges
-        // grouped exactly like the harness's per-seq grads buffers)
+        // grouped exactly like the harness's per-seq grads buffers).
+        // The lm_head chain runs as a pre-pass over the position rows
+        // (row values are row-independent; the per-seq lm accumulation
+        // keeps the harness's own (s, t) order), and the final RMSNorm
+        // backward runs as ONE launch over all token rows — the
+        // position-3 rows carry exactly-zero upstream grads and stay
+        // unread, the rows the production loop never visits.
         let mut d_resid = vec![0.0f32; tokens * d];
         {
             let mut d_logits_row = vec![0.0f32; v];
             let mut d_normed_f_row = vec![0.0f32; d];
-            let mut d_sub = vec![0.0f32; d];
             let mut d_w_lm = vec![0.0f32; v * d];
-            let mut d_w_norm = vec![0.0f32; d];
             let mut lm_scratch = vec![0.0f32; v * d];
-            let mut final_scratch = vec![0.0f32; d];
             for s in 0..self.seqs {
                 for e in lm_scratch.iter_mut() {
-                    *e = 0.0;
-                }
-                for e in final_scratch.iter_mut() {
                     *e = 0.0;
                 }
                 for t in 0..positions {
@@ -556,21 +643,34 @@ impl GpuOffload {
                     for e in 0..v * d {
                         lm_scratch[e] += d_w_lm[e];
                     }
-                    rmsnorm_backward_f32(
-                        &x[ti * d..(ti + 1) * d],
-                        w_final,
-                        EPS,
-                        &d_normed_f_row,
-                        &mut d_sub,
-                        &mut d_w_norm,
-                    );
-                    for e in 0..d {
-                        final_scratch[e] += d_w_norm[e];
-                    }
-                    d_resid[ti * d..(ti + 1) * d].copy_from_slice(&d_sub);
+                    self.dn_pin.as_mut_slice()[ti * d..(ti + 1) * d].copy_from_slice(&d_normed_f_row);
                 }
                 for e in 0..v * d {
                     grads[off_lm + e] += lm_scratch[e];
+                }
+            }
+            for s in 0..self.seqs {
+                let ti = s * seq + positions;
+                for e in 0..d {
+                    self.dn_pin.as_mut_slice()[ti * d + e] = 0.0;
+                }
+            }
+            self.h2d(&self.dn_dev, &self.dn_pin);
+            self.rms_bwd(&self.x_final_dev, self.final_gain_off, &self.dn_dev, tokens, d);
+            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
+            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            let mut final_scratch = vec![0.0f32; d];
+            for s in 0..self.seqs {
+                for e in final_scratch.iter_mut() {
+                    *e = 0.0;
+                }
+                for t in 0..positions {
+                    let ti = s * seq + t;
+                    for e in 0..d {
+                        final_scratch[e] += self.dw_pin.as_slice()[ti * d + e];
+                    }
+                    d_resid[ti * d..(ti + 1) * d]
+                        .copy_from_slice(&self.dx_pin.as_slice()[ti * d..(ti + 1) * d]);
                 }
                 for e in 0..d {
                     grads[off_final + e] += final_scratch[e];
@@ -584,12 +684,8 @@ impl GpuOffload {
             let hl = &host_layers[l];
             let li = &model.layers[l];
             let ps = &self.proj[l];
-            let w_ffn_norm = model.params.view_at(li.ffn_norm);
-            let w_attn_norm = model.params.view_at(li.attn_norm);
             let i_fsub = li.ffn_sub_norm.expect("ternary");
             let i_asub = li.attn_sub_norm.expect("ternary");
-            let w_fsub = model.params.view_at(i_fsub);
-            let w_asub = model.params.view_at(i_asub);
             let off_ffn_sub = model.params.entry(i_fsub).offset;
             let off_attn_sub = model.params.entry(i_asub).offset;
             let off_ffn_norm = model.params.entry(li.ffn_norm).offset;
@@ -624,29 +720,28 @@ impl GpuOffload {
                     W,
                 )
                 .expect("offload down ste");
-            d2h(&self.stream, &mut self.d_nd_pin, &self.d_nd_dev);
+            // ffn_sub backward: ONE launch (h device-resident from the
+            // forward, d_nd straight off the transpose output), then the
+            // per-seq accumulation loop reads the precomputed rows
+            self.rms_bwd(&self.h_dev[l], self.gain_off[l][3], &self.d_nd_dev, tokens, f);
+            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * f);
+            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * f);
 
             let mut d_h = vec![0.0f32; f];
             let mut d_g = vec![0.0f32; f];
             let mut d_u = vec![0.0f32; f];
             let mut fsub_scratch = vec![0.0f32; f];
-            let mut d_gain_sub = vec![0.0f32; f];
             for s in 0..self.seqs {
                 for e in fsub_scratch.iter_mut() {
                     *e = 0.0;
                 }
                 for t in 0..seq {
                     let ti = s * seq + t;
-                    rmsnorm_backward_f32(
-                        &hl.h[ti * f..(ti + 1) * f],
-                        w_fsub,
-                        EPS,
-                        &self.d_nd_pin.as_slice()[ti * f..(ti + 1) * f],
-                        &mut d_h,
-                        &mut d_gain_sub,
-                    );
                     for e in 0..f {
-                        fsub_scratch[e] += d_gain_sub[e];
+                        fsub_scratch[e] += self.dw_pin.as_slice()[ti * f + e];
+                    }
+                    for e in 0..f {
+                        d_h[e] = self.dx_pin.as_slice()[ti * f + e];
                     }
                     silu_glu_backward(
                         &hl.g[ti * f..(ti + 1) * f],
@@ -693,11 +788,25 @@ impl GpuOffload {
             }
             d2h(&self.stream, &mut self.dgx_ux_pin, &self.dgx_ux_dev);
 
-            // d_normed2 = dg_x + du_x (gate first — the fixed order),
-            // ffn_norm backward (gains grouped), residual into d_x_attn
-            let mut d_normed_row = vec![0.0f32; d];
-            let mut d_sub = vec![0.0f32; d];
-            let mut d_w_norm = vec![0.0f32; d];
+            // d_normed2 = dg_x + du_x (gate first — the fixed order) staged
+            // per row, ffn_norm backward as ONE launch over the
+            // device-resident x_attn, then the per-seq accumulation and
+            // residual loops (the harness's own order)
+            {
+                let dg = self.dgx_ux_pin.as_slice();
+                let dn = self.dn_pin.as_mut_slice();
+                for ti in 0..tokens {
+                    let dgx = &dg[ti * d..(ti + 1) * d];
+                    let dux = &dg[tokens * d + ti * d..tokens * d + (ti + 1) * d];
+                    for e in 0..d {
+                        dn[ti * d + e] = dgx[e] + dux[e];
+                    }
+                }
+            }
+            self.h2d(&self.dn_dev, &self.dn_pin);
+            self.rms_bwd(&self.x_attn_dev[l], self.gain_off[l][1], &self.dn_dev, tokens, d);
+            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
+            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
             let mut fnorm_scratch = vec![0.0f32; d];
             let mut d_x_attn = d_resid.clone();
             for s in 0..self.seqs {
@@ -706,24 +815,11 @@ impl GpuOffload {
                 }
                 for t in 0..seq {
                     let ti = s * seq + t;
-                    let dgx = &self.dgx_ux_pin.as_slice()[ti * d..(ti + 1) * d];
-                    let dux = &self.dgx_ux_pin.as_slice()[tokens * d + ti * d..tokens * d + (ti + 1) * d];
                     for e in 0..d {
-                        d_normed_row[e] = dgx[e] + dux[e];
-                    }
-                    rmsnorm_backward_f32(
-                        &hl.x_attn[ti * d..(ti + 1) * d],
-                        w_ffn_norm,
-                        EPS,
-                        &d_normed_row,
-                        &mut d_sub,
-                        &mut d_w_norm,
-                    );
-                    for e in 0..d {
-                        fnorm_scratch[e] += d_w_norm[e];
+                        fnorm_scratch[e] += self.dw_pin.as_slice()[ti * d + e];
                     }
                     for e in 0..d {
-                        d_x_attn[ti * d + e] = d_x_attn[ti * d + e] + d_sub[e];
+                        d_x_attn[ti * d + e] = d_x_attn[ti * d + e] + self.dx_pin.as_slice()[ti * d + e];
                     }
                 }
                 for e in 0..d {
@@ -761,10 +857,14 @@ impl GpuOffload {
                     W,
                 )
                 .expect("offload wo ste");
-            d2h(&self.stream, &mut self.d_no_pin, &self.d_no_dev);
+            // attn_sub backward: ONE launch (attn_raw device-resident from
+            // the forward, d_no straight off the transpose output); the
+            // d_attn_raw rows come back for the CPU attention backward
+            self.rms_bwd(&self.attn_raw_dev[l], self.gain_off[l][2], &self.d_no_dev, tokens, d);
+            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
+            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
 
             let mut d_attn_raw = vec![0.0f32; tokens * d];
-            let mut d_w_norm2 = vec![0.0f32; d];
             let mut asub_scratch = vec![0.0f32; d];
             for s in 0..self.seqs {
                 for e in asub_scratch.iter_mut() {
@@ -772,17 +872,11 @@ impl GpuOffload {
                 }
                 for t in 0..seq {
                     let ti = s * seq + t;
-                    rmsnorm_backward_f32(
-                        &hl.attn_raw[ti * d..(ti + 1) * d],
-                        w_asub,
-                        EPS,
-                        &self.d_no_pin.as_slice()[ti * d..(ti + 1) * d],
-                        &mut d_attn_raw[ti * d..(ti + 1) * d],
-                        &mut d_w_norm2,
-                    );
                     for e in 0..d {
-                        asub_scratch[e] += d_w_norm2[e];
+                        asub_scratch[e] += self.dw_pin.as_slice()[ti * d + e];
                     }
+                    d_attn_raw[ti * d..(ti + 1) * d]
+                        .copy_from_slice(&self.dx_pin.as_slice()[ti * d..(ti + 1) * d]);
                 }
                 for e in 0..d {
                     grads[off_attn_sub + e] += asub_scratch[e];
@@ -845,11 +939,26 @@ impl GpuOffload {
             }
             d2h(&self.stream, &mut self.dqx_pin, &self.dqx_dev);
 
-            // d_normed1 = (dq_x + dk_x) + dv_x (q/k/v order — fixed),
-            // attn_norm backward (gains grouped), residual into d_x_in
-            let mut d_normed1_row = vec![0.0f32; d];
-            let mut d_sub2 = vec![0.0f32; d];
-            let mut d_w_norm3 = vec![0.0f32; d];
+            // d_normed1 = (dq_x + dk_x) + dv_x (q/k/v order — fixed) staged
+            // per row, attn_norm backward as ONE launch over the
+            // device-resident x_in, then the per-seq accumulation and
+            // residual loops (the harness's own order)
+            {
+                let dq = self.dqx_pin.as_slice();
+                let dn = self.dn_pin.as_mut_slice();
+                for ti in 0..tokens {
+                    let dqx = &dq[ti * d..(ti + 1) * d];
+                    let dkx = &dq[tokens * d + ti * d..tokens * d + (ti + 1) * d];
+                    let dvx = &dq[2 * tokens * d + ti * d..2 * tokens * d + (ti + 1) * d];
+                    for e in 0..d {
+                        dn[ti * d + e] = (dqx[e] + dkx[e]) + dvx[e];
+                    }
+                }
+            }
+            self.h2d(&self.dn_dev, &self.dn_pin);
+            self.rms_bwd(&self.x_in_dev[l], self.gain_off[l][0], &self.dn_dev, tokens, d);
+            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
+            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
             let mut anorm_scratch = vec![0.0f32; d];
             let mut d_x_in = d_x_attn;
             for s in 0..self.seqs {
@@ -858,25 +967,11 @@ impl GpuOffload {
                 }
                 for t in 0..seq {
                     let ti = s * seq + t;
-                    let dqx = &self.dqx_pin.as_slice()[ti * d..(ti + 1) * d];
-                    let dkx = &self.dqx_pin.as_slice()[tokens * d + ti * d..tokens * d + (ti + 1) * d];
-                    let dvx = &self.dqx_pin.as_slice()[2 * tokens * d + ti * d..2 * tokens * d + (ti + 1) * d];
                     for e in 0..d {
-                        d_normed1_row[e] = (dqx[e] + dkx[e]) + dvx[e];
-                    }
-                    rmsnorm_backward_f32(
-                        &hl.x_in[ti * d..(ti + 1) * d],
-                        w_attn_norm,
-                        EPS,
-                        &d_normed1_row,
-                        &mut d_sub2,
-                        &mut d_w_norm3,
-                    );
-                    for e in 0..d {
-                        anorm_scratch[e] += d_w_norm3[e];
+                        anorm_scratch[e] += self.dw_pin.as_slice()[ti * d + e];
                     }
                     for e in 0..d {
-                        d_x_in[ti * d + e] = d_x_in[ti * d + e] + d_sub2[e];
+                        d_x_in[ti * d + e] = d_x_in[ti * d + e] + self.dx_pin.as_slice()[ti * d + e];
                     }
                 }
                 for e in 0..d {
@@ -953,6 +1048,27 @@ fn d2h(stream: &Arc<cuda_core::Stream>, pin: &mut PinnedHostBuffer<f32>, dev: &A
             pin.as_mut_ptr(),
             dev.device_pointer().cu_deviceptr(),
             pin.len(),
+            stream,
+        )
+    }
+    .expect("offload D2H");
+    stream.context().synchronize().expect("offload sync");
+}
+
+/// Length-aware device→pinned copy + sync — the shared rmsnorm row
+/// buffers are sized for the widest site; each site copies exactly its
+/// rows·width elements.
+fn d2h_len(
+    stream: &Arc<cuda_core::Stream>,
+    pin: &mut PinnedHostBuffer<f32>,
+    dev: &Arc<Tensor<f32>>,
+    len: usize,
+) {
+    unsafe {
+        cuda_core::memcpy_dtoh_async::<f32>(
+            pin.as_mut_ptr(),
+            dev.device_pointer().cu_deviceptr(),
+            len,
             stream,
         )
     }

@@ -96,9 +96,13 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     + pinned-staging batched crossings (scale-sync 0.12 →
                     0.006 ms, crossings 1.2 → 0.25 ms), the OFFLOAD SWITCH
                     (dashi-model tiny/gpu_offload.rs: the batched
-                    stage-synchronized forward/backward — the offloaded
-                    training step is BIT-IDENTICAL to the production CPU
-                    path, det-gated ON-vs-OFF at smoke AND the arm shape,
+                    stage-synchronized forward/backward — rmsnorm family
+                    fwd+bwd on the rung-4 GPU kernels, bit-identical to
+                    the production CPU rmsnorm so ON≡OFF is preserved
+                    bit-for-bit; the offloaded training step is
+                    BIT-IDENTICAL to the production CPU path, det-gated
+                    ON-vs-OFF at smoke AND the arm shape, with the
+                    standing checksums through the rmsnorm wiring,
                     293 → ~32 ms/step = 9.2× end-to-end) + the rung-4 POC
                     bitexact_exp (exp as a fixed-order f32 polynomial
                     shared verbatim by CPU and GPU — bit-exact at zero

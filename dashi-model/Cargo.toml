@@ -29,3 +29,7 @@ cuda-core = { path = "../../../NVLabs/cuda-oxide/cuda-core", optional = true }
 # cfg(kani) gates the staged harnesses (inert under cargo build/test);
 # registering it keeps the genuinely-unexpected cfg warnings live.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[[example]]
+name = "offload_bench"
+required-features = ["cutile"]
