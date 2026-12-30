@@ -1,0 +1,16 @@
+[2026-12-29 18:26:11] === bytegate driver org9 a772 start (pid 1193943, host gx10-a772.local, binary mtime 2026-12-29 18:25:50) ===
+[2026-12-29 18:26:11] stage 0: fingerprint gate PASS (0x4558c3d239152736)
+[2026-12-29 18:26:11] stage 1: precheck b128 starting (500 steps vs committed b128x parent rows)
+[2026-12-29 18:31:54] stage 1: PRECHECK-PASS (b128 parent rows bit-identical through step 500)
+[2026-12-29 18:31:54] stage 2: det-gate b128 (B=128, wd 0.1) starting
+[2026-12-29 18:39:22] stage 2: det-gate b128 PASS — all pre-burn gates green, THE RUN starting
+[2026-12-29 18:39:22] stage 3: b128x-t90 byte-gate run starting (0->46000)
+[2026-12-30 02:59:00] stage 3: run exited rc=0 (0 expected; 124 = deadline truncation, partials on disk)
+[2026-12-30 02:59:00] stage 4: GATE A PASS (rows 0..40000 + resume-40000 sha == the preserved point — the recorded t90 gate reproduced on the post-sweep tree)
+memorization step: 1250 (val_acc 0.4067 there)
+generalization step (val_acc >= 0.90): 41750
+final @ step 46000: train_loss=0.004301 train_acc=1.0000 val_loss=0.036830 val_acc=0.9940
+GROKKING SIGNATURE: NOT observed
+[2026-12-30 02:59:00] stage 5: GATE B PASS (186 data rows + resume-41000..46000 + chronology + manifest identity == the preserved record)
+[2026-12-30 02:59:00] STAGE bytegate-org9 COMPLETE
+[2026-12-30 02:59:00] === bytegate driver org9 COMPLETE (gates A+B PASS) ===

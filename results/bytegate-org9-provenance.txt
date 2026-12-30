@@ -1,0 +1,7 @@
+bytegate provenance 2026-12-30T02:59:00+01:00
+host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39
+binary sha256: 423005ed5158648874ce1e576cff502180b7f925025fb848307a32fb6aeef5df (a772 native build of dashi main @ 821263e, tp-ring v0.2.1)
+fingerprint: 0x4558c3d239152736 (gated at chain start)
+gate A: rows 0..40000 == grok-tern-b128x.csv + resume-40000 sha == f148f1eccbb6b27ba8f1c10b3e94aadbc858fef4b41313d03fa7035334ec71ca
+gate B: 186 data rows == grok-tern-b128x-t90.csv; resume-41000..46000 + chronology.dshl shas == the preserved store; manifest identity lines equal (full diff in manifest-full-diff.txt)
+BYTEGATE-ORG9-COMPLETE

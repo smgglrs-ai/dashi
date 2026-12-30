@@ -1,6 +1,54 @@
 # dashi status — current
 
-Last updated: 2026-12-29 (dashi #3 T_90 extensions round — **THE
+Last updated: 2026-12-30 (org #9 wave 3 — **THE DEPENDENCY VERSIONS
+SWEEP IS CLEAN: the collectives re-pin is BYTE-NEUTRAL, proven by the
+full-replay byte-gate at the recorded 8h19m class**. Census (cargo-deny
+0.21.0, org shared default @ v5): the default tree advisory-clean +
+license-clean; the debt was 32 versionless path-dep specs + the
+git-source allow. Landed on main: the tp-ring re-pin v0.2.0 -> v0.2.1
+(`91395b9` — the sweep's only src-level change; upstream fmt churn on
+dashi's consumed surface, but alltoall/uvwire carry src churn so the
+empirical gate is mandatory), the dep-spec versioning (`e6f5794`, 8
+wildcards + the unused dashi-exp workspace entry), the cargo-deny gate
+(`821263e`: in-tree deny.toml = shared default + the collectives
+allow-git with an EMPTY advisory-ignore list; a repo-local
+two-checkout CI job — the committed lock's serve-oracle path packages
+force the sibling tempura manifests at cargo-metadata time AND the
+action's container mounts only the workspace, so both repos check out
+nested; first green run 52573921041), the byte-gate driver
+(`ab3177f`), and the BYTE-GATE TIERING codified (`ee8df0a`, owner
+ruling 2026-12-29: round-class closes pay ring gates + det-gate + the
+RESUME-TAIL byte-gate — minutes-class; full replays are arc/merge-class,
+async with a watcher when they outlive a session; the tier follows the
+change class, never caution-by-default). Lock note: the serve-oracle
+arm carries a tp-ring v0.2.0 copy until tempura's own deferred org #9
+round re-pins — the DEFAULT tree is single-source at v0.2.1 and the
+split self-heals when it does. Per-commit battery: 242/0 workspace
+(kernels 65/65, dashi-train ring gates bit-exact vs ring_reference
+through v0.2.1), serve-oracle arm check clean. **THE BYTE-GATE
+(gx10-a772, the recorded t90 procedure + the full-record close)**:
+fresh 0->46000 at the recorded b128x-t90 config (B=128, wd 0.1, lr
+1e-3, frac 0.4, tiny-ternary, eval 250 / ckpt 500 / resume 1000),
+NATIVE a772 build (rustc 1.100.1 == the recorded binary's toolchain;
+the 500-step precheck proves build-trust on the committed parent rows
+before the burn), X925-pinned single-threaded under systemd-run
+Nice=15 MemoryMax=4G SwapMax=0, **rc=0 in 8h19m38s**: fingerprint gate
+PASS (0x4558c3d239152736), precheck PASS, det-gate PASS (448s class),
+**GATE A PASS** (rows 0..40000 == the committed grok-tern-b128x.csv +
+the regenerated resume-40000 sha == the preserved anchor f148f1ec…),
+**GATE B PASS** (all 186 data rows == the committed
+grok-tern-b128x-t90.csv + resume-41000..46000 + chronology.dshl shas
+== the preserved store + the manifest byte-identical, diff empty);
+T_90(B=128) = 41,750 and the final val 0.994 / CE 0.0368 reproduce
+BIT-IDENTICALLY — **the dep sweep changed nothing observable, and the
+full replay served as BOTH the round close and the arc-class sweep**
+(double-duty, owner-blessed — the run was already in flight when the
+tiering landed; going forward the resume-tail gate is the round-class
+standard). The resume-40000 point is now preserved AS A FILE:
+results/checkpoints-b128x-t90/ completes to 40000..46000 every 1k +
+the sidecar. Receipts: bytegate-driver-org9.log + precheck/detgate/
+provenance + the empty manifest diff; node drained after
+hash-verified collection.) Before this: dashi #3 T_90 extensions round — **THE
 U-LAW'S T_90(B) CURVE IS COMPLETE, MEASURED AT ALL THREE POINTS:
 40,250 — 15,000 — 41,750**. The extensions round's own recorded
 follow-ups — the 90% pins for b32 (~40-41k) and b128 (~42k) from the
