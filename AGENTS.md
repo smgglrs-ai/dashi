@@ -107,7 +107,30 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     bit-identically, so NO new anchor), the offloaded
                     step 28.3 → 22.2 ms/step (13.1× vs the CPU form);
                     fingerprint G15, gated at zero delta, cross-host
-                    identical; cutile_ternary.rs
+                    identical; + the silu-glu family (2026-12-30, the
+                    silu-glu rung): the W-lane ELEMENTWISE forward +
+                    backward kernels — TRANSCENDENTAL class (the
+                    attention/CE pattern: sigmoid contains exp, and a
+                    bit-exact GPU form vs LIBM is impossible per the
+                    rung-4 spike), so the CPU COMPANIONS
+                    (silu_glu_forward/backward_bitexact — glu.rs's op
+                    sequence verbatim, the ONE exp site swapped to the
+                    shared bitexact_exp) are the gate's reference and
+                    the tiny-ternary seam's own computation under
+                    cfg(cutile) (glu_fwd/glu_bwd, the attn_fwd rule;
+                    f32/feature-off/MLGRU keep libm verbatim) — the
+                    seam set extends {attention, CE} ->
+                    {attention, CE, silu-glu}, a NEW identity
+                    (checksums 0x490866d13f1afa5b smoke /
+                    0x5c76e1720e7e1cd8 arm, cpu==gpu both GB10s; the
+                    gen-2 anchor results/checkpoints-siluglu-tip/),
+                    the offloaded step 22.2 → 19.3 ms/step (15.0×);
+                    fingerprint G16, the GL battery its OWN process
+                    (siluglu_gpu_probe — the a772 platform finding:
+                    the ~2k-launch battery wedges libcuda's sync path
+                    deterministically at this section's pattern, the
+                    same arms pass standalone; siluglu_wedge_probe is
+                    the committed diagnostic); cutile_ternary.rs
                     (feat/gpu-kernels, dashi #4 rungs 1-2, DEFAULT-OFF
                     `cutile` feature): the batched ternary kernel family
                     on the GB10s' sm_121 GPU through the org's cuda-oxide
@@ -742,15 +765,17 @@ constructions (rmsnorm is bit-identity-neutral), so a cutile-built
 tiny-ternary run is a NEW experiment identity vs the libm-trained
 standing records, and the standing records replay byte-identically
 ONLY on feature-off builds. Cross-identity byte-comparisons are
-meaningless by declaration; the wired-tip identity's own preserved
-anchor (results/checkpoints-wired-tip/, the resume-1000 point + the
-continuation family + the sidecar, shas in
-results/wired-tip-anchor-shas.txt) is the byte-gate base for future
+meaningless by declaration; the GEN-2 identity (since the silu-glu
+rung, 2026-12-30) extends the seam set to {attention, CE, silu-glu} —
+its own preserved anchor (results/checkpoints-siluglu-tip/, shas in
+results/siluglu-tip-anchor-shas.txt) is the byte-gate base for future
 rounds' resume-tail replays — run on the GB10 class with a cutile
-build. The bit-identity contract spans the offload arms within one
-identity: the offloaded run is bit-identical to the same-identity CPU
-run (det-gate ON≡OFF at smoke AND the arm shape; the wired-tip
-checksums 0xdc577892573440ad / 0x0e4373082fba4423).
+build; the wired-tip anchor (gen-1, {attention, CE}) stays preserved
+as a record but no longer replays under the current build. The
+bit-identity contract spans the offload arms within one identity:
+the offloaded run is bit-identical to the same-identity CPU run
+(det-gate ON≡OFF at smoke AND the arm shape; the gen-2 checksums
+0x490866d13f1afa5b smoke / 0x5c76e1720e7e1cd8 arm).
 
 The GB10 target: aarch64 + CUDA 13.5, sm_121. The cutile JIT path is
 PROVEN on sm_121 (2026-12-22 probe: cold-cache compile+launch PASS;

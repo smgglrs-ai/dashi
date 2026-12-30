@@ -1,0 +1,103 @@
+    Finished `release` profile [optimized] target(s) in 0.08s
+     Running unittests src/lib.rs (target/release/build/dashi-exp/265f89c4344e5028/out/dashi_exp-265f89c4344e5028)
+
+running 70 tests
+test branch::tests::delta_reports_changed_fields_and_excludes_steps ... ok
+test branch::tests::model_kind_reads_the_optional_field ... ok
+test curv::tests::parse_rejects_garbage_and_orders ... ok
+test fourier::tests::ablation_hand_check_on_pure_frequencies ... ok
+test curv::tests::curvature_finds_the_peak_and_slopes ... ok
+test curv::tests::aligned_join_matches_on_relative_steps ... ok
+test fourier::tests::ablated_reconstruction_is_the_projection_complement ... ok
+test fourier::tests::dft_dc_bin_is_the_sum ... ok
+test fourier::tests::control_bin_is_deterministic_mid_power_and_excluded ... ok
+test fourier::tests::ablation_zeroed_bin_equals_keep_set_exclusion_bitwise ... ok
+test fourier::tests::full_reconstruction_round_trips_within_f32_tolerance ... ok
+test fourier::tests::dft_pure_frequency_lands_in_one_bin_pair ... ok
+test fourier::tests::best_k_exclusion_skips_the_target_and_keeps_k ... ok
+test gguf_export::tests::export_refuses_the_f32_model ... ok
+test fourier::tests::restricted_ce_and_argmax_match_reference_semantics ... ok
+test fourier::tests::parseval_identity_holds_in_f32 ... ok
+test gguf_export::tests::f16_conversion_vectors ... ok
+test gguf_export::tests::tq2_0_packer_matches_the_stride_geometry ... ok
+test grokking::tests::analyze_detects_the_signature_and_its_absence ... ok
+test grokking::tests::batches_are_train_only_deterministic_and_step_pure ... ok
+test gguf_export::tests::gguf_layout_round_trips_through_a_minimal_reader ... ok
+test gguf_export::tests::tq2_0_row_grain_at_the_d256_arm_shape ... ok
+test grokking::tests::constant_lr_small_task_loss_bits_are_pinned ... ok
+test grokking::tests::default_schedule_one_line_is_unchanged_and_scheduled_arms_record_theirs ... ok
+test grokking::tests::default_model_one_line_has_no_model_field ... ok
+test grokking::tests::csv_parse_roundtrips_and_rejects_garbage ... ok
+test grokking::tests::encoding_roundtrip ... ok
+test grokking::tests::eval_at_init_is_chance_level ... ok
+test grokking::tests::large_batch_is_pure_and_prefixed_by_the_default_batch ... ok
+test branch::tests::provenance_load_cites_a_real_parent_run ... ok
+test fourier::tests::ablation_plan_runs_and_is_bit_deterministic ... ok
+test fourier::tests::full_plan_runs_and_is_bit_deterministic ... ok
+test branch::tests::provenance_load_accepts_a_tiny_ternary_parent ... ok
+test grokking::tests::split_membership_is_a_pure_function_of_pair_and_seed ... ok
+test grokking::tests::split_partitions_all_pairs_disjoint_and_complete ... ok
+test grokking::tests::subsample_is_deterministic_and_within_bounds ... ok
+test grokking::tests::loss_scale_is_inverse_batch_size ... ok
+test grokking::tests::provenance_line_carries_host_glibc_and_rustc ... ok
+test grokking::tests::run_learns_small_task_and_is_bit_deterministic ... ok
+test grokking::tests::tiny_ternary_learns_small_task_and_is_bit_deterministic ... ok
+test inspect::tests::carry_partition_matches_the_classifier ... ok
+test inspect::tests::crossing_finder_brackets_intervals ... ok
+test grokking::tests::run_writes_the_v2_store_and_it_roundtrips ... ok
+test grokking::tests::tiny_ternary_trajectory_differs_from_f32 ... ok
+test grokking::tests::scheduled_run_is_bit_deterministic_and_differs_from_constant ... ok
+test inspect::tests::probes_are_pure_val_only_disjoint_and_correctly_classified ... ok
+test inspect::tests::stream_checkpoint_roundtrip_rejects_corruption ... ok
+test grokking::tests::tinymlm_learns_small_task_and_is_bit_deterministic ... ok
+test inspect::tests::stream_loader_dispatches_v2_and_bin_streams ... ok
+test svd::tests::cum_shares_and_eff_rank_edge_cases ... ok
+test svd::tests::direction_fourier_shares_detect_a_known_frequency ... ok
+test svd::tests::grok_tern_plan_pins_the_ternary_window ... ok
+test svd::tests::jacobi_matches_analytic_2x2 ... ok
+test svd::tests::jacobi_recovers_known_rank ... ok
+test svd::tests::jacobi_top_sigma_matches_power_iteration ... ok
+test grokking::tests::v2_capture_leaves_the_csv_and_trajectory_bits_untouched ... ok
+test svd::tests::transpose_gram_eigenvalues_agree_on_both_sides ... ok
+test wnorm::tests::real_streams_load_and_stats_hold ... ok
+test wnorm::tests::step_spec_parses_ranges_and_lists ... ok
+test wnorm::tests::tensor_stats_pin_the_ternarize_doc_vector ... ok
+test grokking::tests::in_process_resume_is_bit_identical_to_uninterrupted ... ok
+test inspect::tests::full_plan_runs_and_is_bit_deterministic ... ok
+test grokking::tests::branch_diverges_from_the_parent_and_cites_it ... ok
+test svd::tests::svd_plan_runs_and_is_bit_deterministic ... ok
+test fourier::tests::analyze_checkpoint_is_well_formed ... ok
+test wnorm::tests::wnorm_runs_on_both_model_paths_and_is_bit_deterministic ... ok
+test fourier::tests::aligned_wave_offset_histogram_matches_the_inspection_harness ... ok
+test inspect::tests::probe_draw_survives_a_tiny_prime ... ok
+test inspect::tests::offset_histogram_and_top_offsets_are_well_formed ... ok
+test inspect::tests::sum_profile_is_complete_and_deterministic ... ok
+
+test result: ok. 70 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+     Running unittests src/main.rs (target/release/build/dashi-exp/233f176ffbc63961/out/dashi_exp-233f176ffbc63961)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/branch_demo.rs (target/release/build/dashi-exp/ab3bec106e853e86/out/branch_demo-ab3bec106e853e86)
+
+running 1 test
+test branch_demo_the_first_step_n_branch_experiment ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/fossil_load.rs (target/release/build/dashi-exp/56670b9abe521b48/out/fossil_load-56670b9abe521b48)
+
+running 1 test
+test the_recorded_bin_fossil_stream_still_loads ... ignored, reads the main checkout's git-ignored fossil stream; set DASHI_FOSSIL_DIR
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dashi_exp
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

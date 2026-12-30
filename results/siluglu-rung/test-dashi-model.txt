@@ -1,0 +1,98 @@
+    Finished `release` profile [optimized] target(s) in 0.09s
+     Running unittests src/lib.rs (target/release/build/dashi-model/baf53ea00a74f985/out/dashi_model-baf53ea00a74f985)
+
+running 69 tests
+test checkpoint::tests::schedule_decides_save_points_and_layout ... ok
+test checkpoint::tests::sidecar_log_append_read_count_and_truncate ... ok
+test checkpoint::tests::v2_body_decodes_to_the_f32_path ... ok
+test checkpoint::tests::v1_fixture_decodes_unchanged ... ok
+test chronology::tests::chronology_records_in_step_order ... ok
+test checkpoint::tests::v3_ternary_config_roundtrips ... ok
+test checkpoint::tests::truncated_and_corrupt_files_error_not_panic ... ok
+test param_store::tests::init_deterministic_same_seed_bit_identical ... ok
+test param_store::tests::duplicate_names_panic ... ok
+test param_store::tests::init_draw_order_is_manifest_then_storage ... ok
+test param_store::tests::manifest_is_contiguous_and_ordered ... ok
+test checkpoint::tests::v2_roundtrip_is_bit_exact_model_only_and_resume_grade ... ok
+test checkpoint::tests::load_resume_rebuilds_model_and_state_and_rejects_bad_files ... ok
+test param_store::tests::init_respects_scale_bounds ... ok
+test param_store::tests::unknown_name_panics ... ok
+test param_store::tests::view_view_mut_roundtrip ... ok
+test tiny::tests::attention_probs_rows_are_causal_and_sum_to_one ... ok
+test tiny::tests::config_validation_panics ... ok
+test tiny::tests::backward_gradient_magnitudes_nonzero_across_block_types ... ok
+test tiny::tests::capture_entry_matches_loss_and_backward_bit_exactly ... ok
+test tiny::tests::forward_probe_logits_bit_identical_to_forward ... ok
+test tiny::tests::forward_shape_and_finiteness ... ok
+test tiny::tests::forward_and_backward_deterministic ... ok
+test tiny::tests::from_params_rebuilds_the_model_bit_exactly ... ok
+test tiny::tests::loss_near_ln_vocab_at_init ... ok
+test tiny::tests::loss_per_position_matches_the_forward_logits_row_by_row ... ok
+test tiny::tests::probe_residual_chain_is_consistent ... ok
+test tiny::tests::loss_per_position_shape_and_agreement_with_loss ... ok
+test tiny::tests::ternary_backward_gradient_magnitudes_nonzero_across_param_types ... ok
+test tiny::tests::ternary_capture_entry_matches_loss_and_backward_bit_exactly ... ok
+test tiny::tests::end_to_end_gradient_check_f32_central_fd ... ok
+test tiny::tests::ternary_from_params_rebuilds_the_model_bit_exactly ... ok
+test tiny::tests::ternary_forward_finite_and_backward_deterministic ... ok
+test tiny::tests::ternary_manifest_and_param_count ... ok
+test tiny::tests::ternary_loss_and_backward_bit_stable_across_calls ... ok
+test tiny::tests::ternary_end_to_end_gradient_check_f32_central_fd_non_latent ... ok
+test tinymlm::tests::backward_gradient_magnitudes_nonzero_across_param_types ... ok
+test tinymlm::tests::config_validation_panics ... ok
+test manifest::tests::host_facts_are_gathered_once_and_stable ... ok
+test manifest::tests::resume_segment_manifest_roundtrips ... ok
+test manifest::tests::text_roundtrip_is_exact ... ok
+test manifest::tests::host_class_check_gates_on_fingerprint ... ok
+test manifest::tests::corrupt_manifests_fail_closed ... ok
+test manifest::tests::save_atomic_writes_loadable_files_and_leaves_no_tmp ... ok
+test tinymlm::tests::forward_shape_and_finiteness ... ok
+test tinymlm::tests::loss_near_ln_vocab_at_init ... ok
+test tinymlm::tests::from_params_rebuilds_the_model_bit_exactly ... ok
+test tinymlm::tests::loss_and_backward_bit_stable_across_calls ... ok
+test tinymlm::tests::forward_and_backward_deterministic ... ok
+test tinymlm::tests::end_to_end_gradient_check_f32_central_fd_non_ternary ... ok
+test train::tests::capture_rejects_bad_configuration_with_errors_not_panics ... ok
+test train::tests::captured_checkpoints_reference_the_sidecar_range ... ok
+test train::tests::resume_rejects_a_log_shorter_than_the_resume_point ... ok
+test tiny::tests::ternary_training_smoke_loss_drops ... ok
+test train::tests::schedule_line_roundtrips_all_kinds ... ok
+test tiny::tests::ternary_training_bit_deterministic_every_step ... ok
+test train::tests::train_step_matches_direct_adamw ... ok
+test train::tests::in_process_resume_is_bit_identical_to_uninterrupted ... ok
+test tinymlm::tests::training_bit_deterministic_every_step ... ok
+test train::tests::in_process_scheduled_resume_is_bit_identical_to_uninterrupted ... ok
+test tinymlm::tests::training_smoke_loss_drops ... ok
+test train::tests::resume_truncates_a_crashed_tail_bit_identically ... ok
+test train::tests::constant_lr_smoke_loss_bits_are_pinned ... ok
+test train::tests::scheduled_capture_differs_from_constant_and_records_the_schedule ... ok
+test train::tests::train_with_capture_two_runs_bit_identical_chronology_and_files ... ok
+test train::tests::training_smoke_loss_drops_below_sixty_percent ... ok
+test train::tests::full_training_bit_deterministic_every_step ... ok
+test train::tests::train_with_capture_matches_plain_train_bit_for_bit ... ok
+test tiny::gpu_offload::tests::offload_matches_production_first_step ... ok
+
+test result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.10s
+
+     Running unittests src/bin/resume-child.rs (target/release/build/dashi-model/9bd79888a50f3b7f/out/resume_child-9bd79888a50f3b7f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/resume_gate.rs (target/release/build/dashi-model/a089ca8f337997af/out/resume_gate-a089ca8f337997af)
+
+running 4 tests
+test fresh_process_ternary_resume_is_bit_identical_to_uninterrupted ... ok
+test fresh_process_resume_is_bit_identical_to_uninterrupted ... ok
+test fresh_process_scheduled_resume_is_bit_identical_to_uninterrupted ... ok
+test fresh_process_resume_after_a_crashed_tail_is_bit_identical ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+   Doc-tests dashi_model
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

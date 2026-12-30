@@ -1,0 +1,5 @@
+host_class_fingerprint: 0x4558c3d239152736
+host_arch: aarch64
+host_uname_m: aarch64
+host_glibc: ldd (GNU libc) 2.39
+host_rustc: rustc 1.100.1 (20ddd0171 2026-11-25)

@@ -1,6 +1,67 @@
 # dashi status — current
 
-Last updated: 2026-12-30 (dashi #4 **THE lm_head RUNG — the wiring
+Last updated: 2026-12-30 (dashi #4 **THE SILU-GLU RUNG — the offloaded
+step's last big CPU island is offloaded and the identity seam EXTENDS
+BY DECLARATION: the silu-glu class (the ~3 ms of the 22.2 ms offloaded
+step) now runs on the GB10s' GPU as two W-lane elementwise kernels
+(forward + backward), bit-exact vs the NEW bitexact companions at ZERO
+delta. THE CLASS DETERMINATION (recorded on #4 BEFORE the kernels,
+comment 8220665935): silu-glu is the TRANSCENDENTAL class (the
+attention/CE pattern), NOT the generic-f32-products class — sigmoid
+contains exp, and the glu helpers ran LIBM exp on BOTH arms of every
+build (the declared seam covered attention+CE only), so a bit-exact
+offload REQUIRES the companion pattern: glu.rs's op sequence verbatim
+with the ONE exp site swapped to the shared fixed-order polynomial
+(bitexact_exp — the SAME construction the identity already declares).
+IDENTITY-COHERENT, NOT identity-preserving: the seam set extends
+{attention, CE} -> {attention, CE, silu-glu} under cfg(cutile)+ternary
+(the attn_fwd/ce_fwd seam rule), the trajectory moves at every FFN
+element of every step, and the standing wired-tip checksums CANNOT
+reproduce — KNOWN at determination time, never tuned (the mandate's
+expected class corrected by the verification it ordered). THE NUMBERS:
+offloaded step 22.202 -> **19.349 ms/step = −2.85 ms (−12.8%)**, 15.0×
+vs the CPU form (291.0 measured same-arm); the gu D2H / CPU silu-glu /
+h H2D / dx D2H / dgu H2D crossings die (gu_dev per-layer, g/u/h
+device-resident, h written device-side, the backward reads the rms
+backward's d_x output in place). THE NEW IDENTITY CHECKSUMS
+(cpu==gpu, IDENTICAL on BOTH GB10s): smoke `0x490866d13f1afa5b`, arm
+`0x5c76e1720e7e1cd8` — the gen-2 cutile identity; fingerprint **G16
+`0xb939a5d2dc06f19b`** cross-host identical; G5-G15 all preserved (G15
+`0xfe52abfe70006a34`). THE GATES: the GL battery **ALL GL GATES PASS**
+(zero-delta at 4 shapes × 2 draws × W ∈ {8,16,32} + launch determinism;
+fault injection TRIPPED; the libm-seam arm REAL — 130301/131072
+mismatches, max|Δ| 1.806e-5, the declared boundary quantified + the
+anti-vacuity control; the FD gate: f64 analytic == FD at 1e-6 + the
+f32 companion AND the GPU kernel inside the 1e-4 band); **THE FRESH
+ANCHOR** (the round-class standard): a 2k-step record at the recorded
+arm recipe through the OFFLOADED path (a772, "gpu offload ACTIVE"
+receipt), the resume-1000→2000 pure-resume segment == the fresh tail
+BIT-IDENTICALLY (4/4 CSV rows, resume-1500/2000 + step-1500/2000 shas,
+the sidecar byte-for-byte) — preserved at results/checkpoints-siluglu-
+tip/ with the shas in results/siluglu-tip-anchor-shas.txt: **the gen-2
+identity's byte-gate base; the wired-tip anchor (gen-1) stays preserved
+but retires as the cutile replay base**. Unit batteries: dashi-model
+cutile 73/0 (the offload first-step per-range compare THROUGH the new
+path), dashi-exp cutile 71/0 (a772); workspace feature-off 242/0 +
+Verus 161/161 (laptop). Commits `7134778` (the class + kernels +
+wiring) + `edd5692`/`bee787b` (the probe-debt + draw-span fixes) +
+`b888c78` (the GL battery's own process) + `d962004` (the GL5 fix).
+**THE PLATFORM FINDING (recorded, the round's process cost)**: the
+full probe battery (~2k launches) deterministically WEDGES libcuda's
+sync path at the GL section's launch pattern on a772 — 3/3
+reproductions at the same iteration, RIP-sampled INSIDE the driver
+(userspace spin, GPU idle), NOT fixed by a fresh stream; the SAME arms
+pass standalone single-arm AND as the full W×draw sweep
+(siluglu_wedge_probe, the committed diagnostic) — the platform's
+recorded livelock family's a772 manifestation, so the GL battery runs
+as its OWN PROCESS (siluglu_gpu_probe; the main probe keeps its
+standing G5-G15 record untouched). THE NEW STEP DECOMPOSITION
+(measured): ~15 ms ternary GPU (the serial-chain-is-the-spec plateau)
++ ~2.9 ms lm_head + ~0.3 ms silu-glu GPU + ~1.5 ms residual
+CPU/embedding/attention-bwd + crossings — **the ladder is at its
+structural floor: the remaining levers are toolchain-level (the
+recorded spike-negative ternary plateau) and the ~1.5 ms residual
+(diminishing returns)**. Before this: dashi #4 **THE lm_head RUNG — the wiring
 round's measured next PERF lever is OFFLOADED, gated, and
 IDENTITY-PRESERVING: the lm_head linear class (the ~9 ms-estimated,
 6.1 ms-measured class of the 28.3 ms offloaded step) now runs on the
