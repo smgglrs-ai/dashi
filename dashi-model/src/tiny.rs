@@ -95,6 +95,35 @@ fn attn_bwd(
     attention_backward(t, heads, hd, q, k, v, d_out, dq, dk, dv);
 }
 
+/// The softmax-CE seam — same rule as [`attn_fwd`] (dashi #4 wiring
+/// class 3: exp AND ln both swap to the bitexact constructions under a
+/// cutile-built ternary model).
+#[allow(unused_variables)]
+fn ce_fwd(ternary: bool, logits: &[f32], target: u32, loss: &mut f32) {
+    #[cfg(feature = "cutile")]
+    if ternary {
+        dashi_kernels::cutile_rung4::softmax_ce_forward_bitexact(logits, target as usize, loss);
+        return;
+    }
+    softmax_ce_forward(logits, target, loss);
+}
+
+/// The backward of [`ce_fwd`] — same seam, same rule.
+#[allow(unused_variables)]
+fn ce_bwd(ternary: bool, logits: &[f32], target: u32, d_loss: f32, d_logits: &mut [f32]) {
+    #[cfg(feature = "cutile")]
+    if ternary {
+        dashi_kernels::cutile_rung4::softmax_ce_backward_bitexact(
+            logits,
+            target as usize,
+            d_loss,
+            d_logits,
+        );
+        return;
+    }
+    softmax_ce_backward(logits, target, d_loss, d_logits);
+}
+
 #[derive(Debug, Clone)]
 pub struct TinyConfig {
     pub vocab: usize,
@@ -637,7 +666,7 @@ impl TinyModel {
         let mut out = Vec::with_capacity(positions);
         let mut l = 0.0f32;
         for t in 0..positions {
-            softmax_ce_forward(&cache.logits[t * v..(t + 1) * v], tokens[t + 1], &mut l);
+            ce_fwd(self.config.ternary, &cache.logits[t * v..(t + 1) * v], tokens[t + 1], &mut l);
             out.push(l);
         }
         out
@@ -674,7 +703,7 @@ impl TinyModel {
             // the d_loss/P scaling is applied ONCE, here, not per position
             let d_ce = d_loss / positions as f32;
             for t in 0..positions {
-                softmax_ce_backward(&cache.logits[t * v..(t + 1) * v], tokens[t + 1], d_ce, &mut d_logits_row);
+                ce_bwd(c.ternary, &cache.logits[t * v..(t + 1) * v], tokens[t + 1], d_ce, &mut d_logits_row);
                 linear_backward(
                     v,
                     d,

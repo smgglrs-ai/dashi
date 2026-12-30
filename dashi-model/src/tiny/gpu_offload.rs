@@ -73,7 +73,6 @@ use dashi_kernels::{
     embedding::{embedding_backward, embedding_forward},
     glu::{silu_glu_backward, silu_glu_forward},
     linear::{linear_backward, linear_forward},
-    loss::{softmax_ce_backward, softmax_ce_forward},
 };
 
 use super::{LayerIdx, TinyModel, EPS};
@@ -152,6 +151,21 @@ pub struct GpuOffload {
     x_final_dev: Arc<Tensor<f32>>,
     normed_f_dev: Arc<Tensor<f32>>,
     normed_f_pin: PinnedHostBuffer<f32>,
+    // softmax-CE staging: logits H2D, the host-staged target rows and
+    // one-hot delta (integer indexing stays host-side, exact), per-row
+    // losses and d_logits D2H — the position-3 rows are computed
+    // against zeroed targets and stay unread (the harness's own
+    // positions never visit them)
+    logits_pin: PinnedHostBuffer<f32>,
+    logits_dev: Arc<Tensor<f32>>,
+    ce_target_pin: PinnedHostBuffer<f32>,
+    ce_target_dev: Arc<Tensor<f32>>,
+    ce_delta_pin: PinnedHostBuffer<f32>,
+    ce_delta_dev: Arc<Tensor<f32>>,
+    ce_loss_pin: PinnedHostBuffer<f32>,
+    ce_loss_dev: Arc<Tensor<f32>>,
+    d_logits_pin: PinnedHostBuffer<f32>,
+    d_logits_dev: Arc<Tensor<f32>>,
     // backward staging: the shared rmsnorm-backward row outputs (d_x,
     // d_w — one site at a time; each site's D2H syncs before the next
     // site's launch) and the staged per-row upstream grads (d_normed_f/
@@ -191,6 +205,7 @@ impl GpuOffload {
             return Err("gpu-offload requires the ternary model (--model tiny-ternary)".into());
         }
         let (d, f) = (c.d_model, c.d_ff);
+        let v = c.vocab;
         // the rmsnorm kernels launch [d]/[f]-wide tiles — the DSL's
         // power-of-two tile-dim constraint (every recorded config passes;
         // anything else fails closed at construction, not at launch)
@@ -303,6 +318,16 @@ impl GpuOffload {
             x_final_dev: mk_dev(tokens * d)?,
             normed_f_dev: mk_dev(tokens * d)?,
             normed_f_pin: mk_pin(tokens * d)?,
+            logits_pin: mk_pin(tokens * v)?,
+            logits_dev: mk_dev(tokens * v)?,
+            ce_target_pin: mk_pin(tokens)?,
+            ce_target_dev: mk_dev(tokens)?,
+            ce_delta_pin: mk_pin(tokens * v)?,
+            ce_delta_dev: mk_dev(tokens * v)?,
+            ce_loss_pin: mk_pin(tokens)?,
+            ce_loss_dev: mk_dev(tokens)?,
+            d_logits_pin: mk_pin(tokens * v)?,
+            d_logits_dev: mk_dev(tokens * v)?,
             dx_dev: mk_dev(tokens * d.max(f))?,
             dw_dev: mk_dev(tokens * d.max(f))?,
             dx_pin: mk_pin(tokens * d.max(f))?,
@@ -596,16 +621,31 @@ impl GpuOffload {
             linear_forward(v, d, &normed_f[ti * d..(ti + 1) * d], w_lm, &mut logits[ti * v..(ti + 1) * v]);
         }
 
-        // per-sequence losses (positions ascending, divided once), summed
+        // per-sequence losses: ONE softmax-CE launch over all token rows
+        // (the bitexact exp+ln class — the identity seam; the position-3
+        // rows compute against a zeroed target row and stay unread),
+        // summed per sequence positions-ascending, divided once, summed
         // sequences ascending — the harness's own forms
+        self.logits_pin.as_mut_slice().copy_from_slice(&logits);
+        self.h2d(&self.logits_dev, &self.logits_pin);
+        {
+            let tp = self.ce_target_pin.as_mut_slice();
+            for ti in 0..tokens - 1 {
+                let tgt = tokens_flat[ti + 1] as usize;
+                tp[ti] = logits[ti * v + tgt];
+            }
+            tp[tokens - 1] = 0.0;
+        }
+        self.h2d(&self.ce_target_dev, &self.ce_target_pin);
+        self.rung4
+            .softmax_ce_forward_bitexact_into(&self.ce_loss_dev, &self.logits_dev, &self.ce_target_dev, tokens, v)
+            .expect("offload ce fwd");
+        d2h(&self.stream, &mut self.ce_loss_pin, &self.ce_loss_dev);
         let mut batch_loss_sum = 0.0f32;
         for s in 0..self.seqs {
             let mut total = 0.0f32;
             for t in 0..positions {
-                let ti = s * seq + t;
-                let mut l = 0.0f32;
-                softmax_ce_forward(&logits[ti * v..(ti + 1) * v], tokens_flat[ti + 1], &mut l);
-                total += l;
+                total += self.ce_loss_pin.as_slice()[s * seq + t];
             }
             let loss = total / positions as f32;
             batch_loss_sum += loss;
@@ -628,7 +668,30 @@ impl GpuOffload {
         // unread, the rows the production loop never visits.
         let mut d_resid = vec![0.0f32; tokens * d];
         {
-            let mut d_logits_row = vec![0.0f32; v];
+            // the CE backward: ONE GPU launch (grid rows·v, the one-hot
+            // delta host-staged; the position-3 rows computed but
+            // unread) — the d_logits rows feed the CPU lm_head pre-pass
+            {
+                let dp = self.ce_delta_pin.as_mut_slice();
+                for e in dp.iter_mut() {
+                    *e = 0.0;
+                }
+                for ti in 0..tokens - 1 {
+                    dp[ti * v + tokens_flat[ti + 1] as usize] = 1.0;
+                }
+            }
+            self.h2d(&self.ce_delta_dev, &self.ce_delta_pin);
+            self.rung4
+                .softmax_ce_backward_bitexact_into(
+                    &self.d_logits_dev,
+                    &self.logits_dev,
+                    &self.ce_delta_dev,
+                    d_ce,
+                    tokens,
+                    v,
+                )
+                .expect("offload ce bwd");
+            d2h(&self.stream, &mut self.d_logits_pin, &self.d_logits_dev);
             let mut d_normed_f_row = vec![0.0f32; d];
             let mut d_w_lm = vec![0.0f32; v * d];
             let mut lm_scratch = vec![0.0f32; v * d];
@@ -638,13 +701,13 @@ impl GpuOffload {
                 }
                 for t in 0..positions {
                     let ti = s * seq + t;
-                    softmax_ce_backward(&logits[ti * v..(ti + 1) * v], tokens_flat[ti + 1], d_ce, &mut d_logits_row);
+                    let d_logits_row = &self.d_logits_pin.as_slice()[ti * v..(ti + 1) * v];
                     linear_backward(
                         v,
                         d,
                         &normed_f[ti * d..(ti + 1) * d],
                         w_lm,
-                        &d_logits_row,
+                        d_logits_row,
                         &mut d_normed_f_row,
                         &mut d_w_lm,
                     );
