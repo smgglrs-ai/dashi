@@ -67,10 +67,9 @@ use cuda_core::{Device, PinnedHostBuffer};
 use cutile::api;
 use cutile::tensor::Tensor;
 use cutile::prelude::DeviceOp;
-use dashi_kernels::cutile_rung4::CutileRung4;
+use dashi_kernels::cutile_rung4::{attention_backward_bitexact, CutileRung4};
 use dashi_kernels::cutile_ternary::{slot_view_f32, slot_view_i8, CutileTernary};
 use dashi_kernels::{
-    attention::{attention_backward, attention_forward},
     embedding::{embedding_backward, embedding_forward},
     glu::{silu_glu_backward, silu_glu_forward},
     linear::{linear_backward, linear_forward},
@@ -201,6 +200,15 @@ impl GpuOffload {
             ));
         }
         let tokens = seqs * SEQ;
+        let hd = c.d_model / c.n_heads;
+        // the attention kernel launches [hd]-wide tiles — the same DSL
+        // power-of-two constraint
+        if c.d_model % c.n_heads != 0 || !hd.is_power_of_two() {
+            return Err(format!(
+                "gpu-offload shape rejected: d_model={} must divide evenly into n_heads={} with a power-of-two head dim (got {hd})",
+                c.d_model, c.n_heads
+            ));
+        }
         let device = Device::new(0).map_err(|e| format!("cuda device: {e}"))?;
         let ctx = device.primary_context().map_err(|e| format!("primary ctx: {e}"))?;
         let stream = ctx.new_stream().map_err(|e| format!("stream: {e}"))?;
@@ -472,31 +480,31 @@ impl GpuOffload {
                     )
                     .expect("offload qkv fwd");
             }
+            // attention: ONE batched launch over the causal
+            // block-diagonal multi-head batch (the bitexact-exp class —
+            // bit-identical to the production path's companion by the
+            // AB gates; attn_raw device-resident for the backward's
+            // attn_sub site)
+            self.rung4
+                .attention_forward_batched_into(
+                    &self.attn_raw_dev[l],
+                    &Arc::new(slot_view_f32(&self.qkv_dev, 0, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev, tokens * d, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev, 2 * tokens * d, tokens * d)),
+                    self.seqs,
+                    seq,
+                    heads,
+                    hd,
+                    d,
+                )
+                .expect("offload attention fwd");
             d2h(&self.stream, &mut self.qkv_pin, &self.qkv_dev);
             let q = self.qkv_pin.as_slice()[0..tokens * d].to_vec();
             let k = self.qkv_pin.as_slice()[tokens * d..2 * tokens * d].to_vec();
             let v_ = self.qkv_pin.as_slice()[2 * tokens * d..3 * tokens * d].to_vec();
 
-            // attention per sequence (the causal block-diagonal form)
-            let mut attn_raw = vec![0.0f32; tokens * d];
-            for s in 0..self.seqs {
-                let r = s * seq;
-                attention_forward(
-                    seq,
-                    heads,
-                    hd,
-                    &q[r * d..(r + seq) * d],
-                    &k[r * d..(r + seq) * d],
-                    &v_[r * d..(r + seq) * d],
-                    &mut attn_raw[r * d..(r + seq) * d],
-                );
-            }
-
             // attn sub-norm → n_o → wo → residual (resident n_o for the
-            // STE; attn_raw device-resident for the backward's attn_sub
-            // site)
-            self.x_pin.as_mut_slice().copy_from_slice(&attn_raw);
-            self.h2d(&self.attn_raw_dev[l], &self.x_pin);
+            // STE; the rmsnorm launch reads attn_raw device-side)
             self.rms_fwd(&self.n_o_dev[l], &self.attn_raw_dev[l], self.gain_off[l][2], tokens, d);
             let p_wo = &ps[3];
             self.tern
@@ -888,7 +896,7 @@ impl GpuOffload {
             let mut dv = vec![0.0f32; tokens * d];
             for s in 0..self.seqs {
                 let r = s * seq;
-                attention_backward(
+                attention_backward_bitexact(
                     seq,
                     heads,
                     hd,

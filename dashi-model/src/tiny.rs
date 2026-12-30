@@ -54,6 +54,47 @@ pub mod gpu_offload;
 /// RMSNorm epsilon — matches the kernel test fixtures.
 const EPS: f32 = 1e-6;
 
+/// The transcendental-class identity seam (dashi #4 wiring classes
+/// 2+3): under `cutile`, the TINY-TERNARY model runs the bitexact
+/// polynomial constructions (exp = the shared fixed-order polynomial,
+/// ln = the Chebyshev-seed Newton-log) — a NEW experiment identity vs
+/// the libm-trained standing records, the owner's accepted wiring
+/// decision. The f32 path and every feature-off build keep the
+/// production libm kernels verbatim — the standing records replay
+/// byte-identically on feature-off builds, and byte-comparisons across
+/// the two identities are meaningless by declaration.
+fn attn_fwd(ternary: bool, t: usize, heads: usize, hd: usize, q: &[f32], k: &[f32], v: &[f32], out: &mut [f32]) {
+    #[cfg(feature = "cutile")]
+    if ternary {
+        dashi_kernels::cutile_rung4::attention_forward_bitexact(t, heads, hd, q, k, v, out);
+        return;
+    }
+    attention_forward(t, heads, hd, q, k, v, out);
+}
+
+/// The backward of [`attn_fwd`] — same seam, same rule.
+#[allow(unused_variables)]
+fn attn_bwd(
+    ternary: bool,
+    t: usize,
+    heads: usize,
+    hd: usize,
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    d_out: &[f32],
+    dq: &mut [f32],
+    dk: &mut [f32],
+    dv: &mut [f32],
+) {
+    #[cfg(feature = "cutile")]
+    if ternary {
+        dashi_kernels::cutile_rung4::attention_backward_bitexact(t, heads, hd, q, k, v, d_out, dq, dk, dv);
+        return;
+    }
+    attention_backward(t, heads, hd, q, k, v, d_out, dq, dk, dv);
+}
+
 #[derive(Debug, Clone)]
 pub struct TinyConfig {
     pub vocab: usize,
@@ -351,19 +392,21 @@ impl TinyModel {
         let offset = head * hd;
         let scale = 1.0f32 / (hd as f32).sqrt();
         let lp = &probe.layers[layer];
+        // the identity seam: the ternary model's inspection surface reads
+        // the SAME row-softmax the forward ran
+        #[cfg(feature = "cutile")]
+        let row_probs: fn(usize, usize, usize, &[f32], &[f32], usize, f32, &mut [f32]) = if c.ternary {
+            dashi_kernels::cutile_rung4::attention_row_probs_bitexact
+        } else {
+            dashi_kernels::attention::attention_row_probs
+        };
+        #[cfg(not(feature = "cutile"))]
+        let row_probs: fn(usize, usize, usize, &[f32], &[f32], usize, f32, &mut [f32]) =
+            dashi_kernels::attention::attention_row_probs;
         (0..probe.t_len)
             .map(|i| {
                 let mut row = vec![0.0f32; probe.t_len];
-                dashi_kernels::attention::attention_row_probs(
-                    hd,
-                    row_stride,
-                    offset,
-                    &lp.q,
-                    &lp.k,
-                    i,
-                    scale,
-                    &mut row[..=i],
-                );
+                row_probs(hd, row_stride, offset, &lp.q, &lp.k, i, scale, &mut row[..=i]);
                 row
             })
             .collect()
@@ -491,7 +534,7 @@ impl TinyModel {
                 }
             }
             let mut attn_raw = vec![0.0f32; t_len * d];
-            attention_forward(t_len, c.n_heads, hd, &q, &k, &v, &mut attn_raw);
+            attn_fwd(ternary, t_len, c.n_heads, hd, &q, &k, &v, &mut attn_raw);
 
             // BitNet b1.58's attn_sub_norm: the attention output is
             // normalized (learned gain) BEFORE the o projection — the
@@ -814,7 +857,7 @@ impl TinyModel {
                     add_into(&mut grads, off_wo, &d_w_lin[..d * d]);
                 }
             }
-            attention_backward(t_len, c.n_heads, hd, &lc.q, &lc.k, &lc.v, &d_attn_raw, &mut dq, &mut dk, &mut dv);
+            attn_bwd(c.ternary, t_len, c.n_heads, hd, &lc.q, &lc.k, &lc.v, &d_attn_raw, &mut dq, &mut dk, &mut dv);
             // residual path first: d_x_in starts as the full d_x_attn
             let mut d_x_in = d_x_attn;
             for t in 0..t_len {

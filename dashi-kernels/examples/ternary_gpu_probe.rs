@@ -3095,6 +3095,393 @@ fn main() {
         println!("G13 softmax-ce gpu-output fingerprint: 0x{g13:016x}");
     }
 
+    // ---- wiring class 2: the BATCHED multi-head attention — AB1..AB5 -
+    // The full `[seqs·seq][H][hd]` causal block-diagonal batch through the
+    // GPU kernel vs the multi-head COMPANION (the production strided-core
+    // structure with bitexact_exp) at ZERO delta — the wiring's
+    // bit-identity gate; plus the companion BACKWARD's FD gate (the f64
+    // true function, the production proptest's two-tier band) and the
+    // multi-head wrapper bits test.
+    {
+        use dashi_kernels::cutile_rung4::{
+            attention_backward_bitexact, attention_forward_bitexact, CutileRung4,
+        };
+
+        let rung4 = CutileRung4::from_stream(stream.clone());
+        let mut ab_outs: Vec<Vec<f32>> = Vec::new();
+        let mut ab_ok = true;
+
+        // shapes: (seqs, heads, hd) with seq=4 — the arm shape
+        // (16·4 tokens, H=4, hd=32), the single-sequence degenerate, and
+        // a genericity arm
+        let ab_shapes: [(usize, usize, usize); 3] = [(16, 4, 32), (1, 4, 32), (4, 2, 8)];
+        for &(seqs, heads, hd) in &ab_shapes {
+            let seq = 4usize;
+            let tokens = seqs * seq;
+            let d_all = heads * hd;
+            for draw in ["realistic", "stress"] {
+                let seed = 0xAB_u64
+                    ^ ((seqs as u64) << 24)
+                    ^ ((heads as u64) << 12)
+                    ^ ((hd as u64) << 4)
+                    ^ draw.as_bytes().len() as u64;
+                let mut rng = SplitMix64::new(seed);
+                let (lo, hi) = if draw == "realistic" { (-2.0, 4.0) } else { (-40.0, 80.0) };
+                let qr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
+                let kr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
+                let vr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
+                let mk_dev = |v: &Vec<f32>| {
+                    Arc::new(
+                        api::copy_host_vec_to_device::<f32>(&Arc::new(v.clone()))
+                            .sync_on(&stream)
+                            .expect("H2D ab"),
+                    )
+                };
+                let q_dev = mk_dev(&qr);
+                let k_dev = mk_dev(&kr);
+                let v_dev = mk_dev(&vr);
+                let out_dev = Arc::new(api::zeros::<f32>(&[tokens * d_all]).sync_on(&stream).expect("alloc ab"));
+
+                rung4
+                    .attention_forward_batched_into(&out_dev, &q_dev, &k_dev, &v_dev, seqs, seq, heads, hd, d_all)
+                    .expect("ab 1");
+                let g1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ab 1");
+                rung4
+                    .attention_forward_batched_into(&out_dev, &q_dev, &k_dev, &v_dev, seqs, seq, heads, hd, d_all)
+                    .expect("ab 2");
+                let g2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ab 2");
+
+                // the block-diagonal reference: the companion per
+                // sequence (the production model's own form)
+                let mut cpu_out = vec![0.0f32; tokens * d_all];
+                for s in 0..seqs {
+                    let r = s * seq * d_all;
+                    attention_forward_bitexact(
+                        seq,
+                        heads,
+                        hd,
+                        &qr[r..r + seq * d_all],
+                        &kr[r..r + seq * d_all],
+                        &vr[r..r + seq * d_all],
+                        &mut cpu_out[r..r + seq * d_all],
+                    );
+                }
+
+                let (mm, maxd) = bit_compare(&g1, &cpu_out);
+                let (det, _) = bit_compare(&g1, &g2);
+                let ok = mm == 0 && det == 0;
+                println!(
+                    "AB1+AB2 attention-batched seqs={seqs} h={heads} hd={hd} draw={draw}: bit_mismatches_vs_companion={mm} (max|d|={maxd:.1e}) det={det} {}",
+                    if ok { "PASS" } else { "FAIL" }
+                );
+                if !ok {
+                    ab_ok = false;
+                    failures.push(format!("AB1/AB2 attention-batched seqs={seqs} h={heads} hd={hd} draw={draw}"));
+                }
+                ab_outs.push(g1);
+            }
+        }
+
+        // AB3: fault injection — one perturbed k element must trip
+        {
+            let (seqs, heads, hd, seq) = (4usize, 4usize, 32usize, 4usize);
+            let tokens = seqs * seq;
+            let d_all = heads * hd;
+            let mut rng = SplitMix64::new(0xAB3_u64);
+            let qr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let mut kr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let vr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let mut cpu_out = vec![0.0f32; tokens * d_all];
+            for s in 0..seqs {
+                let r = s * seq * d_all;
+                attention_forward_bitexact(
+                    seq,
+                    heads,
+                    hd,
+                    &qr[r..r + seq * d_all],
+                    &kr[r..r + seq * d_all],
+                    &vr[r..r + seq * d_all],
+                    &mut cpu_out[r..r + seq * d_all],
+                );
+            }
+            kr[d_all + 3] += 1.0;
+            let mk_dev = |v: &Vec<f32>| {
+                Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(v.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D ab3"),
+                )
+            };
+            let out_dev = Arc::new(api::zeros::<f32>(&[tokens * d_all]).sync_on(&stream).expect("alloc ab3"));
+            rung4
+                .attention_forward_batched_into(&out_dev, &mk_dev(&qr), &mk_dev(&kr), &mk_dev(&vr), seqs, seq, heads, hd, d_all)
+                .expect("ab3");
+            let gpu = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ab3");
+            let (mm, _) = bit_compare(&gpu, &cpu_out);
+            let trip = mm != 0;
+            println!("AB3 attention-batched fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+            if !trip {
+                ab_ok = false;
+                failures.push("AB3 attention-batched fault injection".into());
+            }
+            ab_outs.push(gpu);
+        }
+
+        // AB4: FD — the companion BACKWARD vs f64 central differences of
+        // the TRUE single-head function (J = ⟨out, R⟩), the production
+        // proptest's two-tier structure: f64 analytic == f64 FD at 1e-6
+        // (formula), the f32 companion inside 1e-3 bands (implementation)
+        {
+            let (t, d) = (4usize, 32usize);
+            let mut rng = SplitMix64::new(0xAB4_u64);
+            let draw = |rng: &mut SplitMix64| (rng.uniform(-2.0, 4.0) as f64) as f32 as f64;
+            let q: Vec<f64> = (0..t * d).map(|_| draw(&mut rng)).collect();
+            let k: Vec<f64> = (0..t * d).map(|_| draw(&mut rng)).collect();
+            let v: Vec<f64> = (0..t * d).map(|_| draw(&mut rng)).collect();
+            let r: Vec<f64> = (0..t * d).map(|_| draw(&mut rng)).collect();
+
+            let f64_fwd = |q: &[f64], k: &[f64], v: &[f64], out: &mut [f64]| {
+                let scale = 1.0f64 / (d as f64).sqrt();
+                for i in 0..t {
+                    let mut probs = vec![0.0f64; t];
+                    for j in 0..=i {
+                        let mut acc = 0.0f64;
+                        for e in 0..d {
+                            acc += q[i * d + e] * k[j * d + e];
+                        }
+                        probs[j] = acc * scale;
+                    }
+                    let m = probs[..=i].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let mut denom = 0.0f64;
+                    for j in 0..=i {
+                        probs[j] = (probs[j] - m).exp();
+                        denom += probs[j];
+                    }
+                    for j in 0..=i {
+                        probs[j] /= denom;
+                    }
+                    for e in 0..d {
+                        out[i * d + e] = 0.0;
+                    }
+                    for j in 0..=i {
+                        for e in 0..d {
+                            out[i * d + e] += probs[j] * v[j * d + e];
+                        }
+                    }
+                }
+            };
+            let j_fn = |q: &[f64], k: &[f64], v: &[f64]| -> f64 {
+                let mut out = vec![0.0f64; t * d];
+                f64_fwd(q, k, v, &mut out);
+                out.iter().zip(&r).map(|(x, y)| x * y).sum()
+            };
+            // the f64 analytic backward (the production proptest's form)
+            let f64_bwd = |q: &[f64], k: &[f64], v: &[f64], dq: &mut [f64], dk: &mut [f64], dv: &mut [f64]| {
+                let scale = 1.0f64 / (d as f64).sqrt();
+                let mut probs = vec![0.0f64; t];
+                let mut dp = vec![0.0f64; t];
+                let mut ds = vec![0.0f64; t];
+                for x in dq.iter_mut() {
+                    *x = 0.0;
+                }
+                for x in dk.iter_mut() {
+                    *x = 0.0;
+                }
+                for x in dv.iter_mut() {
+                    *x = 0.0;
+                }
+                for i in 0..t {
+                    for j in 0..=i {
+                        let mut acc = 0.0f64;
+                        for e in 0..d {
+                            acc += q[i * d + e] * k[j * d + e];
+                        }
+                        probs[j] = acc * scale;
+                    }
+                    let m = probs[..=i].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let mut denom = 0.0f64;
+                    for j in 0..=i {
+                        probs[j] = (probs[j] - m).exp();
+                        denom += probs[j];
+                    }
+                    for j in 0..=i {
+                        probs[j] /= denom;
+                    }
+                    let mut rowdot = 0.0f64;
+                    for j in 0..=i {
+                        let mut acc = 0.0f64;
+                        for e in 0..d {
+                            acc += r[i * d + e] * v[j * d + e];
+                        }
+                        dp[j] = acc;
+                        rowdot += probs[j] * acc;
+                    }
+                    for j in 0..=i {
+                        ds[j] = probs[j] * (dp[j] - rowdot);
+                    }
+                    for e in 0..d {
+                        let mut acc = 0.0f64;
+                        for j in 0..=i {
+                            acc += ds[j] * k[j * d + e];
+                        }
+                        dq[i * d + e] = scale * acc;
+                    }
+                    for j in 0..=i {
+                        for e in 0..d {
+                            dv[j * d + e] += probs[j] * r[i * d + e];
+                            dk[j * d + e] += ds[j] * q[i * d + e];
+                        }
+                    }
+                }
+                for x in dk.iter_mut() {
+                    *x *= scale;
+                }
+            };
+            let mut dq64 = vec![0.0f64; t * d];
+            let mut dk64 = vec![0.0f64; t * d];
+            let mut dv64 = vec![0.0f64; t * d];
+            f64_bwd(&q, &k, &v, &mut dq64, &mut dk64, &mut dv64);
+
+            let h = 1e-6f64;
+            let mut fd_ok = true;
+            let fd_for = |which: usize, idx: usize| -> f64 {
+                let mut qq = q.clone();
+                let mut kk = k.clone();
+                let mut vv = v.clone();
+                {
+                    let target = match which {
+                        0 => &mut qq,
+                        1 => &mut kk,
+                        _ => &mut vv,
+                    };
+                    target[idx] += h;
+                }
+                let jp = j_fn(&qq, &kk, &vv);
+                {
+                    let target = match which {
+                        0 => &mut qq,
+                        1 => &mut kk,
+                        _ => &mut vv,
+                    };
+                    target[idx] -= 2.0 * h;
+                }
+                let jm = j_fn(&qq, &kk, &vv);
+                (jp - jm) / (2.0 * h)
+            };
+            for idx in 0..(t * d).min(16) {
+                for (which, ref64) in [(0usize, &dq64), (1usize, &dk64), (2usize, &dv64)] {
+                    let fd = fd_for(which, idx);
+                    if (fd - ref64[idx]).abs() > 1e-6 * (1.0 + ref64[idx].abs()) {
+                        fd_ok = false;
+                    }
+                }
+            }
+
+            // the f32 companion inside the 1e-3 band
+            let q32: Vec<f32> = q.iter().map(|x| *x as f32).collect();
+            let k32: Vec<f32> = k.iter().map(|x| *x as f32).collect();
+            let v32: Vec<f32> = v.iter().map(|x| *x as f32).collect();
+            let r32: Vec<f32> = r.iter().map(|x| *x as f32).collect();
+            let mut out32 = vec![0.0f32; t * d];
+            attention_forward_bitexact(t, 1, d, &q32, &k32, &v32, &mut out32);
+            let mut dq32 = vec![0.0f32; t * d];
+            let mut dk32 = vec![0.0f32; t * d];
+            let mut dv32 = vec![0.0f32; t * d];
+            attention_backward_bitexact(t, 1, d, &q32, &k32, &v32, &r32, &mut dq32, &mut dk32, &mut dv32);
+            let mut band_ok = true;
+            let mut out64 = vec![0.0f64; t * d];
+            f64_fwd(&q, &k, &v, &mut out64);
+            for i in 0..t * d {
+                if (out32[i] as f64 - out64[i]).abs() > 1e-3 * (1.0 + out64[i].abs()) {
+                    band_ok = false;
+                }
+                if (dq32[i] as f64 - dq64[i]).abs() > 1e-3 * (1.0 + dq64[i].abs()) {
+                    band_ok = false;
+                }
+                if (dk32[i] as f64 - dk64[i]).abs() > 1e-3 * (1.0 + dk64[i].abs()) {
+                    band_ok = false;
+                }
+                if (dv32[i] as f64 - dv64[i]).abs() > 1e-3 * (1.0 + dv64[i].abs()) {
+                    band_ok = false;
+                }
+            }
+            let ok = fd_ok && band_ok;
+            println!(
+                "AB4 attention-companion fd t={t} d={d}: fd_formula={} f32_band={} {}",
+                if fd_ok { "PASS" } else { "FAIL" },
+                if band_ok { "PASS" } else { "FAIL" },
+                if ok { "PASS" } else { "FAIL" }
+            );
+            if !ok {
+                ab_ok = false;
+                failures.push(format!("AB4 attention-companion fd t={t} d={d}"));
+            }
+            ab_outs.push(dq32);
+            ab_outs.push(dk32);
+            ab_outs.push(dv32);
+        }
+
+        // AB5: the multi-head wrapper must be BIT-identical to the
+        // per-head form on gathered slices (the production wrapper's own
+        // gated property, mirrored)
+        {
+            let (t, heads, hd) = (4usize, 3usize, 8usize);
+            let mut rng = SplitMix64::new(0xAB5_u64);
+            let total = t * heads * hd;
+            let draw = |rng: &mut SplitMix64| rng.uniform(-2.0, 4.0);
+            let q: Vec<f32> = (0..total).map(|_| draw(&mut rng)).collect();
+            let k: Vec<f32> = (0..total).map(|_| draw(&mut rng)).collect();
+            let v: Vec<f32> = (0..total).map(|_| draw(&mut rng)).collect();
+            let d_out: Vec<f32> = (0..total).map(|_| draw(&mut rng)).collect();
+
+            let mut out = vec![0.0f32; total];
+            attention_forward_bitexact(t, heads, hd, &q, &k, &v, &mut out);
+            let mut dq = vec![0.0f32; total];
+            let mut dk = vec![0.0f32; total];
+            let mut dv = vec![0.0f32; total];
+            attention_backward_bitexact(t, heads, hd, &q, &k, &v, &d_out, &mut dq, &mut dk, &mut dv);
+
+            let gather = |buf: &[f32], h: usize| -> Vec<f32> {
+                (0..t)
+                    .flat_map(|i| {
+                        let base = i * heads * hd + h * hd;
+                        buf[base..base + hd].to_vec()
+                    })
+                    .collect()
+            };
+            let mut ok = true;
+            for h in 0..heads {
+                let (qh, kh, vh, dh) =
+                    (gather(&q, h), gather(&k, h), gather(&v, h), gather(&d_out, h));
+                let mut outh = vec![0.0f32; t * hd];
+                attention_forward_bitexact(t, 1, hd, &qh, &kh, &vh, &mut outh);
+                if outh != gather(&out, h) {
+                    ok = false;
+                }
+                let mut dqh = vec![0.0f32; t * hd];
+                let mut dkh = vec![0.0f32; t * hd];
+                let mut dvh = vec![0.0f32; t * hd];
+                attention_backward_bitexact(t, 1, hd, &qh, &kh, &vh, &dh, &mut dqh, &mut dkh, &mut dvh);
+                if dqh != gather(&dq, h) || dkh != gather(&dk, h) || dvh != gather(&dv, h) {
+                    ok = false;
+                }
+            }
+            println!("AB5 attention wrapper-vs-per-head bits: {}", if ok { "PASS" } else { "FAIL" });
+            if !ok {
+                ab_ok = false;
+                failures.push("AB5 attention wrapper bits".into());
+            }
+            ab_outs.push(out);
+        }
+
+        println!("AB attention-batched verdict: {}", if ab_ok { "PASS" } else { "FAIL" });
+        if !ab_ok {
+            failures.push("AB attention-batched class".into());
+        }
+        let g14 = hash_outs(&ab_outs);
+        println!("G14 attention-batched gpu-output fingerprint: 0x{g14:016x}");
+    }
+
     println!("== verdict: {} failure(s) ==", failures.len());
     for f in &failures {
         println!("  FAIL: {f}");

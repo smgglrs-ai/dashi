@@ -62,12 +62,28 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     + the bitexact attention head forward and softmax-CE
                     fwd+bwd vs their CPU COMPANIONS behind the same
                     feature (exp = the shared fixed-order polynomial,
-                    ln = the Chebyshev-seed Newton-log; production CPU
-                    paths untouched — wiring the exp/log classes makes a
-                    bitexact-trained model a NEW experiment identity,
-                    the owner's call); per-element [1] grid forms where
-                    the DSL's power-of-two tile-dim constraint demands
-                    them; fingerprints G11-G13, gated at zero delta;
+                    ln = the Chebyshev-seed Newton-log) + the BATCHED
+                    multi-head attention forward (one program per
+                    (sequence, head, query row), the causal
+                    block-diagonal [seqs·seq][H][hd] layout, gated vs
+                    the per-sequence companion at zero delta, G14) +
+                    the multi-head companion family
+                    (attention_row_probs_bitexact — THE one row-softmax
+                    op sequence shared by the companion fwd+bwd — plus
+                    the strided cores and wrappers, FD-gated): the
+                    transcendental classes are WIRED into the
+                    tiny-ternary path under `cutile` (the owner's
+                    2026-12-30 "Do all" ruling) — a cutile-build
+                    tiny-ternary run is a NEW experiment identity vs
+                    the libm-trained standing records (the ~1.4e-5
+                    exp/ln seams); feature-off builds and the f32 path
+                    keep the libm identity verbatim, so the standing
+                    records replay byte-identically on feature-off
+                    builds and cross-identity byte-comparisons are
+                    meaningless by declaration; per-element [1] grid
+                    forms where the DSL's power-of-two tile-dim
+                    constraint demands them; fingerprints G11-G14, gated
+                    at zero delta;
                     the flip's ON≡OFF invariant is untouched by all
                     three (rmsnorm preserves it; the others sit beside
                     the path); cutile_ternary.rs
@@ -99,7 +115,10 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     stage-synchronized forward/backward — rmsnorm family
                     fwd+bwd on the rung-4 GPU kernels, bit-identical to
                     the production CPU rmsnorm so ON≡OFF is preserved
-                    bit-for-bit; the offloaded training step is
+                    bit-for-bit; the attention forward on the BATCHED
+                    bitexact GPU kernel with the CPU companion backward
+                    (both arms the polynomial exp class — the identity
+                    seam); the offloaded training step is
                     BIT-IDENTICAL to the production CPU path, det-gated
                     ON-vs-OFF at smoke AND the arm shape, with the
                     standing checksums through the rmsnorm wiring,
