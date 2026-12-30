@@ -1,0 +1,10 @@
+# The org stable floor per the 2026-12-30 owner ruling (org #9): align on the
+# most recent stable rustc — 1.101.0 (4fe83d837 2026-12-22) — pinned here so
+# every cargo invocation in this tree resolves it (dashi's builds ran ambient
+# toolchains until now). dashi is the bit-reproducibility rig: the byte-gate
+# lineages (resume-tail, full-replay) re-baseline under this pin at the next
+# standing gate run — re-certification stays on dashi's own track per the
+# ee8df0a byte-gate tiering.
+[toolchain]
+channel = "1.101.0"
+components = ["clippy", "rustfmt"]
