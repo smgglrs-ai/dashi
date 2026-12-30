@@ -125,6 +125,33 @@ fn ce_bwd(ternary: bool, logits: &[f32], target: u32, d_loss: f32, d_logits: &mu
     softmax_ce_backward(logits, target, d_loss, d_logits);
 }
 
+/// The silu-glu seam — same rule as [`attn_fwd`] (dashi #4, the
+/// silu-glu rung: under `cutile` the TINY-TERNARY model runs the
+/// bitexact silu-glu companions — the FFN's exp site joins the
+/// declared identity seam as the SAME construction, extending it from
+/// {attention, CE} to {attention, CE, silu-glu}; the f32 path and
+/// every feature-off build keep the production libm glu verbatim).
+#[allow(unused_variables)]
+fn glu_fwd(ternary: bool, g: &[f32], u: &[f32], out: &mut [f32]) {
+    #[cfg(feature = "cutile")]
+    if ternary {
+        dashi_kernels::cutile_rung4::silu_glu_forward_bitexact(g, u, out);
+        return;
+    }
+    silu_glu_forward(g, u, out);
+}
+
+/// The backward of [`glu_fwd`] — same seam, same rule.
+#[allow(unused_variables)]
+fn glu_bwd(ternary: bool, g: &[f32], u: &[f32], d_out: &[f32], d_g: &mut [f32], d_u: &mut [f32]) {
+    #[cfg(feature = "cutile")]
+    if ternary {
+        dashi_kernels::cutile_rung4::silu_glu_backward_bitexact(g, u, d_out, d_g, d_u);
+        return;
+    }
+    silu_glu_backward(g, u, d_out, d_g, d_u);
+}
+
 #[derive(Debug, Clone)]
 pub struct TinyConfig {
     pub vocab: usize,
@@ -611,7 +638,7 @@ impl TinyModel {
                 }
             }
             let mut h = vec![0.0f32; t_len * f];
-            silu_glu_forward(&g, &u, &mut h);
+            glu_fwd(ternary, &g, &u, &mut h);
             // BitNet b1.58's ffn_sub_norm: the FFN intermediate is
             // normalized (learned gain) BEFORE the down projection.
             let mut ffn_out = vec![0.0f32; d];
@@ -801,7 +828,14 @@ impl TinyModel {
                     );
                     add_into(&mut grads, off_down, &d_w_lin[..d * f]);
                 }
-                silu_glu_backward(&lc.g[t * f..(t + 1) * f], &lc.u[t * f..(t + 1) * f], &d_h, &mut d_g, &mut d_u);
+                glu_bwd(
+                    c.ternary,
+                    &lc.g[t * f..(t + 1) * f],
+                    &lc.u[t * f..(t + 1) * f],
+                    &d_h,
+                    &mut d_g,
+                    &mut d_u,
+                );
                 if let Some(tc) = lc.tern.as_ref() {
                     ternary_accumulate_transpose(f, d, &d_g, &tc.q_gate.codes, tc.q_gate.scale, &mut dg_x);
                     ternary_weight_grad(f, d, &d_g, &lc.normed2[t * d..(t + 1) * d], &mut d_w_lin[..f * d]);

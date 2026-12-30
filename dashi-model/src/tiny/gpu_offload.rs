@@ -71,7 +71,6 @@ use dashi_kernels::cutile_rung4::{attention_backward_bitexact, CutileRung4};
 use dashi_kernels::cutile_ternary::{slot_view_f32, slot_view_i8, CutileTernary};
 use dashi_kernels::{
     embedding::{embedding_backward, embedding_forward},
-    glu::{silu_glu_backward, silu_glu_forward},
 };
 
 use super::{LayerIdx, TinyModel, EPS};
@@ -140,9 +139,10 @@ pub struct GpuOffload {
     wo_out_pin: PinnedHostBuffer<f32>,
     x_attn_dev: Vec<Arc<Tensor<f32>>>,
     normed2_dev: Vec<Arc<Tensor<f32>>>,
-    gu_dev: Arc<Tensor<f32>>,
-    gu_pin: PinnedHostBuffer<f32>,
-    h_pin: PinnedHostBuffer<f32>,
+    // gu is PER-LAYER now (the silu-glu rung): the backward's glu
+    // kernel reads every layer's g/u — a shared buffer would hold only
+    // the LAST layer's data (the per-layer-residency lesson)
+    gu_dev: Vec<Arc<Tensor<f32>>>,
     h_dev: Vec<Arc<Tensor<f32>>>,
     n_d_dev: Vec<Arc<Tensor<f32>>>,
     down_out_dev: Arc<Tensor<f32>>,
@@ -189,7 +189,6 @@ pub struct GpuOffload {
     d_resid_dev: Arc<Tensor<f32>>,
     d_nd_dev: Arc<Tensor<f32>>,
     dgu_dev: Arc<Tensor<f32>>,
-    dgu_pin: PinnedHostBuffer<f32>,
     dgx_ux_dev: Arc<Tensor<f32>>,
     dgx_ux_pin: PinnedHostBuffer<f32>,
     d_xattn_pin: PinnedHostBuffer<f32>,
@@ -314,9 +313,7 @@ impl GpuOffload {
             wo_out_pin: mk_pin(tokens * d)?,
             x_attn_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
             normed2_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
-            gu_dev: mk_dev(2 * tokens * f)?,
-            gu_pin: mk_pin(2 * tokens * f)?,
-            h_pin: mk_pin(tokens * f)?,
+            gu_dev: (0..c.n_layers).map(|_| mk_dev(2 * tokens * f)).collect::<Result<Vec<_>, _>>()?,
             h_dev: (0..c.n_layers).map(|_| mk_dev(tokens * f)).collect::<Result<Vec<_>, _>>()?,
             n_d_dev: (0..c.n_layers).map(|_| mk_dev(tokens * f)).collect::<Result<Vec<_>, _>>()?,
             down_out_dev: mk_dev(tokens * d)?,
@@ -346,7 +343,6 @@ impl GpuOffload {
             d_resid_dev: mk_dev(tokens * d)?,
             d_nd_dev: mk_dev(tokens * f)?,
             dgu_dev: mk_dev(2 * tokens * f)?,
-            dgu_pin: mk_pin(2 * tokens * f)?,
             dgx_ux_dev: mk_dev(2 * tokens * d)?,
             dgx_ux_pin: mk_pin(2 * tokens * d)?,
             d_xattn_pin: mk_pin(tokens * d)?,
@@ -484,8 +480,6 @@ impl GpuOffload {
             q: Vec<f32>,
             k: Vec<f32>,
             v_: Vec<f32>,
-            g: Vec<f32>,
-            u: Vec<f32>,
         }
         let mut host_layers: Vec<HostLayer> = Vec::with_capacity(c.n_layers);
 
@@ -567,7 +561,7 @@ impl GpuOffload {
             self.rms_fwd(&self.normed2_dev[l], &self.x_attn_dev[l], self.gain_off[l][1], tokens, d);
             for j in 0..2 {
                 let p = &ps[4 + j];
-                let out_view = slot_view_f32(&self.gu_dev, j * tokens * f, tokens * f);
+                let out_view = slot_view_f32(&self.gu_dev[l], j * tokens * f, tokens * f);
                 self.tern
                     .accumulate_batched_wide_into(
                         &out_view,
@@ -581,15 +575,16 @@ impl GpuOffload {
                     )
                     .expect("offload gate/up fwd");
             }
-            d2h(&self.stream, &mut self.gu_pin, &self.gu_dev);
-            let g = self.gu_pin.as_slice()[0..tokens * f].to_vec();
-            let u = self.gu_pin.as_slice()[tokens * f..2 * tokens * f].to_vec();
-            let mut h = vec![0.0f32; tokens * f];
-            silu_glu_forward(&g, &u, &mut h);
-            // h → device (resident for the backward's ffn_sub site) → ONE
+            // silu-glu ON GPU (the silu-glu rung): gu stays
+            // device-resident (the backward's glu kernel re-reads it),
+            // h written device-side — the gu D2H / CPU silu-glu / h H2D
+            // crossings die; the bitexact exp class, identical to the
+            // CPU companion per GL1
+            self.rung4
+                .silu_glu_forward_wide_into(&self.h_dev[l], &self.gu_dev[l], tokens * f, W)
+                .expect("offload silu-glu fwd");
+            // h device-resident for the backward's ffn_sub site → ONE
             // rmsnorm launch into the n_d STE operand
-            self.h_pin.as_mut_slice().copy_from_slice(&h);
-            self.h2d(&self.h_dev[l], &self.h_pin);
             self.rms_fwd(&self.n_d_dev[l], &self.h_dev[l], self.gain_off[l][3], tokens, f);
             let p_down = &ps[6];
             self.tern
@@ -612,7 +607,7 @@ impl GpuOffload {
                 }
             }
 
-            host_layers.push(HostLayer { q, k, v_, g, u });
+            host_layers.push(HostLayer { q, k, v_ });
             x = x_out;
         }
 
@@ -795,12 +790,19 @@ impl GpuOffload {
             // forward, d_nd straight off the transpose output), then the
             // per-seq accumulation loop reads the precomputed rows
             self.rms_bwd(&self.h_dev[l], self.gain_off[l][3], &self.d_nd_dev, tokens, f);
-            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * f);
             d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * f);
 
-            let mut d_h = vec![0.0f32; f];
-            let mut d_g = vec![0.0f32; f];
-            let mut d_u = vec![0.0f32; f];
+            // silu-glu backward ON GPU (the silu-glu rung): d_h reads
+            // the rms backward's d_x output device-side, g/u are
+            // device-resident from the forward, d_g/d_u written straight
+            // into the dgu slots the gate/up transposes read — the dx
+            // D2H / CPU per-(s,t) glu loop / dgu H2D crossings die;
+            // ELEMENTWISE, so the whole-batch launch is bit-identical
+            // to the companion's per-row form (GL2)
+            self.rung4
+                .silu_glu_backward_wide_into(&self.dgu_dev, &self.gu_dev[l], &self.dx_dev, tokens * f, W)
+                .expect("offload silu-glu bwd");
+
             let mut fsub_scratch = vec![0.0f32; f];
             for s in 0..self.seqs {
                 for e in fsub_scratch.iter_mut() {
@@ -811,25 +813,11 @@ impl GpuOffload {
                     for e in 0..f {
                         fsub_scratch[e] += self.dw_pin.as_slice()[ti * f + e];
                     }
-                    for e in 0..f {
-                        d_h[e] = self.dx_pin.as_slice()[ti * f + e];
-                    }
-                    silu_glu_backward(
-                        &hl.g[ti * f..(ti + 1) * f],
-                        &hl.u[ti * f..(ti + 1) * f],
-                        &d_h,
-                        &mut d_g,
-                        &mut d_u,
-                    );
-                    self.dgu_pin.as_mut_slice()[ti * f..(ti + 1) * f].copy_from_slice(&d_g);
-                    self.dgu_pin.as_mut_slice()[tokens * f + ti * f..tokens * f + (ti + 1) * f]
-                        .copy_from_slice(&d_u);
                 }
                 for e in 0..f {
                     grads[off_ffn_sub + e] += fsub_scratch[e];
                 }
             }
-            self.h2d(&self.dgu_dev, &self.dgu_pin);
             for j in 0..2 {
                 let p = &ps[4 + j];
                 self.tern

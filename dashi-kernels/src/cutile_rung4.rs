@@ -561,6 +561,102 @@ pub mod kernels {
         }
         d_w.store(acc);
     }
+
+    /// The bitexact-exp construction on a `[W]` lane tile (the silu-glu
+    /// class's elementwise form): the IDENTICAL literals and op order
+    /// as [`bitexact_exp_tile`], shape-generic — the [1] form stays
+    /// untouched for the CE/attention kernels, and the GL gates pin
+    /// the [W] form's bit-identity against the CPU construction per W
+    /// (fail-closed on a cutile update).
+    fn bitexact_exp_tile_w<const W: i32>(x: Tile<f32, { [W] }>) -> Tile<f32, { [W] }> {
+        let neg87: Tile<f32, { [W] }> = broadcast_scalar(-87.0_f32, shape![W]);
+        let zero: Tile<f32, { [W] }> = broadcast_scalar(0.0_f32, shape![W]);
+        let escale: Tile<f32, { [W] }> = broadcast_scalar(0.00390625_f32, shape![W]);
+        let r = x * escale;
+        let mut p = broadcast_scalar(0.000024801587_f32, shape![W]);
+        p = p * r + broadcast_scalar(0.0001984127_f32, shape![W]);
+        p = p * r + broadcast_scalar(0.0013888889_f32, shape![W]);
+        p = p * r + broadcast_scalar(0.008333333_f32, shape![W]);
+        p = p * r + broadcast_scalar(0.041666668_f32, shape![W]);
+        p = p * r + broadcast_scalar(0.16666667_f32, shape![W]);
+        p = p * r + broadcast_scalar(0.5_f32, shape![W]);
+        p = p * r + broadcast_scalar(1.0_f32, shape![W]);
+        p = p * r + broadcast_scalar(1.0_f32, shape![W]);
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        p = p * p;
+        select(lt_tile(x, neg87), zero, p)
+    }
+
+    /// The silu-glu forward, the W-LANE elementwise form (dashi #4,
+    /// the silu-glu rung): per element the CPU companion
+    /// [`silu_glu_forward_bitexact`]'s op sequence verbatim —
+    /// `s = 1/(1+exp(−g))` (exp = the [W] bitexact construction; the
+    /// div at IEEE nearest-even, denormals unflushed — the rmsnorm/
+    /// CE-class pins), `out = (g·s)·u` (silu then the up product, the
+    /// companion's left-associative forms). ELEMENTWISE: element-wise
+    /// tile ops never reorder within a lane (C1), so each element runs
+    /// the companion's own serial chain — no cross-program reduction
+    /// anywhere. The mul+add pairs ride the STE-class
+    /// uncontracted-toolchain pin (GL1/GL2 gate them per W,
+    /// fail-closed). `gu` is `[2n]` (g at 0, u at n) read via
+    /// explicitly-indexed tile loads; `h` is `[n]`. Requires
+    /// `n % W == 0` (host-enforced).
+    #[cutile::entry()]
+    pub fn silu_glu_forward_wide<const W: i32>(
+        h: &mut Tensor<f32, { [W] }>,
+        gu: &Tensor<f32, { [-1] }>,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let blocks = n / W;
+        let part_gu = gu.partition(shape![W]);
+        let gt: Tile<f32, { [W] }> = part_gu.load([pid]);
+        let ut: Tile<f32, { [W] }> = part_gu.load([blocks + pid]);
+        let one: Tile<f32, { [W] }> = broadcast_scalar(1.0_f32, shape![W]);
+        let s = divf(one, one + bitexact_exp_tile_w(negf(gt)), rounding::NearestEven, ftz::Disabled);
+        let sil = gt * s;
+        h.store(sil * ut);
+    }
+
+    /// The silu-glu backward, the W-LANE elementwise form: per element
+    /// the CPU companion [`silu_glu_backward_bitexact`]'s op sequence
+    /// verbatim — `s = 1/(1+exp(−g))`, then
+    /// `silu' = s·(1 + g·(1−s))` (the one definition the GLU and MLGRU
+    /// backwards share, exp swapped), `d_g = (d_out·u)·silu'` and
+    /// `d_u = d_out·(g·s)` (the companion's left-associative forms).
+    /// ELEMENTWISE — no ordering constraint, no segmentation, no
+    /// t-bound (unlike the lm_head d_w: every element is visited in
+    /// both arms). `gu` is `[2n]` (g at 0, u at n), `d_out` is `[n]`;
+    /// `d_g`/`d_u` are the two `[n]` slot views of the `[2n]` dgu
+    /// buffer (host-side slot views, the gate/up-forward pattern).
+    /// Requires `n % W == 0` (host-enforced).
+    #[cutile::entry()]
+    pub fn silu_glu_backward_wide<const W: i32>(
+        d_g: &mut Tensor<f32, { [W] }>,
+        d_u: &mut Tensor<f32, { [W] }>,
+        gu: &Tensor<f32, { [-1] }>,
+        d_out: &Tensor<f32, { [-1] }>,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let blocks = n / W;
+        let part_gu = gu.partition(shape![W]);
+        let part_do = d_out.partition(shape![W]);
+        let gt: Tile<f32, { [W] }> = part_gu.load([pid]);
+        let ut: Tile<f32, { [W] }> = part_gu.load([blocks + pid]);
+        let dot: Tile<f32, { [W] }> = part_do.load([pid]);
+        let one: Tile<f32, { [W] }> = broadcast_scalar(1.0_f32, shape![W]);
+        let s = divf(one, one + bitexact_exp_tile_w(negf(gt)), rounding::NearestEven, ftz::Disabled);
+        let sp = s * (one + gt * (one - s));
+        d_g.store(dot * ut * sp);
+        d_u.store(dot * (gt * s));
+    }
 }
 
 /// Host-side dispatcher for the rung-4 kernel family (the
@@ -971,6 +1067,72 @@ impl CutileRung4 {
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
+
+    /// The silu-glu forward over `n` elements (the W-lane elementwise
+    /// form; `gu` is `[2n]`: g at 0, u at n; `h` is `[n]`). Fails
+    /// closed on shape mismatch, `n % w != 0`, or launch error.
+    pub fn silu_glu_forward_wide_into(
+        &self,
+        h: &Tensor<f32>,
+        gu: &Arc<Tensor<f32>>,
+        n: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if n == 0 || w_lane == 0 || n % w_lane != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if h.size() < n || gu.size() < 2 * n {
+            return Err(KernelError::Shape { expected: n, got: h.size() });
+        }
+        let stream = &self.stream;
+        let h_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                h.device_pointer().cu_deviceptr(),
+                h.context().clone(),
+                vec![n as i32],
+                vec![1],
+            )
+        };
+        kernels::silu_glu_forward_wide(h_view.partition([w_lane]), Arc::clone(gu), n as i32)
+            .generics(vec![w_lane.to_string()])
+            .sync_on(stream)
+            .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The silu-glu backward over `n` elements (the W-lane elementwise
+    /// form; `dgu` is the `[2n]` output — d_g at 0, d_u at n — written
+    /// through the two slot views; `gu` is `[2n]`, `d_out` is `[n]`).
+    /// Fails closed on shape mismatch, `n % w != 0`, or launch error.
+    pub fn silu_glu_backward_wide_into(
+        &self,
+        dgu: &Tensor<f32>,
+        gu: &Arc<Tensor<f32>>,
+        d_out: &Arc<Tensor<f32>>,
+        n: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if n == 0 || w_lane == 0 || n % w_lane != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if dgu.size() < 2 * n || gu.size() < 2 * n || d_out.size() < n {
+            return Err(KernelError::Shape { expected: 2 * n, got: dgu.size() });
+        }
+        let stream = &self.stream;
+        let dg_view = crate::cutile_ternary::slot_view_f32(dgu, 0, n);
+        let du_view = crate::cutile_ternary::slot_view_f32(dgu, n, n);
+        kernels::silu_glu_backward_wide(
+            dg_view.partition([w_lane]),
+            du_view.partition([w_lane]),
+            Arc::clone(gu),
+            Arc::clone(d_out),
+            n as i32,
+        )
+        .generics(vec![w_lane.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
 }
 
 /// The bit-exact attention companion (dashi #4 rung 4 class 2, behind
@@ -1107,6 +1269,66 @@ pub fn softmax_ce_backward_bitexact(
     for i in 0..logits.len() {
         let p = crate::cutile_ternary::bitexact_exp(logits[i] - m) / s;
         d_logits[i] = d_loss * (p - if i == target { 1.0 } else { 0.0 });
+    }
+}
+
+/// The bit-exact sigmoid (dashi #4, the silu-glu rung, behind
+/// `cutile`): [`crate::glu::sigmoid_f32`]'s op sequence verbatim with
+/// the ONE transcendental swapped — exp is
+/// [`crate::cutile_ternary::bitexact_exp`]. THE single definition the
+/// silu-glu companions share (the glu.rs single-definition discipline,
+/// carried across the seam): forward and backward both route through
+/// it, so the FFN's silu values cannot drift between passes.
+pub fn sigmoid_bitexact(z: f32) -> f32 {
+    1.0 / (1.0 + crate::cutile_ternary::bitexact_exp(-z))
+}
+
+/// The bit-exact silu: [`crate::glu::silu_f32`]'s form —
+/// `z·σ(z)` through [`sigmoid_bitexact`].
+pub fn silu_bitexact(z: f32) -> f32 {
+    let s = sigmoid_bitexact(z);
+    z * s
+}
+
+/// The bit-exact silu-glu companion, forward (behind `cutile`): the
+/// PRODUCTION [`crate::glu::silu_glu_forward`] op sequence verbatim
+/// with the exp swapped — `out[i] = silu(g[i])·u[i]`, silu through
+/// [`sigmoid_bitexact`]. The gate's reference for the GPU kernel
+/// [`kernels::silu_glu_forward_wide`] (zero delta), and the CPU arm's
+/// own computation under the tiny-ternary seam. The production libm
+/// kernels stay untouched — the f32 path, feature-off builds, and
+/// MLGRU keep them verbatim.
+pub fn silu_glu_forward_bitexact(g: &[f32], u: &[f32], out: &mut [f32]) {
+    assert_eq!(g.len(), u.len(), "g.len {} != u.len {}", g.len(), u.len());
+    assert_eq!(g.len(), out.len(), "g.len {} != out.len {}", g.len(), out.len());
+    for i in 0..g.len() {
+        out[i] = silu_bitexact(g[i]) * u[i];
+    }
+}
+
+/// The bit-exact silu-glu companion, backward: the PRODUCTION
+/// [`crate::glu::silu_glu_backward`] op sequence verbatim with the exp
+/// swapped — `silu'(z) = s·(1 + z·(1−s))` through
+/// [`sigmoid_bitexact`], `d_g[i] = d_out[i]·u[i]·silu'(g[i])` and
+/// `d_u[i] = d_out[i]·silu(g[i])` (the reference's
+/// left-associative forms). The gate's reference for the GPU kernel
+/// [`kernels::silu_glu_backward_wide`].
+pub fn silu_glu_backward_bitexact(
+    g: &[f32],
+    u: &[f32],
+    d_out: &[f32],
+    d_g: &mut [f32],
+    d_u: &mut [f32],
+) {
+    assert_eq!(g.len(), u.len(), "g.len {} != u.len {}", g.len(), u.len());
+    assert_eq!(g.len(), d_out.len(), "g.len {} != d_out.len {}", g.len(), d_out.len());
+    assert_eq!(g.len(), d_g.len(), "g.len {} != d_g.len {}", g.len(), d_g.len());
+    assert_eq!(g.len(), d_u.len(), "g.len {} != d_u.len {}", g.len(), d_u.len());
+    for i in 0..g.len() {
+        let s = sigmoid_bitexact(g[i]);
+        let silu_prime = s * (1.0 + g[i] * (1.0 - s));
+        d_g[i] = d_out[i] * u[i] * silu_prime;
+        d_u[i] = d_out[i] * (g[i] * s);
     }
 }
 
