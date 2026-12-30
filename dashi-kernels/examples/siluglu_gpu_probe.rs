@@ -252,9 +252,10 @@ fn main() {
     // obligation): the f64 analytic adjoint of J = ⟨silu(g)⊙u, R⟩
     // == f64 central differences at 1e-6 (formula), and the f32
     // companion + the GPU kernel inside the f32 band (the glu
-    // proptest's 1e-4 structure)
+    // proptest's 1e-4 structure). n=16 divides W=8 (the kernel's
+    // W-divisibility).
     {
-        let n = 12usize;
+        let n = 16usize;
         let mut rng = SplitMix64::new(0xFD61_u64);
         let draw64 = |rng: &mut SplitMix64| (rng.uniform(-2.0, 4.0)) as f64;
         let gf: Vec<f64> = (0..n).map(|_| draw64(&mut rng)).collect();
