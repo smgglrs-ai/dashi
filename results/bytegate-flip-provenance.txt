@@ -1,0 +1,9 @@
+bytegate flip provenance 2026-12-30T04:54:13+01:00
+host: gx10-d33b.local aarch64 | glibc: ldd (GNU libc) 2.39
+binary sha256: bc1d646ac05d1b66b5476e3e940e39a03724122ea7eec176fbeb97f4810dc497 (d33b native build of merged main 903fe355af66 WITH --features cutile)
+fingerprint: 0x4558c3d239152736 (gated at chain start)
+offload: run: gpu offload ACTIVE (dashi #4 production wiring: the ternary class on the GPU, bit-identical to CPU)
+gate A: rows 0..40000 == grok-tern-b128x.csv + resume-40000 sha == f148f1eccbb6b27ba8f1c10b3e94aadbc858fef4b41313d03fa7035334ec71ca
+gate B: 186 data rows == grok-tern-b128x-t90.csv; resume-41000..46000 + chronology.dshl shas == the preserved store; manifest identity lines equal (full diff in manifest-full-diff.txt)
+THE FLIP'S CONTRACT PROVEN AT THE FULL-RECORD LEVEL: the GPU-offloaded production path reproduces the CPU-recorded trajectory byte-for-byte.
+BYTEGATE-FLIP-COMPLETE

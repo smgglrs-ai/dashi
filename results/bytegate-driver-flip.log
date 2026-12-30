@@ -1,0 +1,16 @@
+[2026-12-30 03:17:07] === bytegate driver flip-d33b start (pid 2583978, host gx10-d33b.local, binary /home/fdupont/dashi-flip-round/dashi/target/release/dashi-exp @ 903fe355, built 2026-12-30 03:17:07) ===
+[2026-12-30 03:17:07] stage 0: fingerprint gate PASS (0x4558c3d239152736)
+[2026-12-30 03:17:07] stage 1: precheck b128 starting (500 offloaded steps vs committed b128x parent rows)
+[2026-12-30 03:18:28] stage 1: PRECHECK-PASS (b128 parent rows bit-identical through the OFFLOADED path through step 500)
+[2026-12-30 03:18:28] stage 2: det-gate --gpu-offload b128 (B=128, wd 0.1) starting (arm A = production, auto-offloaded)
+[2026-12-30 03:24:26] stage 2: det-gate b128 PASS (3-arm: production-offloaded == driver-CPU == driver-GPU) — pre-burn gates green, THE RUN starting
+[2026-12-30 03:24:26] stage 3: b128x-t90 byte-gate run starting (0->46000, offloaded)
+[2026-12-30 04:54:13] stage 3: run exited rc=0 (0 expected; 124 = deadline truncation, partials on disk)
+[2026-12-30 04:54:13] stage 4: GATE A PASS (rows 0..40000 + resume-40000 sha == the preserved point — the recorded t90 gate reproduced through the OFFLOADED production path)
+memorization step: 1250 (val_acc 0.4067 there)
+generalization step (val_acc >= 0.90): 41750
+final @ step 46000: train_loss=0.004301 train_acc=1.0000 val_loss=0.036830 val_acc=0.9940
+GROKKING SIGNATURE: NOT observed
+[2026-12-30 04:54:13] stage 5: GATE B PASS (186 data rows + resume-41000..46000 + chronology + manifest identity == the preserved record, through the OFFLOADED production path)
+[2026-12-30 04:54:13] STAGE bytegate-flip COMPLETE
+[2026-12-30 04:54:14] === bytegate driver flip COMPLETE (gates A+B PASS, offloaded) ===

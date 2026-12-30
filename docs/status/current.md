@@ -1,6 +1,60 @@
 # dashi status — current
 
-Last updated: 2026-12-30 (org #9 wave 3 — **THE DEPENDENCY VERSIONS
+# dashi status — current
+
+Last updated: 2026-12-30 (dashi #4 flip merge — **THE FLIP IS MERGED AND
+GATED: `feat/gpu-kernels` onto main at `903fe35`, executing the owner's
+gate-5 ruling ("We need to wire dashi's GPU. It is important to have GPU
+to be able to scale.", 2026-12-29, recorded on dashi #4). The merge:
+a true merge onto the post-sweep main `8fbb920` (the staged fast-forward
+was superseded by org #9 wave 3's round close), ONE conflict — the
+docs/status prepend-clash — resolved keeping BOTH entries newest-first,
+marker-swept, gated on the workspace battery 242/0 per the merge
+discipline. The merged-tip binary is sha-IDENTICAL to the pre-merge
+branch-tip build (the merge is code-neutral, binary-proven). THE
+MERGED-TIP GATES (9b99, X925-pinned): fingerprint PASS
+0x4558c3d239152736; workspace 242/0; dashi-kernels 65/65; ring gates
+green; the full GPU probe battery ALL GATES PASS with all nine
+fingerprints G5-G13 identical to the record; det-gate ON≡OFF at smoke
+(`0xbdaaf9c4d3ec029f`) AND the arm shape (`0x5363a3bc2f32defc` == the
+rung-3 recorded value — the cross-session bit-identity pin holds
+through rebase + flip + merge). CROSS-HOST PAIR (a772, the
+sha-verified-binary protocol): the same binaries run ALL GATES PASS
+with identical fingerprints — G11-G13's first a772 execution (cold
+JIT) included — and both det-gate checksums match. THE RESUME-TAIL
+BYTE-GATE (the round-class standard per the tiering): pure resume from
+the preserved Gate-A anchor resume-40000 (`f148f1ec…`), 40000→46000
+through the OFFLOADED production path, rc=0 in ~12 min — 24/24 CSV
+tail rows == the committed t90 record, resume-41000..46000 shas == the
+preserved family, and the segment's chronology.dshl == the preserved
+full-record sidecar BYTE-FOR-BYTE. THE FULL-REPLAY ARC SWEEP (d33b,
+the queued-then-completed merge-class gate): the staged
+bytegate-driver-flip-d33b.sh through the offloaded path — stage-0
+fingerprint PASS, stage-1 PRECHECK PASS (the b128 offload debut: 500
+offloaded steps == the committed parent rows), stage-2 the 3-arm
+det-gate at b128 PASS, THE RUN 0→46000 offloaded at ~72 ms/step ≈ 8×
+vs the CPU form (8h19m → ~1h45m), gates A+B gates A+B PASS — rows 0..40000 ==
+the committed parent CSV + the regenerated resume-40000 sha == the
+preserved anchor f148f1ec…; all 186 data rows + resume-41000..46000 +
+chronology + manifest identity == the preserved record — THE FLIP'S
+CONTRACT PROVEN AT THE FULL-RECORD LEVEL: the GPU-offloaded production
+path reproduces the CPU-recorded trajectory byte-for-byte, rc=0 in
+1h29m47s vs the CPU form's 8h19m38s (5.6x end-to-end, ~11x train-only
+at ~52 ms/step), T_90(B=128)=41,750 and the final 0.994/0.0368
+reproducing bit-identically through the offloaded path (binary
+bc1d646a…, the d33b native build of 903fe355af66 WITH --features
+cutile; receipts committed as results/bytegate-flip-*).
+Process note recorded honestly: the resume-tail driver's first pass
+aborted on a transcription typo in its OWN constant — the checker
+failed closed; the standalone re-verification from the completed
+artifacts passes clean (the failure was in the checker, not the data).
+The a772↔d33b fabric leg (the last unmeasured pair, tempura #53's
+pair-map): measured — the pair-map COMPLETE (uni
+3/4 clean at 11.55-11.83 GB/s with one first-leg freeze of the
+recorded nondeterministic fresh-QP class — this time DESPITE the RWQE
+sink; reverse 11.46; bidi 3/3 clean, both directions at the full
+ceiling concurrently, combined ~23 GB/s; the appended record + the
+updated pair-map on tempura #53, comment 8201441582). Before this: org #9 wave 3 — **THE DEPENDENCY VERSIONS
 SWEEP IS CLEAN: the collectives re-pin is BYTE-NEUTRAL, proven by the
 full-replay byte-gate at the recorded 8h19m class**. Census (cargo-deny
 0.21.0, org shared default @ v5): the default tree advisory-clean +
