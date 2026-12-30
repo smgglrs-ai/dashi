@@ -1,6 +1,45 @@
 # dashi status — current
 
-Last updated: 2026-12-30 (dashi #4 **THE SILU-GLU RUNG — the offloaded
+Last updated: 2026-12-30 (org #9 wave-in **THE TOOLCHAIN
+ALIGNMENT: dashi joins the org stable floor — `rust-toolchain.toml`
+pins rustc 1.101.0 (4fe83d837 2026-12-22) + clippy/rustfmt at the repo
+root (commit `67ef613`; dashi had NO pin — every build ran the host's
+AMBIENT toolchain: the laptop's rustup default 1.99.1, Fedora's
+1.100.0, the GB10s' defaults). THE BYTE-GATE RE-BASELINE OBLIGATION
+(the round's load-bearing note): the byte-gates (resume-tail,
+full-replay) were built under ambient toolchains, so EVERY future gate
+run builds under the pin and the lineages re-baseline at the next
+standing gate run — the laptop host-class fingerprint is UNCHANGED
+under 1.101.0 (`0x4558c3d239152736` == the standing record; the tempura
+ppl-bit-neutrality class — 1.101.0 codegen expected numerics-neutral),
+the known diff class is the manifest's `host_rustc` provenance line
+(manifest.rs writes `rustc --version` at launch; the CSV header comment
+carries the same class), so byte-compares against toolchain-older
+preserved manifests trip on PROVENANCE, not numerics — and
+re-certification stays on dashi's own track per the ee8df0a tiering
+(round-class closes: resume-tail; arc/merge-class: full-replay); THIS
+ROUND RECORDS THE OBLIGATION, IT DOES NOT RUN THE GATES. Verified +
+recorded: no model-hub dependency (zero matches across the workspace
+manifests + the committed lock — the ruling's v0.1.3 adoption N/A);
+deny.yml installs NO Rust toolchain (cargo-deny runs container-side via
+the SHA-pinned EmbarkStudios action) and pages.yml installs Zola only —
+nothing to pin in either; verus-verified/ keeps its own 1.96.0 pin (the
+directory-local file wins for its own invocations); zero version churn
+(no tag, no manifest/dependency/lock change, no src change; the
+silu-glu round's receipts untouched). BATTERY under the pin (laptop,
+rustup shim — plain-PATH cargo is Fedora 1.100.0 and ignores the pin
+file): workspace **242/0/0 across 19 suites** (feature-off; the GPU
+battery is `required-features cutile`, NOT `#[ignore]` — the ignore
+class is EMPTY by construction) + **Verus 161/161**. Informational,
+UN-gated in dashi, recorded for the org #10 debt ledger (not burned —
+zero-churn): fmt --check reports **43 files** (the rustfmt 1.12.0
+version-delta class; the tree was formatted under an older ambient
+rustfmt) + clippy `-D warnings` **16 sites** (dashi-kernels 15 +
+dashi-train 1: needless_range_loop ×7, too_many_arguments ×7,
+cloned_instead_of_copy ×1, clamp-pattern ×1) — both pre-existing
+relative to the pin diff. Green CI: deny run **52766234024** success on
+`67ef613` (the only workflow the pin diff triggers). Board record:
+org #9 comment 8223451736.** Before this: dashi #4 **THE SILU-GLU RUNG — the offloaded
 step's last big CPU island is offloaded and the identity seam EXTENDS
 BY DECLARATION: the silu-glu class (the ~3 ms of the 22.2 ms offloaded
 step) now runs on the GB10s' GPU as two W-lane elementwise kernels
