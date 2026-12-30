@@ -86,7 +86,28 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     at zero delta;
                     the flip's ON≡OFF invariant is untouched by all
                     three (rmsnorm preserves it; the others sit beside
-                    the path); cutile_ternary.rs
+                    the path); + the lm_head linear family
+                    (2026-12-30, the lm_head rung): the GEMV forward
+                    ([1]-grid EXTRACT form) + the d_x lane form + the
+                    d_w SEGMENTED outer product — GENERIC-f32-products
+                    class, bit-exact vs the production CPU kernels
+                    (linear_forward/linear_backward; NO companion — the
+                    STE's measured-uncontracted toolchain property; the
+                    extract×generic product form is the rung's one new
+                    pin, L1); the d_w t-bound at SEQ−1 EXACTLY (the
+                    position-(SEQ−1) d_logits rows are d_loss·p — NOT
+                    zero, unlike the STE's — so the bound must match
+                    production, L4's adversarial control); WIRED into
+                    the offload (w_lm H2D once/step, normed_f +
+                    d_logits device-resident, dn_dev written
+                    device-side, d_w via the disjoint-range copy) —
+                    identity-PRESERVING (the standing det-gate
+                    checksums reproduce through the wiring; the
+                    wired-tip anchor's resume-tail replays
+                    bit-identically, so NO new anchor), the offloaded
+                    step 28.3 → 22.2 ms/step (13.1× vs the CPU form);
+                    fingerprint G15, gated at zero delta, cross-host
+                    identical; cutile_ternary.rs
                     (feat/gpu-kernels, dashi #4 rungs 1-2, DEFAULT-OFF
                     `cutile` feature): the batched ternary kernel family
                     on the GB10s' sm_121 GPU through the org's cuda-oxide

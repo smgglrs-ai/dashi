@@ -1,6 +1,55 @@
 # dashi status — current
 
-Last updated: 2026-12-30 (dashi #4 **THE GGUF/SERVING RUNGS — the
+Last updated: 2026-12-30 (dashi #4 **THE lm_head RUNG — the wiring
+round's measured next PERF lever is OFFLOADED, gated, and
+IDENTITY-PRESERVING: the lm_head linear class (the ~9 ms-estimated,
+6.1 ms-measured class of the 28.3 ms offloaded step) now runs on the
+GB10s' GPU as three kernels — the GEMV forward ([1]-grid extract
+form), the d_x lane form, and the d_w SEGMENTED outer product — all
+BIT-EXACT vs the production CPU kernels at ZERO delta. THE CLASS
+DETERMINATION (recorded on #4 BEFORE the kernels): the lm_head GEMM is
+a GENERIC-f32-products class = the STE/rmsnorm class — IDENTITY-
+PRESERVING, no companion, no new identity boundary — with ONE new
+empirical pin (the forward's extract×generic form; the d_x/d_w forms
+were C2/B8-pinned); the pin HELD (L1 zero-delta everywhere), and the
+d_w t-bound is SEQ−1 EXACTLY (the position-3 d_logits rows are
+d_loss·p — NOT zero, unlike the STE's zero d_resid rows — so the
+bound must match production; L4's adversarial control proves both the
+bound AND the s-grouping discriminate). The wiring kills the
+normed_f/d_logits crossings and the CPU per-position lm_head loops
+(w_lm H2D once/step, logits D2H once for target staging, dn_dev
+written device-side, d_w via the disjoint-range copy — the STE
+argument). THE NUMBERS: offloaded step 28.301 → 22.202 ms/step =
+−6.1 ms (−21%) = 13.1× vs the CPU form (290.4 measured same-arm);
+THE IDENTITY IS PRESERVED — the standing wired-tip det-gate checksums
+reproduce EXACTLY through the new wiring on BOTH GB10s
+(0xdc577892573440ad smoke / 0x0e4373082fba4423 arm, cpu==gpu), the
+wired-tip anchor's RESUME-TAIL replays BIT-IDENTICALLY (1000→2000
+offloaded: 4/4 tail CSV rows, all four continuation shas, the sidecar
+byte-for-byte — NO new anchor needed, the standing anchor stays the
+byte-gate base), fingerprint **G15 `0xfe52abfe70006a34`** cross-host
+identical (dashi-exp `afe3f4be…` / probe `bea5eb74…` sha-identical on
+the GB10 pair). GATES: the probe battery ALL GATES PASS (L1-L6:
+zero-delta at 4 shapes × 2 draws × W ∈ {8,16,32} + launch determinism,
+both L4 controls discriminate, L5 FD formula + f32 band, L6 fault
+injection TRIPPED; G5-G14 all preserved); workspace **242/0** (laptop,
+feature-off — every change behind `cutile`); dashi-model cutile 73/0 +
+dashi-exp 71/0 (a772). Commits: `e8f6b32` (the class) + `2b2c8a6`
+(the probe-build fix — the f64-draw cast) + `ca821bd` (debt: the
+attn_fwd feature-off warning). THE NEW STEP DECOMPOSITION (measured):
+~15 ms ternary GPU (the serial-chain-is-the-spec plateau) + ~2.9 ms
+lm_head GPU (kernels + w_lm/logits/lm_dw crossings) + ~3 ms silu-glu +
+~1.5 ms residual/embedding/attention-bwd CPU + crossings — the next
+perf levers are the silu-glu class (~3 ms, the same lane/extract
+pattern) and the ternary plateau (toolchain-level, the recorded
+spike-negative). PROCESS NOTES (honest register): the first gates
+driver piped the probe build through `tail`, so a probe-build break
+was swallowed and the STALE probe ran the OLD arms — the driver now
+chains `&&` (fail-closed at the script level too), and the fix commit
+records it; the baseline (3-arm det-gate + probe + bench at the
+unmodified tip) ran FIRST and reproduced the standing checksums +
+binary shas (`9ef6b7c5…`/`ba9317f2…`) before any change landed.**
+Before this: dashi #4 **THE GGUF/SERVING RUNGS — the
 bridge's other half is CLOSED: dashi trains → exports → tempura serves,
 oracle-gated end-to-end under the NEW identity at BOTH marks, and the
 serving-seam-vs-training-identity question is RESOLVED BY MEASUREMENT:
