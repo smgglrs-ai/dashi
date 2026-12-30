@@ -3482,6 +3482,515 @@ fn main() {
         println!("G14 attention-batched gpu-output fingerprint: 0x{g14:016x}");
     }
 
+    // ---- L1-L6: the lm_head linear family (dashi #4, the lm_head rung) --
+    // The class determination's gates: the GENERIC-f32-products GEMM vs
+    // the production CPU kernels (linear_forward/linear_backward — NO
+    // companion: the identity-preserving class), the two-level (s, t)
+    // accumulation grouping, the SEQ−1 t-bound (the position-(SEQ−1)
+    // rows have no target — their d_logits are `d_loss·p`, NOT zero,
+    // so the bound must be pinned, unlike the segmented STE), the FD
+    // obligation, fault injection, and the W-sweep per form.
+    {
+        use dashi_kernels::cutile_rung4::CutileRung4;
+        use dashi_kernels::linear::{linear_backward, linear_forward};
+
+        let rung4 = CutileRung4::from_stream(stream.clone());
+        let mut lm_ok = true;
+        let mut lm_outs: Vec<Vec<f32>> = Vec::new();
+
+        /// The lm_head d_w reference — the production harness's two-level
+        /// accumulation over the batch: per sequence, the per-seq scratch
+        /// built t-ascending from 0 over the VISITED positions (0..seq−1
+        /// — the last position of each sequence has no target), then the
+        /// whole per-seq buffer added s-ascending into the batch
+        /// accumulator. The per-position contribution is linear_backward's
+        /// own d_w half (d_w[i·k+l] = d_y[i]·x[l], single mul, no
+        /// reduction).
+        fn lm_dw_reference(
+            m: usize,
+            v: usize,
+            k: usize,
+            seq: usize,
+            dy: &[f32],
+            x: &[f32],
+        ) -> Vec<f32> {
+            assert!(m % seq == 0, "m {m} not a multiple of seq {seq}");
+            let mut acc = vec![0.0f32; v * k];
+            let mut g = vec![0.0f32; v * k];
+            for s in 0..(m / seq) {
+                for e in g.iter_mut() {
+                    *e = 0.0;
+                }
+                for t in 0..(seq - 1) {
+                    let ti = s * seq + t;
+                    for i in 0..v {
+                        let dyi = dy[ti * v + i];
+                        for l in 0..k {
+                            g[i * k + l] += dyi * x[ti * k + l];
+                        }
+                    }
+                }
+                for e in 0..v * k {
+                    acc[e] += g[e];
+                }
+            }
+            acc
+        }
+
+        // The arm set: (v, k, tokens, seq) — the recorded arm shape, the
+        // smoke shape, and two genericity shapes (seq=3 pins the SEQ−1
+        // bound at a second value; k=8/16 pin the W-divisibility).
+        let lm_arms: [(usize, usize, usize, usize); 4] = [
+            (98, 128, 256, 4), // the arm shape: v98 × d128, B64×SEQ4
+            (98, 32, 64, 4),   // the smoke shape: d32 × B16
+            (14, 8, 8, 2),     // genericity: k=8 (W=8), seq=2
+            (5, 16, 6, 3),     // genericity: seq=3 — the bound at a second SEQ
+        ];
+
+        for &(v, k, m, seq) in &lm_arms {
+            for draw in ["realistic", "stress"] {
+                for &w_lane in &[8usize, 16, 32] {
+                    if k % w_lane != 0 {
+                        continue;
+                    }
+                    let seed = 0x1E40_0000u64
+                        ^ ((v as u64) << 44)
+                        ^ ((k as u64) << 30)
+                        ^ ((m as u64) << 12)
+                        ^ (seq as u64)
+                        ^ (w_lane as u64)
+                        ^ (draw.len() as u64);
+                    let bound = if draw == "stress" { 100.0 } else { 3.0 };
+                    let mut rng = SplitMix64::new(seed);
+                    let w: Vec<f32> = (0..v * k).map(|_| rng.uniform(-0.5 * bound, 1.0 * bound)).collect();
+                    let x: Vec<f32> = (0..m * k).map(|_| rng.uniform(-bound, 2.0 * bound)).collect();
+                    let dy: Vec<f32> = (0..m * v).map(|_| rng.uniform(-0.5 * bound, 1.0 * bound)).collect();
+
+                    // L1: the forward — bit-exact vs the production
+                    // per-token linear_forward loop (the extract×generic
+                    // combination's pin: the rung's ONE new seam), plus
+                    // launch determinism
+                    let mut logits_cpu = vec![0.0f32; m * v];
+                    for t in 0..m {
+                        linear_forward(v, k, &x[t * k..(t + 1) * k], &w, &mut logits_cpu[t * v..(t + 1) * v]);
+                    }
+                    let x_dev = Arc::new(
+                        api::copy_host_vec_to_device::<f32>(&Arc::new(x.clone()))
+                            .sync_on(&stream)
+                            .expect("H2D lm x"),
+                    );
+                    let w_dev = Arc::new(
+                        api::copy_host_vec_to_device::<f32>(&Arc::new(w.clone()))
+                            .sync_on(&stream)
+                            .expect("H2D lm w"),
+                    );
+                    let logits_dev = Arc::new(api::zeros::<f32>(&[m * v]).sync_on(&stream).expect("alloc logits"));
+                    rung4
+                        .lm_head_forward_wide_into(&logits_dev, &x_dev, &w_dev, m, v, k, w_lane)
+                        .expect("lm fwd 1");
+                    let lg1 = logits_dev.clone().to_host_vec().sync_on(&stream).expect("D2H lm 1");
+                    rung4
+                        .lm_head_forward_wide_into(&logits_dev, &x_dev, &w_dev, m, v, k, w_lane)
+                        .expect("lm fwd 2");
+                    let lg2 = logits_dev.clone().to_host_vec().sync_on(&stream).expect("D2H lm 2");
+                    let (mm, maxd) = bit_compare(&lg1, &logits_cpu);
+                    let (mm2, _) = bit_compare(&lg2, &lg1);
+                    let ok = mm == 0 && mm2 == 0;
+                    println!(
+                        "L1 lm fwd v={v} k={k} m={m} W={w_lane} draw={draw}: mismatches_vs_cpu={mm} mismatches_launch2={mm2} max_delta={maxd:.3e} {}",
+                        if ok { "PASS" } else { "FAIL" }
+                    );
+                    if !ok {
+                        lm_ok = false;
+                        failures.push(format!("L1 lm fwd v={v} k={k} m={m} W={w_lane} draw={draw}"));
+                    }
+                    lm_outs.push(lg1);
+
+                    // L2: the input adjoint — bit-exact vs the production
+                    // per-row linear_backward's d_x half, ALL rows pinned
+                    // (the position-(SEQ−1) rows are computed-but-unread
+                    // downstream — the CE kernels' own class; the per-row
+                    // chain is identical math), plus launch determinism
+                    let mut dx_cpu = vec![0.0f32; m * k];
+                    {
+                        let mut dx_row = vec![0.0f32; k];
+                        let mut dw_scratch = vec![0.0f32; v * k];
+                        for t in 0..m {
+                            linear_backward(v, k, &x[t * k..(t + 1) * k], &w, &dy[t * v..(t + 1) * v], &mut dx_row, &mut dw_scratch);
+                            dx_cpu[t * k..(t + 1) * k].copy_from_slice(&dx_row);
+                        }
+                    }
+                    let dy_dev = Arc::new(
+                        api::copy_host_vec_to_device::<f32>(&Arc::new(dy.clone()))
+                            .sync_on(&stream)
+                            .expect("H2D lm dy"),
+                    );
+                    let dx_dev = Arc::new(api::zeros::<f32>(&[m * k]).sync_on(&stream).expect("alloc dx"));
+                    rung4
+                        .lm_head_dx_wide_into(&dx_dev, &w_dev, &dy_dev, m, v, k, w_lane)
+                        .expect("lm dx 1");
+                    let dx1 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dx 1");
+                    rung4
+                        .lm_head_dx_wide_into(&dx_dev, &w_dev, &dy_dev, m, v, k, w_lane)
+                        .expect("lm dx 2");
+                    let dx2 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dx 2");
+                    let (mm, maxd) = bit_compare(&dx1, &dx_cpu);
+                    let (mm2, _) = bit_compare(&dx2, &dx1);
+                    let ok = mm == 0 && mm2 == 0;
+                    println!(
+                        "L2 lm dx v={v} k={k} m={m} W={w_lane} draw={draw}: mismatches_vs_cpu={mm} mismatches_launch2={mm2} max_delta={maxd:.3e} {}",
+                        if ok { "PASS" } else { "FAIL" }
+                    );
+                    if !ok {
+                        lm_ok = false;
+                        failures.push(format!("L2 lm dx v={v} k={k} m={m} W={w_lane} draw={draw}"));
+                    }
+                    lm_outs.push(dx1);
+
+                    // L3: the weight gradient — bit-exact vs the harness's
+                    // two-level (s, t) accumulation with the SEQ−1 bound,
+                    // plus launch determinism
+                    let dw_cpu = lm_dw_reference(m, v, k, seq, &dy, &x);
+                    let dw_dev = Arc::new(api::zeros::<f32>(&[v * k]).sync_on(&stream).expect("alloc dw"));
+                    rung4
+                        .lm_head_dw_segmented_wide_into(&dw_dev, &dy_dev, &x_dev, m, v, k, seq, w_lane)
+                        .expect("lm dw 1");
+                    let dw1 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dw 1");
+                    rung4
+                        .lm_head_dw_segmented_wide_into(&dw_dev, &dy_dev, &x_dev, m, v, k, seq, w_lane)
+                        .expect("lm dw 2");
+                    let dw2 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dw 2");
+                    let (mm, maxd) = bit_compare(&dw1, &dw_cpu);
+                    let (mm2, _) = bit_compare(&dw2, &dw1);
+                    let ok = mm == 0 && mm2 == 0;
+                    println!(
+                        "L3 lm dw v={v} k={k} m={m} seq={seq} W={w_lane} draw={draw}: mismatches_vs_cpu={mm} mismatches_launch2={mm2} max_delta={maxd:.3e} {}",
+                        if ok { "PASS" } else { "FAIL" }
+                    );
+                    if !ok {
+                        lm_ok = false;
+                        failures.push(format!("L3 lm dw v={v} k={k} m={m} seq={seq} W={w_lane} draw={draw}"));
+                    }
+                    lm_outs.push(dw1);
+                }
+            }
+        }
+
+        // L4: the adversarial controls (the B8d class) — prove the
+        // comparison basis DISCRIMINATES the two structural properties
+        // the kernel must reproduce:
+        // (a) the SEQ−1 t-bound: position-(SEQ−1) d_y rows are NOT
+        //     accumulated (a wrong-bound kernel picks them up; craft
+        //     d_y where they are huge);
+        // (b) the s-grouping: the two-level chain ≠ the flat token
+        //     chain on the 2^24 construction.
+        {
+            let (v, k, m, seq) = (98usize, 128usize, 8usize, 4usize); // 2 sequences
+            let mut dy = vec![0.0f32; m * v];
+            let mut x = vec![0.0f32; m * k];
+
+            // (a) the bound: visited rows contribute 1.0 at element
+            // (0, 0); the position-3 rows carry 1e4 there — a
+            // wrong-bound kernel's output differs by ~3e4 per sequence
+            for s in 0..(m / seq) {
+                for t in 0..(seq - 1) {
+                    dy[(s * seq + t) * v] = 1.0;
+                    x[(s * seq + t) * k] = 1.0;
+                }
+                dy[(s * seq + seq - 1) * v] = 1e4;
+                x[(s * seq + seq - 1) * k] = 1.0;
+            }
+            let dw_bound_ref = lm_dw_reference(m, v, k, seq, &dy, &x);
+            // the all-rows form (the wrong bound) — same s-grouping, but
+            // t in 0..seq: must DIFFER from the bounded reference
+            let mut dw_all_rows = vec![0.0f32; v * k];
+            {
+                let mut g = vec![0.0f32; v * k];
+                for s in 0..(m / seq) {
+                    for e in g.iter_mut() {
+                        *e = 0.0;
+                    }
+                    for t in 0..seq {
+                        let ti = s * seq + t;
+                        for i in 0..v {
+                            let dyi = dy[ti * v + i];
+                            for l in 0..k {
+                                g[i * k + l] += dyi * x[ti * k + l];
+                            }
+                        }
+                    }
+                    for e in 0..v * k {
+                        dw_all_rows[e] += g[e];
+                    }
+                }
+            }
+            let disc_a = dw_bound_ref != dw_all_rows;
+
+            let dy_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(dy.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D l4 dy"),
+            );
+            let x_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(x.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D l4 x"),
+            );
+            let dw_dev = Arc::new(api::zeros::<f32>(&[v * k]).sync_on(&stream).expect("alloc l4 dw"));
+            rung4
+                .lm_head_dw_segmented_wide_into(&dw_dev, &dy_dev, &x_dev, m, v, k, seq, 32)
+                .expect("l4 dw");
+            let dw_gpu = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l4 dw");
+            let (mm_a, _) = bit_compare(&dw_gpu, &dw_bound_ref);
+
+            // (b) the grouping: seq 0's inner sum lands exactly on 2^24
+            // (2^23 + 2^23 + 0); every later sequence contributes three
+            // +1s — the grouped chain keeps them (2^24 + 3 → 2^24 + 4,
+            // ulp(2^24) = 2), the flat chain's +1s each round back to
+            // 2^24 forever (ties-to-even) — B8d's construction, adapted
+            let mut dy2 = vec![0.0f32; m * v];
+            let mut x2 = vec![0.0f32; m * k];
+            dy2[0] = 1.0;
+            x2[0] = 8388608.0; // 2^23
+            dy2[v] = 1.0;
+            x2[k] = 8388608.0; // 2^23 — seq-0 inner sum = 2^24 exactly
+            for s in 1..(m / seq) {
+                for t in 0..(seq - 1) {
+                    dy2[(s * seq + t) * v] = 1.0;
+                    x2[(s * seq + t) * k] = 1.0;
+                }
+            }
+            let dw_grouped_ref = lm_dw_reference(m, v, k, seq, &dy2, &x2);
+            // the flat t-ascending chain (the wrong grouping)
+            let mut dw_flat = vec![0.0f32; v * k];
+            for t in 0..m {
+                if t % seq == seq - 1 {
+                    continue;
+                }
+                for i in 0..v {
+                    let dyi = dy2[t * v + i];
+                    for l in 0..k {
+                        dw_flat[i * k + l] += dyi * x2[t * k + l];
+                    }
+                }
+            }
+            let disc_b = dw_grouped_ref != dw_flat;
+
+            let dy2_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(dy2.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D l4b dy"),
+            );
+            let x2_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(x2.clone()))
+                    .sync_on(&stream)
+                    .expect("H2D l4b x"),
+            );
+            rung4
+                .lm_head_dw_segmented_wide_into(&dw_dev, &dy2_dev, &x2_dev, m, v, k, seq, 32)
+                .expect("l4b dw");
+            let dw2_gpu = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l4b dw");
+            let (mm_b, _) = bit_compare(&dw2_gpu, &dw_grouped_ref);
+
+            let ok = disc_a && mm_a == 0 && disc_b && mm_b == 0;
+            println!(
+                "L4 lm dw adversarial: bound_discriminates={} bound_mismatches={mm_a} grouping_discriminates={} grouping_mismatches={mm_b} {}",
+                if disc_a { "YES" } else { "NO" },
+                if disc_b { "YES" } else { "NO" },
+                if ok { "PASS" } else { "FAIL" }
+            );
+            if !ok {
+                lm_ok = false;
+                failures.push("L4 lm dw adversarial controls".into());
+            }
+            lm_outs.push(dw_gpu);
+            lm_outs.push(dw2_gpu);
+        }
+
+        // L5: the FD gate (dashi law — the backward's obligation runs
+        // regardless of the bit verdict): f64 central differences of
+        // J = Σ_t ⟨linear_fwd(x_t, w), d_y_t⟩ validate the f64 analytic
+        // adjoint (formula), and the GPU f32 outputs sit inside the f32
+        // band (implementation) — the linear.rs proptest's own two-tier
+        // form, over one arm shape. The d_y rows for the position-3
+        // tokens are zeroed so the flat f64 analytic (all tokens)
+        // equals the kernel's bounded form (position-3 contributes
+        // exactly nothing) — the band then measures implementation
+        // error, not the bound.
+        {
+            let (v, k, m, seq) = (98usize, 128usize, 8usize, 4usize);
+            let mut rng = SplitMix64::new(0xFD1E_u64);
+            let xf64: Vec<f64> = (0..m * k).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let wf64: Vec<f64> = (0..v * k).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let mut dyf64: Vec<f64> = (0..m * v).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            for t in 0..m {
+                if t % seq == seq - 1 {
+                    for i in 0..v {
+                        dyf64[t * v + i] = 0.0;
+                    }
+                }
+            }
+
+            let j = |x: &[f64], w: &[f64]| -> f64 {
+                let mut total = 0.0f64;
+                for t in 0..m {
+                    for i in 0..v {
+                        let mut acc = 0.0f64;
+                        for l in 0..k {
+                            acc += w[i * k + l] * x[t * k + l];
+                        }
+                        total += acc * dyf64[t * v + i];
+                    }
+                }
+                total
+            };
+            // the f64 analytic adjoint (the batch objective's true gradient)
+            let mut dx64 = vec![0.0f64; m * k];
+            let mut dw64 = vec![0.0f64; v * k];
+            for t in 0..m {
+                for l in 0..k {
+                    let mut acc = 0.0f64;
+                    for i in 0..v {
+                        acc += wf64[i * k + l] * dyf64[t * v + i];
+                    }
+                    dx64[t * k + l] = acc;
+                }
+            }
+            for i in 0..v {
+                for l in 0..k {
+                    let mut acc = 0.0f64;
+                    for t in 0..m {
+                        acc += dyf64[t * v + i] * xf64[t * k + l];
+                    }
+                    dw64[i * k + l] = acc;
+                }
+            }
+            let h = 1e-6f64;
+            let mut fd_ok = true;
+            for idx in 0..16usize {
+                let mut xp = xf64.clone();
+                let mut xm = xf64.clone();
+                xp[idx] += h;
+                xm[idx] -= h;
+                let fd = (j(&xp, &wf64) - j(&xm, &wf64)) / (2.0 * h);
+                if (fd - dx64[idx]).abs() > 1e-6 * (1.0 + dx64[idx].abs()) {
+                    fd_ok = false;
+                }
+            }
+            for idx in 0..16usize {
+                let mut wp = wf64.clone();
+                let mut wm = wf64.clone();
+                wp[idx] += h;
+                wm[idx] -= h;
+                let fd = (j(&xf64, &wp) - j(&xf64, &wm)) / (2.0 * h);
+                if (fd - dw64[idx]).abs() > 1e-6 * (1.0 + dw64[idx].abs()) {
+                    fd_ok = false;
+                }
+            }
+
+            // the f32 band: the GPU outputs vs the f64 analytic
+            let x32: Vec<f32> = xf64.iter().map(|&v| v as f32).collect();
+            let w32: Vec<f32> = wf64.iter().map(|&v| v as f32).collect();
+            let dy32: Vec<f32> = dyf64.iter().map(|&v| v as f32).collect();
+            let x_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(x32))
+                    .sync_on(&stream)
+                    .expect("H2D l5 x"),
+            );
+            let w_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(w32))
+                    .sync_on(&stream)
+                    .expect("H2D l5 w"),
+            );
+            let dy_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(dy32))
+                    .sync_on(&stream)
+                    .expect("H2D l5 dy"),
+            );
+            let dx_dev = Arc::new(api::zeros::<f32>(&[m * k]).sync_on(&stream).expect("alloc l5 dx"));
+            let dw_dev = Arc::new(api::zeros::<f32>(&[v * k]).sync_on(&stream).expect("alloc l5 dw"));
+            rung4
+                .lm_head_dx_wide_into(&dx_dev, &w_dev, &dy_dev, m, v, k, 32)
+                .expect("l5 dx");
+            rung4
+                .lm_head_dw_segmented_wide_into(&dw_dev, &dy_dev, &x_dev, m, v, k, seq, 32)
+                .expect("l5 dw");
+            let dx32 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l5 dx");
+            let dw32 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l5 dw");
+            let mut band_ok = true;
+            for i in 0..m * k {
+                if (dx32[i] as f64 - dx64[i]).abs() > 1e-4 * (1.0 + dx64[i].abs()) {
+                    band_ok = false;
+                }
+            }
+            for i in 0..v * k {
+                if (dw32[i] as f64 - dw64[i]).abs() > 1e-4 * (1.0 + dw64[i].abs()) {
+                    band_ok = false;
+                }
+            }
+            let ok = fd_ok && band_ok;
+            println!(
+                "L5 lm fd/band v={v} k={k} m={m}: fd_formula={} f32_band={} {}",
+                if fd_ok { "PASS" } else { "FAIL" },
+                if band_ok { "PASS" } else { "FAIL" },
+                if ok { "PASS" } else { "FAIL" }
+            );
+            if !ok {
+                lm_ok = false;
+                failures.push("L5 lm fd/band".into());
+            }
+            lm_outs.push(dx32);
+            lm_outs.push(dw32);
+        }
+
+        // L6: fault injection — perturbed operands must trip the compare
+        // (anti-vacuity: the gates see real data)
+        {
+            let (v, k, m) = (98usize, 128usize, 16usize);
+            let mut rng = SplitMix64::new(0xFA17_1E_u64);
+            let x: Vec<f32> = (0..m * k).map(|_| rng.uniform(-3.0, 6.0)).collect();
+            let mut w: Vec<f32> = (0..v * k).map(|_| rng.uniform(-0.5, 1.0)).collect();
+            let dy: Vec<f32> = (0..m * v).map(|_| rng.uniform(-0.5, 1.0)).collect();
+            let mut logits_cpu = vec![0.0f32; m * v];
+            for t in 0..m {
+                linear_forward(v, k, &x[t * k..(t + 1) * k], &w, &mut logits_cpu[t * v..(t + 1) * v]);
+            }
+            w[7] += 0.5; // the perturbation — AFTER the reference compute
+            let x_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(x))
+                    .sync_on(&stream)
+                    .expect("H2D l6 x"),
+            );
+            let w_dev = Arc::new(
+                api::copy_host_vec_to_device::<f32>(&Arc::new(w))
+                    .sync_on(&stream)
+                    .expect("H2D l6 w"),
+            );
+            let logits_dev = Arc::new(api::zeros::<f32>(&[m * v]).sync_on(&stream).expect("alloc l6"));
+            rung4
+                .lm_head_forward_wide_into(&logits_dev, &x_dev, &w_dev, m, v, k, 32)
+                .expect("l6 fwd");
+            let lg = logits_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l6");
+            let (mm, _) = bit_compare(&lg, &logits_cpu);
+            let trips = mm > 0;
+            println!(
+                "L6 lm fault injection: perturbed_w mismatches={mm} {}",
+                if trips { "TRIPPED" } else { "NOT TRIPPED" }
+            );
+            if !trips {
+                lm_ok = false;
+                failures.push("L6 lm fault injection".into());
+            }
+        }
+
+        println!("L lm_head verdict: {}", if lm_ok { "PASS" } else { "FAIL" });
+        if !lm_ok {
+            failures.push("L lm_head class".into());
+        }
+        let g15 = hash_outs(&lm_outs);
+        println!("G15 lm_head gpu-output fingerprint: 0x{g15:016x}");
+    }
+
     println!("== verdict: {} failure(s) ==", failures.len());
     for f in &failures {
         println!("  FAIL: {f}");

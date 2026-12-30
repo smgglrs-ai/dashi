@@ -72,7 +72,6 @@ use dashi_kernels::cutile_ternary::{slot_view_f32, slot_view_i8, CutileTernary};
 use dashi_kernels::{
     embedding::{embedding_backward, embedding_forward},
     glu::{silu_glu_backward, silu_glu_forward},
-    linear::{linear_backward, linear_forward},
 };
 
 use super::{LayerIdx, TinyModel, EPS};
@@ -150,12 +149,20 @@ pub struct GpuOffload {
     down_out_pin: PinnedHostBuffer<f32>,
     x_final_dev: Arc<Tensor<f32>>,
     normed_f_dev: Arc<Tensor<f32>>,
-    normed_f_pin: PinnedHostBuffer<f32>,
-    // softmax-CE staging: logits H2D, the host-staged target rows and
-    // one-hot delta (integer indexing stays host-side, exact), per-row
-    // losses and d_logits D2H — the position-3 rows are computed
-    // against zeroed targets and stay unread (the harness's own
-    // positions never visit them)
+    // the lm_head GEMV staging (the lm_head rung): w_lm up once per
+    // step (the weights change every step), the segmented d_w down
+    // once per step — normed_f and d_logits never cross (both
+    // device-resident between the launches)
+    w_lm_pin: PinnedHostBuffer<f32>,
+    w_lm_dev: Arc<Tensor<f32>>,
+    lm_dw_pin: PinnedHostBuffer<f32>,
+    lm_dw_dev: Arc<Tensor<f32>>,
+    // softmax-CE staging: the host-staged target rows and one-hot
+    // delta (integer indexing stays host-side, exact) and per-row
+    // losses — logits D2H once for the target staging (the GEMV's
+    // output) and the position-3 rows are computed against zeroed
+    // targets and stay unread (the harness's own positions never
+    // visit them); d_logits is device-resident end-to-end
     logits_pin: PinnedHostBuffer<f32>,
     logits_dev: Arc<Tensor<f32>>,
     ce_target_pin: PinnedHostBuffer<f32>,
@@ -164,7 +171,6 @@ pub struct GpuOffload {
     ce_delta_dev: Arc<Tensor<f32>>,
     ce_loss_pin: PinnedHostBuffer<f32>,
     ce_loss_dev: Arc<Tensor<f32>>,
-    d_logits_pin: PinnedHostBuffer<f32>,
     d_logits_dev: Arc<Tensor<f32>>,
     // backward staging: the shared rmsnorm-backward row outputs (d_x,
     // d_w — one site at a time; each site's D2H syncs before the next
@@ -317,7 +323,10 @@ impl GpuOffload {
             down_out_pin: mk_pin(tokens * d)?,
             x_final_dev: mk_dev(tokens * d)?,
             normed_f_dev: mk_dev(tokens * d)?,
-            normed_f_pin: mk_pin(tokens * d)?,
+            w_lm_pin: mk_pin(v * d)?,
+            w_lm_dev: mk_dev(v * d)?,
+            lm_dw_pin: mk_pin(v * d)?,
+            lm_dw_dev: mk_dev(v * d)?,
             logits_pin: mk_pin(tokens * v)?,
             logits_dev: mk_dev(tokens * v)?,
             ce_target_pin: mk_pin(tokens)?,
@@ -326,7 +335,6 @@ impl GpuOffload {
             ce_delta_dev: mk_dev(tokens * v)?,
             ce_loss_pin: mk_pin(tokens)?,
             ce_loss_dev: mk_dev(tokens)?,
-            d_logits_pin: mk_pin(tokens * v)?,
             d_logits_dev: mk_dev(tokens * v)?,
             dx_dev: mk_dev(tokens * d.max(f))?,
             dw_dev: mk_dev(tokens * d.max(f))?,
@@ -608,31 +616,33 @@ impl GpuOffload {
             x = x_out;
         }
 
-        // final norm + lm_head (flat, the production per-row forms);
-        // x_final device-resident for the backward's final-norm site
+        // final norm + lm_head (the lm_head rung: the GEMV joins the
+        // offload — w_lm up once per step, logits device-resident for
+        // the CE launch, ONE D2H for the target staging; normed_f
+        // NEVER crosses — the backward's d_w kernel reads it
+        // device-side); x_final device-resident for the backward's
+        // final-norm site
         self.x_pin.as_mut_slice().copy_from_slice(&x);
         self.h2d(&self.x_final_dev, &self.x_pin);
         self.rms_fwd(&self.normed_f_dev, &self.x_final_dev, self.final_gain_off, tokens, d);
-        d2h(&self.stream, &mut self.normed_f_pin, &self.normed_f_dev);
-        let normed_f = self.normed_f_pin.as_slice().to_vec();
-        let w_lm = model.params.view_at(model.lm_head);
-        let mut logits = vec![0.0f32; tokens * v];
-        for ti in 0..tokens {
-            linear_forward(v, d, &normed_f[ti * d..(ti + 1) * d], w_lm, &mut logits[ti * v..(ti + 1) * v]);
-        }
+        self.w_lm_pin.as_mut_slice().copy_from_slice(model.params.view_at(model.lm_head));
+        self.h2d(&self.w_lm_dev, &self.w_lm_pin);
+        self.rung4
+            .lm_head_forward_wide_into(&self.logits_dev, &self.normed_f_dev, &self.w_lm_dev, tokens, v, d, W)
+            .expect("offload lm fwd");
+        d2h(&self.stream, &mut self.logits_pin, &self.logits_dev);
 
         // per-sequence losses: ONE softmax-CE launch over all token rows
         // (the bitexact exp+ln class — the identity seam; the position-3
         // rows compute against a zeroed target row and stay unread),
         // summed per sequence positions-ascending, divided once, summed
         // sequences ascending — the harness's own forms
-        self.logits_pin.as_mut_slice().copy_from_slice(&logits);
-        self.h2d(&self.logits_dev, &self.logits_pin);
         {
             let tp = self.ce_target_pin.as_mut_slice();
+            let lg = self.logits_pin.as_slice();
             for ti in 0..tokens - 1 {
                 let tgt = tokens_flat[ti + 1] as usize;
-                tp[ti] = logits[ti * v + tgt];
+                tp[ti] = lg[ti * v + tgt];
             }
             tp[tokens - 1] = 0.0;
         }
@@ -660,17 +670,23 @@ impl GpuOffload {
 
         // head + embedding: per-sequence (the CPU-contributed ranges
         // grouped exactly like the harness's per-seq grads buffers).
-        // The lm_head chain runs as a pre-pass over the position rows
-        // (row values are row-independent; the per-seq lm accumulation
-        // keeps the harness's own (s, t) order), and the final RMSNorm
-        // backward runs as ONE launch over all token rows — the
-        // position-3 rows carry exactly-zero upstream grads and stay
-        // unread, the rows the production loop never visits.
+        // The lm_head chain is now TWO GPU launches reading the CE
+        // backward's device-resident d_logits (no D2H round trip):
+        // d_x writes dn_dev device-side (the position-3 rows are
+        // computed-but-unread — the CE kernels' own class; the
+        // accumulation loops below read only the visited rows), and
+        // d_w is the SEGMENTED two-level accumulation — the kernel
+        // reproduces the harness's exact (s, t) chain from 0 with the
+        // t bound at positions, so the copy into the disjoint range is
+        // bit-equivalent to the s-ascending adds (the STE argument).
+        // The final RMSNorm backward runs as ONE launch over all token
+        // rows reading dn_dev device-side.
         let mut d_resid = vec![0.0f32; tokens * d];
         {
             // the CE backward: ONE GPU launch (grid rows·v, the one-hot
             // delta host-staged; the position-3 rows computed but
-            // unread) — the d_logits rows feed the CPU lm_head pre-pass
+            // unread) — d_logits stays DEVICE-RESIDENT for the lm_head
+            // launches
             {
                 let dp = self.ce_delta_pin.as_mut_slice();
                 for e in dp.iter_mut() {
@@ -691,42 +707,21 @@ impl GpuOffload {
                     v,
                 )
                 .expect("offload ce bwd");
-            d2h(&self.stream, &mut self.d_logits_pin, &self.d_logits_dev);
-            let mut d_normed_f_row = vec![0.0f32; d];
-            let mut d_w_lm = vec![0.0f32; v * d];
-            let mut lm_scratch = vec![0.0f32; v * d];
-            for s in 0..self.seqs {
-                for e in lm_scratch.iter_mut() {
-                    *e = 0.0;
-                }
-                for t in 0..positions {
-                    let ti = s * seq + t;
-                    let d_logits_row = &self.d_logits_pin.as_slice()[ti * v..(ti + 1) * v];
-                    linear_backward(
-                        v,
-                        d,
-                        &normed_f[ti * d..(ti + 1) * d],
-                        w_lm,
-                        d_logits_row,
-                        &mut d_normed_f_row,
-                        &mut d_w_lm,
-                    );
-                    for e in 0..v * d {
-                        lm_scratch[e] += d_w_lm[e];
-                    }
-                    self.dn_pin.as_mut_slice()[ti * d..(ti + 1) * d].copy_from_slice(&d_normed_f_row);
-                }
-                for e in 0..v * d {
-                    grads[off_lm + e] += lm_scratch[e];
-                }
-            }
-            for s in 0..self.seqs {
-                let ti = s * seq + positions;
-                for e in 0..d {
-                    self.dn_pin.as_mut_slice()[ti * d + e] = 0.0;
-                }
-            }
-            self.h2d(&self.dn_dev, &self.dn_pin);
+            self.rung4
+                .lm_head_dx_wide_into(&self.dn_dev, &self.w_lm_dev, &self.d_logits_dev, tokens, v, d, W)
+                .expect("offload lm dx");
+            self.rung4
+                .lm_head_dw_segmented_wide_into(
+                    &self.lm_dw_dev,
+                    &self.d_logits_dev,
+                    &self.normed_f_dev,
+                    tokens,
+                    v,
+                    d,
+                    seq,
+                    W,
+                )
+                .expect("offload lm dw");
             self.rms_bwd(&self.x_final_dev, self.final_gain_off, &self.dn_dev, tokens, d);
             d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
             d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
@@ -747,6 +742,11 @@ impl GpuOffload {
                     grads[off_final + e] += final_scratch[e];
                 }
             }
+            // the lm_head d_w: ONE batched read, copied into the
+            // (disjoint) range — the kernel already computed the
+            // harness's exact accumulation chain from 0
+            d2h(&self.stream, &mut self.lm_dw_pin, &self.lm_dw_dev);
+            grads[off_lm..off_lm + v * d].copy_from_slice(&self.lm_dw_pin.as_slice()[..v * d]);
         }
 
         // layers, LAST to FIRST — the stage-synchronized mirror of the

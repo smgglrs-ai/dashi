@@ -437,6 +437,130 @@ pub mod kernels {
         }
         out.store(out_acc);
     }
+
+    /// The lm_head forward GEMV (dashi #4, the lm_head rung): for token
+    /// `t` and vocab row `i`, `logits[t·v + i] = Σ_l w[i·k + l]·x[t·k +
+    /// l]` — the CPU reference's ([`crate::linear::linear_forward`])
+    /// l-ascending serial chain, one program per output element (the
+    /// rung-1 grid), operands loaded as W-wide tiles consumed serially
+    /// via `extract` (the ternary accumulate's wide form). GENERIC f32
+    /// products — the FMA-contraction seam is live (the STE-class
+    /// argument: the rung-2 gates measured the toolchain uncontracted
+    /// at [1] and [W]; THIS extract×generic combination is the rung's
+    /// one new pin, gate L1, fail-closed). `x` is `[m, K]` row-major,
+    /// `w` is `[n, K]` row-major, `logits` is `[m, n]` row-major.
+    /// Requires `K % W == 0` (host-enforced).
+    #[cutile::entry()]
+    pub fn lm_head_forward_wide<const K: i32, const W: i32>(
+        logits: &mut Tensor<f32, { [1] }>,
+        x: &Tensor<f32, { [-1] }>,
+        w: &Tensor<f32, { [-1] }>,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let t = pid / n;
+        let i = pid % n;
+        let blocks = K / W;
+        let part_x = x.partition(shape![W]);
+        let part_w = w.partition(shape![W]);
+        let x_base = t * blocks;
+        let w_base = i * blocks;
+        let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
+        for b in 0i32..blocks {
+            let xt: Tile<f32, { [W] }> = part_x.load([x_base + b]);
+            let wt: Tile<f32, { [W] }> = part_w.load([w_base + b]);
+            for e in 0i32..W {
+                let wj: Tile<f32, { [1] }> = extract(wt, [scalar_to_tile(e)]);
+                let xj: Tile<f32, { [1] }> = extract(xt, [scalar_to_tile(e)]);
+                acc = acc + wj * xj;
+            }
+        }
+        logits.store(acc);
+    }
+
+    /// The lm_head input adjoint (the `d_x` half of the production
+    /// backward): for token `t` and column `l`,
+    /// `d_x[t·K + l] = Σ_i w[i·K + l]·d_y[t·n + i]` — the CPU
+    /// reference's i-ascending serial chain, W LANES = W adjacent
+    /// output columns (the transpose lane form: the [W] w-tile per row
+    /// `i` is CONTIGUOUS, `d_y` read once per row and broadcast;
+    /// element-wise tile ops never reorder within a lane — the C1/C2
+    /// proven property; generic products, the C2-pinned combination).
+    /// The position-(SEQ−1) rows are computed but UNREAD downstream —
+    /// the CE kernels' own position-3 class (production's backward
+    /// never visits them; the offload's accumulation loops read only
+    /// `t in 0..positions`), pinned anyway by L2's per-row compare
+    /// (the per-row chain is identical math). `d_y` is `[m, n]`
+    /// row-major, `w` is `[n, K]` row-major, `d_x` is `[m, K]`
+    /// row-major. Requires `K % W == 0`.
+    #[cutile::entry()]
+    pub fn lm_head_dx_wide<const K: i32, const W: i32>(
+        d_x: &mut Tensor<f32, { [W] }>,
+        w: &Tensor<f32, { [-1] }>,
+        d_y: &Tensor<f32, { [-1] }>,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let blocks = K / W;
+        let t = pid / blocks;
+        let jb = pid % blocks;
+        let part_w = w.partition(shape![W]);
+        let part_dy = d_y.partition(shape![1]);
+        let dy_base = t * n;
+        let mut acc: Tile<f32, { [W] }> = broadcast_scalar(0.0_f32, shape![W]);
+        for i in 0i32..n {
+            let wt: Tile<f32, { [W] }> = part_w.load([i * blocks + jb]);
+            let dyi: Tile<f32, { [1] }> = part_dy.load([dy_base + i]);
+            let dyb: Tile<f32, { [W] }> = dyi.broadcast(shape![W]);
+            acc = acc + wt * dyb;
+        }
+        d_x.store(acc);
+    }
+
+    /// The lm_head weight gradient — the SEGMENTED outer product (the
+    /// rung-3 segmented STE's harness-faithful accumulation, minus the
+    /// codes/scale): per output element
+    /// `acc = 0; for s { S_s = 0; for t in 0..SEQ−1 { S_s += d_y[s·SEQ+t]·x[s·SEQ+t] }; acc += S_s }`
+    /// — the two-level (s, t) grouping the production harness performs
+    /// (per-sequence scratch accumulated t-ascending from 0, then added
+    /// s-ascending into the batch), NOT the flat token chain (B8d's
+    /// proven distinction). The inner bound is SEQ−1 EXACTLY: the
+    /// position-(SEQ−1) rows have no target — production's backward
+    /// never accumulates them (unlike the segmented STE, whose
+    /// position-3 d_y rows are exactly zero, the CE backward's d_logits
+    /// rows there are `d_loss·p` — nonzero — so the bound must match
+    /// production, gated by L3). GENERIC f32 products (the STE-class
+    /// seam, C2/B8-pinned combination). `d_y` is `[m, n]` row-major
+    /// with `m % SEQ == 0` and sequences contiguous, `x` is `[m, K]`
+    /// row-major, `d_w` is `[n, K]` row-major. Requires `K % W == 0`.
+    #[cutile::entry()]
+    pub fn lm_head_dw_segmented_wide<const K: i32, const W: i32, const SEQ: i32>(
+        d_w: &mut Tensor<f32, { [W] }>,
+        d_y: &Tensor<f32, { [-1] }>,
+        x: &Tensor<f32, { [-1] }>,
+        m: i32,
+        n: i32,
+    ) {
+        let pid = program_id(0);
+        let blocks = K / W;
+        let i = pid / blocks;
+        let jb = pid % blocks;
+        let part_dy = d_y.partition(shape![1]);
+        let part_x = x.partition(shape![W]);
+        let mut acc: Tile<f32, { [W] }> = broadcast_scalar(0.0_f32, shape![W]);
+        let seqs = m / SEQ;
+        for s in 0i32..seqs {
+            let mut seq_sum: Tile<f32, { [W] }> = broadcast_scalar(0.0_f32, shape![W]);
+            for t in 0i32..(SEQ - 1) {
+                let xt: Tile<f32, { [W] }> = part_x.load([(s * SEQ + t) * blocks + jb]);
+                let dyt: Tile<f32, { [1] }> = part_dy.load([(s * SEQ + t) * n + i]);
+                let dyb: Tile<f32, { [W] }> = dyt.broadcast(shape![W]);
+                seq_sum = seq_sum + dyb * xt;
+            }
+            acc = acc + seq_sum;
+        }
+        d_w.store(acc);
+    }
 }
 
 /// Host-side dispatcher for the rung-4 kernel family (the
@@ -716,6 +840,133 @@ impl CutileRung4 {
             d_loss,
             v as i32,
         )
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The lm_head forward GEMV over `m` tokens of `n` vocab rows and
+    /// `k` reduction depth (one program per output element, the
+    /// extract-wide form). Fails closed on shape mismatch, `k % w !=
+    /// 0`, or launch error.
+    pub fn lm_head_forward_wide_into(
+        &self,
+        logits: &Tensor<f32>,
+        x: &Arc<Tensor<f32>>,
+        w: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w_lane == 0 || k % w_lane != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if logits.size() < m * n || x.size() < m * k || w.size() < n * k {
+            return Err(KernelError::Shape { expected: m * n, got: logits.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                logits.device_pointer().cu_deviceptr(),
+                logits.context().clone(),
+                vec![(m * n) as i32],
+                vec![1],
+            )
+        };
+        kernels::lm_head_forward_wide(
+            out_view.partition([1]),
+            Arc::clone(x),
+            Arc::clone(w),
+            n as i32,
+        )
+        .generics(vec![k.to_string(), w_lane.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The lm_head input adjoint over `m` tokens (the lane form, W
+    /// adjacent columns per program; the position-(seq−1) rows are
+    /// computed but unread — the CE kernels' own class). Fails closed
+    /// on shape mismatch, `k % w != 0`, or launch error.
+    pub fn lm_head_dx_wide_into(
+        &self,
+        d_x: &Tensor<f32>,
+        w: &Arc<Tensor<f32>>,
+        d_y: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w_lane == 0 || k % w_lane != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if d_x.size() < m * k || w.size() < n * k || d_y.size() < m * n {
+            return Err(KernelError::Shape { expected: m * k, got: d_x.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_x.device_pointer().cu_deviceptr(),
+                d_x.context().clone(),
+                vec![(m * k) as i32],
+                vec![1],
+            )
+        };
+        kernels::lm_head_dx_wide(
+            out_view.partition([w_lane]),
+            Arc::clone(w),
+            Arc::clone(d_y),
+            n as i32,
+        )
+        .generics(vec![k.to_string(), w_lane.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The lm_head SEGMENTED weight gradient over `m` tokens in
+    /// `m/seq` sequences (the two-level (s, t) accumulation the
+    /// harness performs; the inner bound is `seq − 1` exactly — the
+    /// position-(SEQ−1) rows have no target). Fails closed on shape
+    /// mismatch, `k % w != 0`, `m % seq != 0`, or launch error.
+    pub fn lm_head_dw_segmented_wide_into(
+        &self,
+        d_w: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        x: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+        seq: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w_lane == 0 || seq == 0 || k % w_lane != 0 || m % seq != 0
+        {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if d_w.size() < n * k || d_y.size() < m * n || x.size() < m * k {
+            return Err(KernelError::Shape { expected: n * k, got: d_w.size() });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_w.device_pointer().cu_deviceptr(),
+                d_w.context().clone(),
+                vec![(n * k) as i32],
+                vec![1],
+            )
+        };
+        kernels::lm_head_dw_segmented_wide(
+            out_view.partition([w_lane]),
+            Arc::clone(d_y),
+            Arc::clone(x),
+            m as i32,
+            n as i32,
+        )
+        .generics(vec![k.to_string(), w_lane.to_string(), seq.to_string()])
         .sync_on(stream)
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
