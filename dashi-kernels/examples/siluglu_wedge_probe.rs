@@ -19,8 +19,31 @@ use dashi_kernels::cutile_rung4::{
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let n: usize = args.first().and_then(|a| a.parse().ok()).unwrap_or(131072);
-    let w_lane: usize = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(16);
-    let draw = args.get(2).map(|s| s.as_str()).unwrap_or("stress").to_string();
+    let sweep = args.get(1).map(|s| s == "sweep").unwrap_or(false);
+    let combos: Vec<(usize, String)> = if sweep {
+        let mut v = Vec::new();
+        for draw in ["realistic", "stress"] {
+            for w in [8usize, 16, 32] {
+                v.push((w, draw.to_string()));
+            }
+        }
+        v
+    } else {
+        vec![
+            (
+                args.get(1).and_then(|a| a.parse().ok()).unwrap_or(16),
+                args.get(2).map(|s| s.as_str()).unwrap_or("stress").to_string(),
+            ),
+        ]
+    };
+    for (w_lane, draw) in &combos {
+        eprintln!("==== arm n={n} W={w_lane} draw={draw} ====");
+        run_arm(n, *w_lane, draw);
+    }
+    eprintln!("wedge-probe sweep COMPLETE");
+}
+
+fn run_arm(n: usize, w_lane: usize, draw: &str) {
     eprintln!("wedge-probe: n={n} W={w_lane} draw={draw}");
 
     let seed = 0x61C_0000u64 ^ ((n as u64) << 20) ^ (w_lane as u64) ^ (draw.len() as u64);
@@ -28,9 +51,10 @@ fn main() {
     let dbound = if draw == "stress" { 1e6 } else { 1.0 };
     let mut rng = SplitMix64::new(seed);
     eprintln!("drawing...");
-    let g: Vec<f32> = (0..n).map(|_| rng.uniform(-bound, bound)).collect();
-    let u: Vec<f32> = (0..n).map(|_| rng.uniform(-bound, bound)).collect();
-    let d_out: Vec<f32> = (0..n).map(|_| rng.uniform(-dbound, dbound)).collect();
+    // the two-sided (lo, SPAN) idiom — matches the battery's fixed draws
+    let g: Vec<f32> = (0..n).map(|_| rng.uniform(-bound, 2.0 * bound)).collect();
+    let u: Vec<f32> = (0..n).map(|_| rng.uniform(-bound, 2.0 * bound)).collect();
+    let d_out: Vec<f32> = (0..n).map(|_| rng.uniform(-dbound, 2.0 * dbound)).collect();
     let mut gu = vec![0.0f32; 2 * n];
     gu[..n].copy_from_slice(&g);
     gu[n..].copy_from_slice(&u);
@@ -106,5 +130,4 @@ fn main() {
         }
     }
     eprintln!("GL2 result: mismatches={mmg}+{mmu}");
-    eprintln!("wedge-probe COMPLETE");
 }
