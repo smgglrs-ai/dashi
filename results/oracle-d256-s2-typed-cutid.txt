@@ -1,0 +1,12 @@
+oracle: grok-tern-d256-cutid-tq2_0.gguf loaded via the quantized route (hidden=256 layers=2 heads=4 vocab=98)
+oracle: 5663 val probes (p=97, full split)
+oracle: probes                 = 5663
+oracle: mean |Δlogit|          = 0.023632
+oracle: max  |Δlogit|          = 0.425846
+oracle: worst probe (a=8, b=32): dashi 1.930899 vs served 2.356745
+oracle: mean CE  dashi         = 0.010408
+oracle: mean CE  served        = 0.010490
+oracle: mean ΔCE (served-dashi)= +0.000082
+oracle: argmax agreement       = 5661/5663 (99.9647%)
+oracle: argmax correct  dashi  = 5656/5663 (99.8764%)
+oracle: argmax correct  served = 5654/5663 (99.8411%)

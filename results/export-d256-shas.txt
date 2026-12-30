@@ -1,0 +1,2 @@
+f2d649daeea2113ff81bce0c9839929d32f2d64c5e42c9593c5a08dc11fe5bbc  /home/fdupont/gguf-rungs/grok-tern-d256-cutid-f32.gguf
+efcb865d84d454cd8de660c244e0628af4964e8ed8593650d322b46954da4326  /home/fdupont/gguf-rungs/grok-tern-d256-cutid-tq2_0.gguf

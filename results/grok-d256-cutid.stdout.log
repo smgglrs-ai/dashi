@@ -1,0 +1,9 @@
+Running as unit: run-p1332362-i1332363.scope; invocation ID: 9dd9ecb1de4a42e9b2b78b887a923a91
+run: gpu offload ACTIVE (dashi #4 production wiring: the ternary class on the GPU, bit-identical to CPU)
+=== grokking pilot: results/grok-d256-cutid ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=30000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=256 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary
+wall: 1h58m53s (4.2 steps/s)
+memorization step: 1250 (val_acc 0.4117 there)
+generalization step (val_acc >= 0.90): 14750
+final @ step 30000: train_loss=0.003357 train_acc=1.0000 val_loss=0.012927 val_acc=0.9983
+GROKKING SIGNATURE: NOT observed

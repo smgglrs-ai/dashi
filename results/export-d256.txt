@@ -1,0 +1,2 @@
+export: /home/fdupont/gguf-rungs/results/grok-d256-cutid-store/run-2416795373/step-30000.dshk (1363712 params, flavor F32) -> /home/fdupont/gguf-rungs/grok-tern-d256-cutid-f32.gguf (5458816 bytes)
+export: /home/fdupont/gguf-rungs/results/grok-d256-cutid-store/run-2416795373/step-30000.dshk (1363712 params, flavor Tq2_0) -> /home/fdupont/gguf-rungs/grok-tern-d256-cutid-tq2_0.gguf (553856 bytes)
