@@ -3820,9 +3820,9 @@ fn main() {
         {
             let (v, k, m, seq) = (98usize, 128usize, 8usize, 4usize);
             let mut rng = SplitMix64::new(0xFD1E_u64);
-            let xf64: Vec<f64> = (0..m * k).map(|_| rng.uniform(-2.0, 4.0)).collect();
-            let wf64: Vec<f64> = (0..v * k).map(|_| rng.uniform(-2.0, 4.0)).collect();
-            let mut dyf64: Vec<f64> = (0..m * v).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let xf64: Vec<f64> = (0..m * k).map(|_| rng.uniform(-2.0, 4.0) as f64).collect();
+            let wf64: Vec<f64> = (0..v * k).map(|_| rng.uniform(-2.0, 4.0) as f64).collect();
+            let mut dyf64: Vec<f64> = (0..m * v).map(|_| rng.uniform(-2.0, 4.0) as f64).collect();
             for t in 0..m {
                 if t % seq == seq - 1 {
                     for i in 0..v {
