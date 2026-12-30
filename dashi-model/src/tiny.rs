@@ -63,6 +63,7 @@ const EPS: f32 = 1e-6;
 /// production libm kernels verbatim — the standing records replay
 /// byte-identically on feature-off builds, and byte-comparisons across
 /// the two identities are meaningless by declaration.
+#[cfg_attr(not(feature = "cutile"), allow(unused_variables))]
 fn attn_fwd(ternary: bool, t: usize, heads: usize, hd: usize, q: &[f32], k: &[f32], v: &[f32], out: &mut [f32]) {
     #[cfg(feature = "cutile")]
     if ternary {
