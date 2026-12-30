@@ -1,0 +1,4 @@
+71ae0e251d9721ae01a50620e316f50c648d572e84e7a539ba7a25add2e65b86  /home/fdupont/gguf-rungs/grok-tern-wired-tip-f32-a772.gguf
+6f95d0bb5654497c99373ea7dd38db18c38f5501b67f9cad3e3ec10bb2dec826  /home/fdupont/gguf-rungs/grok-tern-wired-tip-tq2_0-a772.gguf
+71ae0e251d9721ae01a50620e316f50c648d572e84e7a539ba7a25add2e65b86  /home/fdupont/gguf-rungs/grok-tern-wired-tip-f32.gguf
+6f95d0bb5654497c99373ea7dd38db18c38f5501b67f9cad3e3ec10bb2dec826  /home/fdupont/gguf-rungs/grok-tern-wired-tip-tq2_0.gguf

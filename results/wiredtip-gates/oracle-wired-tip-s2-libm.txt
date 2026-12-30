@@ -1,0 +1,12 @@
+oracle: grok-tern-wired-tip-tq2_0.gguf loaded via the f32 route (hidden=128 layers=2 heads=4 vocab=98)
+oracle: 5663 val probes (p=97, full split)
+oracle: probes                 = 5663
+oracle: mean |Δlogit|          = 0.000246
+oracle: max  |Δlogit|          = 0.004775
+oracle: worst probe (a=31, b=63): dashi -1.196961 vs served -1.201736
+oracle: mean CE  dashi         = 4.283465
+oracle: mean CE  served        = 4.283447
+oracle: mean ΔCE (served-dashi)= -0.000018
+oracle: argmax agreement       = 5662/5663 (99.9823%)
+oracle: argmax correct  dashi  = 2200/5663 (38.8487%)
+oracle: argmax correct  served = 2200/5663 (38.8487%)

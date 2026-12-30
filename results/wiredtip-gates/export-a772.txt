@@ -1,0 +1,16 @@
+export: /home/fdupont/gguf-rungs/step-2000.dshk (551296 params, flavor F32) -> /home/fdupont/gguf-rungs/grok-tern-wired-tip-f32-a772.gguf (2209152 bytes)
+export: blk.0.attn_q.weight is [128x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.0.attn_k.weight is [128x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.0.attn_v.weight is [128x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.0.attn_output.weight is [128x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.0.ffn_gate.weight is [512x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.0.ffn_up.weight is [512x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.0.ffn_down.weight is [128x512] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.1.attn_q.weight is [128x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.1.attn_k.weight is [128x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.1.attn_v.weight is [128x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.1.attn_output.weight is [128x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.1.ffn_gate.weight is [512x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.1.ffn_up.weight is [512x128] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: blk.1.ffn_down.weight is [128x512] — TQ2_0 rows must be ≡ 0 mod 256 for the typed serving route (trit-dot + Q8K activations); this file will serve only through the f32-dequant loader route
+export: /home/fdupont/gguf-rungs/step-2000.dshk (551296 params, flavor Tq2_0) -> /home/fdupont/gguf-rungs/grok-tern-wired-tip-tq2_0-a772.gguf (247168 bytes)
