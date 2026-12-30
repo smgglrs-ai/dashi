@@ -361,6 +361,19 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     the Q8K quantization IS the format's numerical
                     identity, and a d=256-class model absorbs it at
                     −0.05pp correctness;
+                    the GGUF/serving rungs under the NEW identity
+                    (2026-12-30, dashi #4): the export format is
+                    identity-AGNOSTIC — byte-identical exports across
+                    identity-builds and hosts (gated at d128 AND d256),
+                    the identity lives in the tag + the record; the
+                    serve-oracle runs BOTH dashi arms with the
+                    same-identity (cutile) forward PRIMARY and the libm
+                    arm the recorded secondary (the serving-side seam
+                    ~1e-5, an order below the stage-1 kernel noise); the
+                    aarch64 oracle build needs tempura's pinned nightly
+                    (tempura-kernels' NEON #![feature] gates — x86
+                    builds unaffected), and the identity checksums
+                    reproduce identically under both toolchains;
                     fingerprint subcommand prints the host-class
                     fingerprint + host facts; run writes the BOM manifest
                     (<stem>.manifest, atomic, at launch — dataset hash

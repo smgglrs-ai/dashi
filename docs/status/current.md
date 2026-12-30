@@ -1,6 +1,63 @@
 # dashi status — current
 
-Last updated: 2026-12-30 (dashi #4 **THE WIRING ROUND — all three
+Last updated: 2026-12-30 (dashi #4 **THE GGUF/SERVING RUNGS — the
+bridge's other half is CLOSED: dashi trains → exports → tempura serves,
+oracle-gated end-to-end under the NEW identity at BOTH marks, and the
+serving-seam-vs-training-identity question is RESOLVED BY MEASUREMENT:
+the export format is IDENTITY-AGNOSTIC (byte-identical exports across
+identity-builds and hosts, both flavors, gated at d128 AND d256), the
+identity lives in the training record (tag + manifest + the board), and
+the oracle's one real fork — the dashi-side arm — is measured at every
+route: the same-identity (cutile) arm is the convention's PRIMARY, the
+libm arm the recorded secondary, and the two agree exactly per-run (the
+serving-side identity seam ~1e-5-class per logit, an order below the
+stage-1 kernel noise, invisible at the CE level; no owner fork
+emerged). THE RUNGS: (1) the decision, evidence-first — the #4 comment
+carries the enumeration; (2) the export rung — the wired-tip anchor
+model (the 2k-step resume-1000 family, d128) → GGUF both flavors →
+served through tempura's EXISTING path (rev af5e32c8 pinned, ZERO
+changes): stage-1 arch parity 5663/5663 = 100% BOTH arms, stage-2
+quant parity 5662/5663 (the fp16-scale seam at ONE near-tie on the
+ungrokked model; ΔCE −1.8e-5 carries the fidelity), both sides
+2200/5663 = 38.85% full-split (the run's own val class) — `d2c1cd4`;
+(3) the d256 FULL-FORMAT arm — the recorded d256 recipe verbatim
+through the OFFLOADED production path (a772, X925-pinned, MemoryMax=8G,
+nice 15): rc=0 in 1h57m = 234 ms/step effective = **4.0× wall** vs the
+recorded CPU form's 7h48m (train-only 901→196 ms/step = 4.6×), GROKKED
+(memorization 1,250 / T_90 14,750 / final val 99.83% / CE 0.0129 —
+band-class vs the old identity's 1,000/13,500/99.97%: the mechanism is
+identity-invariant, the timing +9%, a trajectory-realization effect),
+served through the TYPED route (trit-dots + Q8K): stage-1 100%, stage-2
+5661/5663 = 99.965% (mean |Δlogit| 2.36e-2 — the Q8K seam IS 99%+ of
+the full-format delta, attributed by the f32-dequant and QMM_F32
+bisects at 100%/1.49e-4; the NEON-vs-scalar trit-dot arm BIT-IDENTICAL
+— 5661/5663 at 2.36e-2 both; absorbed at −0.035pp correctness) —
+`d4eaf4f`, the store preserved at results/checkpoints-d256-cutid/
+(67 files hash-verified against the node before drain — the new
+identity's d256 replay base). THE GATES BEHIND EVERYTHING (a772, the
+claimed node): the identity checksums reproduce EXACTLY under BOTH
+toolchains — stable 1.100.1 (the trainer class) AND tempura's pinned
+nightly-2026-04-03 (forced by tempura-kernels' aarch64 NEON
+#![feature] gates; x86 builds unaffected): smoke `0xdc577892573440ad`
+/ arm `0x0e4373082fba4423`; the d256 pre-burn det-gate ON≡OFF at
+`0x64491ab6490b04fa` (the offload's first d256 execution, proven
+before the burn); the probe battery ALL GATES PASS; the fingerprint
+0x4558c3d239152736 (a772 bit-class). PROCESS NOTES (honest register):
+the first d256 launch tripped on systemd-run's `-p Nice=` rejection on
+this host — the recorded callers wrap the DRIVER in the scope with
+`nice` as the command (probed, fixed, re-launched); the run's artifacts
+land under `results/` relative to CWD (the binary's own convention —
+found at ~/gguf-rungs/results/, the wiring round's recorded relocation
+class); the a772 oracle arms required bundle-syncing fresh
+rev-verified tempura + cuda-oxide trees (the month-stale unversioned
+copies were moved aside, not deleted). NEXT-DECISION (the owner's):
+the lm_head linear class (~9 ms/step of the offloaded step, the
+UNGATED class — the wiring round's measured next PERF rung) heads the
+ladder; the standing GGUF-side follow-ons stay recorded (the manifest
+identity field — the tag+record carry it today; the d128 typed route
+structurally closed by the 256-grain; llama.cpp's n_rot==head_dim
+divergence). Before this: the wiring round (the identity declaration,
+the anchor family — `9e47d7a`).** Before this: dashi #4 **THE WIRING ROUND — all three
 remaining kernel classes are IN the production offload, per the
 owner's ruling ("Do all. Make the planning efficient.", 2026-12-30):
 rmsnorm, attention-row softmax, softmax-CE — three per-class commits
