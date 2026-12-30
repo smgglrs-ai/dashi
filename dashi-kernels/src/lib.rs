@@ -16,3 +16,8 @@ pub mod mlgru;
 pub mod rmsnorm;
 pub mod rmsnorm_block;
 pub mod ternary;
+
+#[cfg(feature = "cutile")]
+pub mod cutile_ternary;
+#[cfg(feature = "cutile")]
+pub mod cutile_rung4;

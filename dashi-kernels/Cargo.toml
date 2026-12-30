@@ -6,12 +6,28 @@ license.workspace = true
 repository.workspace = true
 description = "f32/BF16 training kernels: forward + hand-written backward, fixed reduction order"
 
+[features]
+# GPU kernels through the org's cuda-oxide fork (cutile JIT, the GB10
+# sm_121 target). Default-off: the flip-on decision is the owner's
+# (dashi #4 rung 1 — the konro Phase-2 posture); the default battery
+# never builds GPU code and needs no cuda-oxide checkout.
+cutile = ["dep:cutile", "dep:cuda-core"]
+
 [dependencies]
 dashi-kernel-api.workspace = true
+# The GPU seam (optional, feature `cutile`): the NVLabs fork of CUDA
+# Rust — the same trusted-seam wiring tempura's kernels crate uses
+# (the fork's tree state is part of a GPU kernel's provenance).
+cutile = { path = "../../../NVLabs/cuda-oxide/cutile-rs/cutile", optional = true }
+cuda-core = { path = "../../../NVLabs/cuda-oxide/cuda-core", optional = true }
 
 [dev-dependencies]
 dashi-data.workspace = true
 proptest.workspace = true
+
+[[example]]
+name = "ternary_gpu_probe"
+required-features = ["cutile"]
 
 [lints.rust]
 # cfg(kani) gates the staged harnesses (inert under cargo build/test);

@@ -24,6 +24,15 @@ pub trait Lm {
 
     /// The flat parameter vector, mutable for `dp_step`.
     fn params_data_mut(&mut self) -> &mut [f32];
+
+    /// The production offload's routing seam (dashi #4 rung 3.5, behind
+    /// `cutile`): the experiment harness recovers the concrete model from
+    /// the boxed trait object to route the ternary batch step through
+    /// the GPU — `batch_step` borrows the model shared; every other
+    /// operation stays on the trait. Absent without the feature: the
+    /// CPU-only build sees the trait exactly as before.
+    #[cfg(feature = "cutile")]
+    fn as_any(&self) -> &dyn std::any::Any;
 }
 
 use crate::tiny::TinyModel;
@@ -49,6 +58,11 @@ impl Lm for TinyModel {
     fn params_data_mut(&mut self) -> &mut [f32] {
         self.params.data_mut()
     }
+
+    #[cfg(feature = "cutile")]
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Lm for TinyMLM {
@@ -70,5 +84,10 @@ impl Lm for TinyMLM {
 
     fn params_data_mut(&mut self) -> &mut [f32] {
         self.params.data_mut()
+    }
+
+    #[cfg(feature = "cutile")]
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }

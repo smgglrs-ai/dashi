@@ -145,6 +145,13 @@ fn parse_flags(
                 let tag = val().to_string();
                 *stem = PathBuf::from(format!("results/grok-{tag}"));
             }
+            // The production offload's explicit CPU arm (dashi #4 rung
+            // 3.5, the owner's flip): force the verbatim CPU batch step
+            // even on a GPU host. Exists only in `cutile` builds — the
+            // CPU-only build rejects the flag as unknown (fail closed,
+            // never a silent mode).
+            #[cfg(feature = "cutile")]
+            "--no-gpu-offload" => cfg.gpu_offload = grokking::OffloadMode::Off,
             _ => {
                 eprintln!("unknown flag {key}");
                 std::process::exit(2);
@@ -189,7 +196,30 @@ fn det_gate(flags: &[String]) {
     cfg.steps = 500;
     cfg.eval_every = 250;
     let mut stem = PathBuf::from("results/grok-detgate");
+    // rung 3 (dashi #4, behind `cutile`): the --gpu-offload arm — the
+    // offload switch's exit criterion (ON vs OFF bit-identical). Without
+    // the feature the flag is unknown to parse_flags and errors — fail
+    // closed, never a silent CPU run.
+    #[cfg(feature = "cutile")]
+    let gpu_offload = flags.iter().any(|f| f == "--gpu-offload");
+    #[cfg(feature = "cutile")]
+    let flags_v: Vec<String> = flags
+        .iter()
+        .filter(|f| !(gpu_offload && *f == "--gpu-offload"))
+        .cloned()
+        .collect();
+    #[cfg(feature = "cutile")]
+    let flags: &[String] = &flags_v;
     parse_flags(flags, &mut cfg, &mut stem, &mut None, &mut None);
+    #[cfg(feature = "cutile")]
+    if gpu_offload {
+        println!("det-gate: {}", grokking::host_provenance());
+        println!("det-gate: gpu-offload arm (dashi #4 rung 3): ON vs OFF bit-identity gate");
+        if !grokking::det_gate_gpu(&cfg) {
+            std::process::exit(1);
+        }
+        return;
+    }
     println!("det-gate: {}", grokking::host_provenance());
     let t0 = Instant::now();
     let a = grokking::run(&cfg, &mut None);

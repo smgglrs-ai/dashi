@@ -14,6 +14,9 @@ description = "The first science experiment: grokking on modular arithmetic, ful
 # against the exported GGUF. Opt-in: the default workspace battery
 # never builds the engine (required-features skips the bin).
 serve-oracle = ["dep:tempura-engine"]
+# The rung-3 GPU offload (dashi #4): the det-gate's --gpu-offload arm.
+# Default-off — the flip-on is the owner's (runbook gate 5).
+cutile = ["dashi-model/cutile"]
 
 [dependencies]
 dashi-data.workspace = true

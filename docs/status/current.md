@@ -48,7 +48,234 @@ standard). The resume-40000 point is now preserved AS A FILE:
 results/checkpoints-b128x-t90/ completes to 40000..46000 every 1k +
 the sidecar. Receipts: bytegate-driver-org9.log + precheck/detgate/
 provenance + the empty manifest diff; node drained after
-hash-verified collection.) Before this: dashi #3 T_90 extensions round — **THE
+hash-verified collection.) Before this: dashi #4 rung 3.5 — **THE FLIP: the owner
+ruled ("We need to wire dashi's GPU. It is important to have GPU to be
+able to scale.") and the offload IS the production wiring — a `cutile`
+build of dashi-exp auto-offloads the tiny-ternary batch step whenever a
+GPU is present at runtime (detection IS construction; any CUDA failure
+= the CPU path verbatim), `--no-gpu-offload` forces the CPU arm, and a
+feature-off build is today's code exactly (every seam cfg-gated; the
+mode is a host capability, never experiment identity). GATED GREEN at
+the flip tip on gx10-9b99: workspace 242/0 + the feature-on battery +
+the probe (G5-G10 fingerprints identical to the rung-3 record) + the
+3-arm det-gate THROUGH the flipped production path — smoke PASS
+(checksums identical on-vs-off) AND the arm shape PASS with checksums
+`0x5363a3bc2f32defc` — EXACTLY the rung-3 recorded value, the
+cross-session bit-identity pin through BOTH the dep-sweep rebase AND
+the flip. Rebased onto the post-sweep main `ab3177f` first (one trivial
+conflict; battery green at the rebased tip with every fingerprint
+preserved)**). Commits: the rebase (branch `f0cb4ff → a6aec51`), the
+flip `df57878`, the docs/driver follow-up. The merged-tip full-record
+byte-gate (the b128x-t90 chain through the OFFLOADED path —
+results/bytegate-driver-flip-d33b.sh, d33b host) is the queued
+close-out:
+- **The flip's shape**: GrokConfig gains a cfg-gated `gpu_offload`
+  mode (Auto default, `--no-gpu-offload` → Off; NOT in the config
+  line — the manifest/CSV byte-gates are path-independent);
+  `build_offload` (dashi-exp) constructs `GpuOffload` at run start when
+  the model is tiny-ternary, printing the ACTIVE/UNAVAILABLE receipt;
+  run_loop's batch seam switches on the offload (the downcast through
+  Lm::as_any, cfg-gated — batch_step borrows the model shared); the
+  CPU per-sequence form extracted VERBATIM into `train_batch_cpu`
+  shared by both cfg worlds (the feature-on CPU arm IS the feature-off
+  arm — the same code, not a copy).
+- **The gates at the flip tip (gx10-9b99, X925-pinned)**: workspace
+  242/0; `cargo test -p dashi-exp --features cutile` green (the
+  feature-on unit battery); the probe ALL GATES PASS with G5
+  `0x9d8951b27a8bfb8e` / G6 `0x1805be4fc7050f2c` / G7
+  `0xeb9e4563c19c350a` / G8 `0xfb5fc49a728e6ab8` / G9
+  `0x062a72fe13a20daf` / G10 `0x717b09302b7fdb63` — identical to the
+  rung-3 record; det-gate `--gpu-offload` at smoke (d32/f64/b16 ×100)
+  PASS — 100 losses + eval records + weights + moments BIT-IDENTICAL,
+  checksums `0xbdaaf9c4d3ec029f` cpu==gpu; at the arm shape (d128/f512/
+  b64 ×40) PASS — checksums `0x5363a3bc2f32defc` cpu==gpu == the
+  rung-3 record (the recorded smoke checksum `0x76bf0ad4de3fd350` is
+  from rung-3's own elided smoke flags — the arm-shape pin is the
+  reproduction evidence).
+- **Rung 4 (the stretch, all three classes landed)**: rmsnorm
+  (G11 `0xb2cfd348c45c34df` — bit-exact vs the PRODUCTION CPU
+  kernels, the sqrt.rn probe answered POSITIVE, wireable into the
+  offload as-is), attention head forward (G12
+  `0xd31f7f194b10b49e` — the bitexact-exp companion, seam ~1.3e-4 vs
+  libm), softmax-CE fwd+bwd (G13 `0x6afe598e29b2e064` — the
+  Newton-log: Chebyshev seed + 4 fixed Newton steps; seams loss
+  ~1.1e-5 / d_logits ~2e-8, BETTER than the exp seam alone); the
+  exp/log classes sit beside the path (wiring them = a new
+  experiment identity, the owner's); ON≡OFF untouched by all three.
+  Full probe battery at the rung-4 tip: ALL GATES PASS, 0 failures
+  (G5-G10 preserved); d33b joins as the third validation node.
+- **The merge sequencing**: behind org #9 wave 3's b128x-t90 byte-gate
+  (a772) + its repo-dashi claim; the merged-tip gates (det-gate both
+  shapes, workspace, deny) + the full-record byte-gate through the
+  offloaded path on d33b are the close-out.
+Before this: dashi #4 rung 3 — **THE OFFLOAD SWITCH IS
+GATED GREEN: the offloaded training step is BIT-IDENTICAL to the
+production CPU path (det-gate ON-vs-OFF at smoke AND the arm shape —
+losses, eval records, weights, optimizer moments, checksums), and the
+ternary step runs 293 → ~32 ms/step = 9.2× end-to-end at the recorded
+0.294 s/step recipe; the rung-4 spike answers the transcendental
+question POSITIVE (bit-exact exp by shared formula, 0 mismatches,
+1.4e-5 relative seam) — the whole line still behind the default-off
+`cutile` feature; the flip-on stays the owner's (runbook gate 5)**.
+Commits `2ca6718` / `4988f05`+`3ba809d` / `80e674d` on
+`feat/gpu-kernels` (pushed NOT merged), full battery ALL GATES PASS
+with fingerprints G5-G10 cross-host:
+- **Wave 1 — the scale-sync/crossing batching** (the rung-2 close's
+  recorded levers, landed): slot views (`slot_view_f32`/`i8` — one
+  device buffer per data class, borrowed views at element offsets) +
+  pinned host staging + one async copy per direction. **The measured
+  seams collapse: scale-sync 0.120 → 0.0059 ms (ONE 56B batched D2H
+  replacing 14 synchronous reads — 20×), crossings ~1.2 → 0.253 ms (5
+  copies replacing 42)**; BR5a/b/c PASS at zero delta (composition +
+  determinism + fault injection vs the per-tensor production
+  references), G8 `0xfb5fc49a728e6ab8`.
+- **Wave 2 — the offload switch + det-gate**: the SEGMENTED STE kernel
+  reproduces the production harness's per-sequence accumulation
+  grouping BY CONSTRUCTION (per-seq inner chains from 0, sequence sums
+  added s-ascending — the flat token-ascending chain is provably
+  different, and B8d's adversarial control trips it live: a 2²⁴
+  baseline + per-seq +4s vs flat +1s, 128 mismatches). The offload
+  module (`dashi-model/src/tiny/gpu_offload.rs`, child of `tiny`,
+  zero production-code changes): batched stage-synchronized
+  forward/backward, codes quantized once per step, per-layer device
+  residency for the STE x-operands, per-seq scratch accumulation for
+  the CPU-side parameters. The 3-arm det-gate (production `run` /
+  driver-CPU / driver-GPU): **driver == production bit-identical;
+  offload == CPU bit-identical** at smoke (d32/b16 ×100) and the arm
+  shape (d128/f512/b64 ×40/×60 — checksums `0x5363a3bc2f32defc`
+  identical). **Throughput: 293 → ~32 ms/step = 9.2×** (eval costs are
+  identical in both arms and subtract out; the ternary class is now
+  μs-class GPU + crossings, the step bounded by the ~28 ms non-ternary
+  CPU stages — the rung-4 inventory). TWO BUGS the gate caught live
+  (both structural, fixed, re-gated): the embedding backward consumed
+  the head's d_resid (production runs it after the layers), and the
+  STE x-operands were shared across layers (l0 read l1's data). G9
+  `0x062a72fe13a20daf`.
+- **The rung-4 spike (timeboxed)**: **bit-exactness across CPU/GPU
+  does not require correctly-rounded transcendentals — it requires
+  ELIMINATING them** (a fixed sequence of IEEE f32 ops defined once,
+  evaluated verbatim by both sides; the no-FMA-contraction finding now
+  pinned three ways). The PoC `bitexact_exp` (exact 2⁻⁸ scaling +
+  degree-8 Horner + 8 squarings + the −87 clamp that keeps everything
+  normal — zero IR gaps): **BIT-EXACT GPU-vs-CPU at 0 mismatches**
+  (4096 realistic + 11 boundary draws), accuracy seam 1.4e-5 relative
+  vs libm, E1-E4 gated, G10 `0x717b09302b7fdb63`. The class verdicts:
+  rmsnorm needs only a `sqrt.rn`-emission probe (sqrt is
+  IEEE-mandated on CPU); attention-row softmax is feasible TODAY;
+  softmax-CE via a fixed Newton-log on the shared exp. The IR's lack
+  of bit reinterpretation is the recorded blocker for the
+  higher-accuracy k-reduction constructions. Implementation of all
+  three is a LATER round, post-owner-review.
+Before this: dashi #4 rung 2 — **THE BACKWARD KERNEL
+CLASS + THE BATCHED BRIDGE + COALESCING ARE LANDED, ALL BIT-EXACT AT
+ZERO DELTA, AND THE TERNARY STEP-CLASS RUNS 17.7× VS THE PRODUCTION
+CPU FORM ON THE GB10 PAIR — the whole rung behind the default-off
+`cutile` feature; the flip-on stays the owner's (runbook gate 5)**.
+Three waves, one per kernel-class commit on `feat/gpu-kernels`
+(16f7f6c / 6d63b8f / c1115b0, pushed NOT merged):
+- **Wave A — the backward kernels** (the transpose input adjoint, the
+  STE outer product, the two-phase ternarize): every kernel BIT-EXACT
+  at ZERO delta vs the f32 CPU reference on every class shape
+  (128×128 / 512×128 / 128×512 @ 256 tokens) + genericity, both draw
+  classes. **The STE kernel — where bit-exactness was NOT claimable a
+  priori (generic f32 products, the FMA-contraction seam) — measured
+  bit_mismatches=0: the cutile compiler emits SEPARATELY-ROUNDED
+  mul+add on this toolchain** (empirically; a cutile update re-runs the
+  gate, fail-closed). FD obligations run regardless per dashi law
+  (f64 formula 1e-6 + f32 band 1e-4, the CPU proptest's two-tier
+  structure, GPU arms). TWO LIVE FINDINGS: `ftof` REJECTS f32→f32 in
+  this cutile (the design's `ftof::NearestAway` round route is DEAD) —
+  the landed round is composed EXACTLY from floor + Sterbenz-exact
+  fraction + exact comparisons (bit-equal to `f32::round` for every
+  finite input; the unsound `floor(x+0.5)` is NOT used); and `ftoi`
+  never loads (the cutile-0.3.1 signedness bug) — the clamped value
+  ∈ {−1,0,+1} exactly, a comparison select-chain produces the
+  identical i8 bytes including the NaN class.
+- **Wave B — the batched step-level bridge** (codes quantized ONCE
+  per step): **the 64× re-quantization kill is MEASURED at
+  79.3 ms/step on the CPU ALONE** — 30% of the production ternary step
+  (896 ternarizes for 14 distinct results; pure hoist, no GPU needed).
+  The composed bridge (14 ternarize P1+P2 + 42 batched launches) is
+  BIT-IDENTICAL to the production per-token call form (BR2 PASS,
+  every output class compared). Crossings stay μs-class individually
+  (scale_sync 0.12 ms; each API copy ~28 μs); the aggregate 1.2 ms
+  over 42 unbatched copies is the recorded rung-3 lever.
+- **Wave C — order-preserving coalescing** (the pre-declared 20-50×
+  lever): the wide kernel family — the LANE form (W adjacent outputs
+  per program; element-wise tile ops never reorder within a lane, so
+  each output runs the CPU kernel's own serial chain) for the
+  transpose/STE/absmean, the EXTRACT form (W-wide tile loads consumed
+  serially) for the forward. ALL BIT-EXACT at ZERO delta at W ∈
+  {8, 16, 32}. W=32 wins: forward 21.8 → 3.41 ms/step-class (6× vs
+  the rung-1 scalar kernel, **28-47× vs CPU**), transpose 18.6 → 3.40,
+  STE 21.3 → 3.68. **The COALESCED bridge: 14.96 ms/step full =
+  17.7× vs the 265 ms production CPU form** (16.4× with per-step
+  crossings).
+- **Cross-host, three fingerprints, one family**: the SAME
+  sha-verified binary (1f14f822…) runs ALL GATES PASS on BOTH GB10s
+  with IDENTICAL fingerprints — G5 0x9d8951b27a8bfb8e (rung-1,
+  preserved — the rung-1 arms untouched), G6 0x1805be4fc7050f2c
+  (rung-2 scalar backward), G7 0xeb9e4563c19c350a (the wide family —
+  rung-2's final form). Provenance: built on 9b99 against the fork
+  c47e0ce15, every crate in dashi's build graph hash-verified
+  identical between the laptop tree and 9b99 (cutile c0bf78a8,
+  cutile-compiler 662c595a, cutile-macro a6a641ea, cutile-ir 6f9fd64e,
+  cuda-tile-rs 63792d0f, cuda-core 6d348bd8, cuda-async 56c681df,
+  cuda-bindings bbb1a1d7); a772's divergent tree never used.
+- **Rung 3 recorded** (on the issue): the forward's warp-scatter on
+  codes rows (a codes^T-layout variant removes it), W > 32 tuning, the
+  scale-sync + crossing batching, and the offload switch in the
+  training loop + det-gate at smoke config — the flip-on decision's
+  prerequisite evidence is now complete (every kernel bit-exact, the
+  bridge composition bit-exact, the step-class measured end-to-end).
+  Before this: dashi #4 rung 1 — **THE FIRST GPU
+TRAINING KERNEL IS LANDED, GATED BIT-EXACT, AND MEASURED ON THE GB10
+CLUSTER: the batched ternary accumulate on the GB10s' sm_121 GPU
+through the org's cuda-oxide fork (cutile JIT), BEHIND THE DEFAULT-OFF
+`cutile` FEATURE — the flip-on is the owner's decision (runbook owner
+gate 5)**. Design-first (the founding working mode): the kernel
+inventory ranked by leverage × bit-exactness feasibility, the
+cuda-oxide authoring pattern generalized from tempura's 835d0832
+nemochonk precedent, and the determinism strategy are on dashi #4
+(design comment) BEFORE any kernel was written. THE BIT-EXACTNESS
+ARGUMENT (the reason the ternary kernels come first): ternary products
+`code·x` are EXACT (code ∈ {-1,0,+1} — sign flips or ±0), so a fused
+FMA's unrounded product equals the separately-rounded product — the
+GPU compiler's contraction choice CANNOT change bits; one program per
+output element, serial j-ascending chain (the CPU reference's own
+order), no atomics, no split-k, no reduce_sum. THE MEASURED VERDICT:
+G1 bit-exact PASS at ZERO delta (not band-close — max|Δ|=0.0 exactly,
+mismatches=0) on every class shape (128×128 / 512×128 / 128×512 @ 256
+tokens = the grokking recipe's step) AND the genericity shapes, two
+draw classes; G2 launch determinism PASS; G3 anti-vacuity + fault
+injection PASS (256 mismatches = exactly the corrupted row × 256
+tokens); G4 throughput on the SAME GB10: gpu_kernel_only 21.8 ms/
+step-class vs CPU single-thread X925 117.75 ms = **5.4×** at rung-1's
+deliberately-naive scalar-load kernel (134M MACs/step; memory-bound at
+~6.2 GMAC/s — the rung-2 lever is tile/vector loads, which do NOT
+change the serial j-order inside a thread so bit-exactness is
+preservable under coalescing, now proven safe by the gate); the bridge
+decomposition h2d 36.8μs / d2h 25.0μs — μs-class on the GB10's unified
+memory, the nemochonk ~90ms bridge wall does NOT apply at these buffer
+sizes, rung 2 is launch-bound not copy-bound. CROSS-HOST: the
+SAME sha256-verified binary runs ALL GATES PASS on BOTH gx10-9b99 and
+gx10-a772 (the bit-class pair) with **IDENTICAL gpu-output
+fingerprints 0x9d8951b27a8bfb8e** — the GPU kernel joins the bit-class
+family (a772's divergent cuda-oxide tree was never used: the binary
+carries its own cutile — the GPU seam's provenance unit is the BINARY
++ the fork tree it was built from). Provenance: fork rev c47e0ce15,
+9b99's tree identical to the laptop's; laptop needs no CUDA toolkit
+(the cutile feature fail-closes at cuda-bindings build time without
+one — the GB10s are the build hosts by design). Default battery
+unchanged: dashi-kernels 65/65, workspace check clean (the feature is
+inert by default; Cargo.lock grows the optional cuda/cutile dep tree,
+inert when off). Branch `feat/gpu-kernels` pushed, NOT merged — first
+landing of a strategic line; the owner gates the flip. Rung 2
+pre-declared on the issue: the transpose (backward, FD-gated) + STE
+outer product + ternarize kernels, the batched step-level bridge
+(codes quantized once per step — killing the 64× re-quantization
+waste), the offload switch behind the same gate.
+Before this: dashi #3 T_90 extensions round — **THE
 U-LAW'S T_90(B) CURVE IS COMPLETE, MEASURED AT ALL THREE POINTS:
 40,250 — 15,000 — 41,750**. The extensions round's own recorded
 follow-ups — the 90% pins for b32 (~40-41k) and b128 (~42k) from the
@@ -294,6 +521,61 @@ model, safety + liveness TLC-clean at N=2/3 with non-vacuity gates)
 
 ## Verified state
 
+- **THE FIRST GPU TRAINING KERNEL (feat/gpu-kernels, dashi #4 rung 1,
+  2026-12-29): the batched ternary accumulate on the GB10s' sm_121 GPU
+  through the org's cuda-oxide fork — bit-exact vs the f32 CPU
+  reference, measured on the cluster, DEFAULT-OFF behind the `cutile`
+  feature.** Commit `adf2f78` on branch `feat/gpu-kernels` (pushed,
+  not merged — the owner gates the flip). The design, the full gate
+  results, and the rung-2 pre-declaration live on dashi #4 (design +
+  9b99 + a772 comments).
+  - **`dashi-kernels/src/cutile_ternary.rs`**: the `#[cutile::module]`
+    kernel (`ternary_accumulate_batched<const K: i32>` — one program
+    per output element, grid m·n, serial j-ascending product-form
+    chain, scale applied once at the end) + the `CutileTernary` host
+    dispatcher (the `CutileMxfp4Gemm` pattern: stream-wrapping struct,
+    shape validation, `.generics([k])` const-generic launch). Codes as
+    native `Tensor<i8>` (i8 is a first-class cutile `ElementType`).
+  - **The exact-product argument** (why bit-exactness is FREE here and
+    why generic GEMM is rung 3+): ternary products are exact → FMA
+    fusion cannot change bits → the same chain of IEEE f32 adds in the
+    same order as the CPU reference gives the same bits, REGARDLESS of
+    the Tile compiler's contraction choices. Empirically confirmed at
+    zero delta across 8 gate arms.
+  - **`dashi-kernels/examples/ternary_gpu_probe.rs`** (required-
+    features `cutile`): the gate battery — G1 bit-exact forward (class
+    shapes @ 256 tokens + genericity shapes, realistic/stress draws),
+    G2 launch determinism, G3 anti-vacuity + fault-injection control,
+    G4 throughput + offload decomposition (the change-acceptance
+    ruling: measured numbers land with the change), G5 cross-host
+    output fingerprint (fnv1a64). The process exit code IS the gate.
+  - **Measured (gx10-9b99 primary, gx10-a772 bit-class pair, same
+    sha256-verified binary `9caa829b…`)**: G1/G2/G3 PASS on both
+    nodes; G4: 21.80/21.54 ms GPU vs 117.75/117.71 ms CPU per
+    step-class = 5.4×/5.5×; offload h2d 36.8μs / kernel_sync 2734.7μs
+    / d2h 25.0μs; **G5 fingerprints IDENTICAL:
+    0x9d8951b27a8bfb8e**. Cold-JIT compile+launch PASS on a772
+    (second node to confirm the sm_121 JIT path).
+  - **Host/seam facts recorded**: the GB10s' CUDA 13.5 at
+    /usr/local/cuda-13.5; rustc 1.100.1; the fork tree on 9b99 ==
+    laptop rev c47e0ce15 (Cargo-manifest sha c1500e60…), a772's tree
+    DIVERGES (5c133ad4…) and was NOT used — binary-copy validation
+    (the c34bffb protocol) is the pattern; the laptop cannot build the
+    cutile feature (no CUDA toolkit — cuda-bindings fail-closes at
+    build time; the GB10s are the build hosts for GPU-feature code).
+    Honest seams: device denormal handling (FTZ) is the one input
+    class where GPU/CPU could diverge — the training-class
+    activations are denormal-free by construction and no gate arm
+    materialized a delta; a denormal-carrying input would be a
+    recorded gate failure, never a silent one.
+  - **Rung 2 (pre-declared on #4, not started)**: the transpose
+    (backward — FD-gated per dashi law) + STE outer product +
+    ternarize (the absmean single-thread serial chain + parallel
+    per-element codes), the batched step-level bridge (codes quantized
+    ONCE per step — the 64× re-quantization waste dies), tile/vector
+    loads for the memory-bound 5.4× (order-preserving → bit-exactness
+    survives), the offload switch in the training loop behind the same
+    gate.
 - **THE 15k TRANSITION-WINDOW SCIENCE (2026-12-26, dashi #3 item 2):
   the absmean quantization noise is a STANDING CAPACITY MASK — the
   one-variable read sharpened with numbers.** Three laptop-safe

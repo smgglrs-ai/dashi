@@ -451,8 +451,8 @@ pub fn load_model_from_checkpoint(path: &Path) -> Result<TinyModel, String> {
         LoadedCheckpoint::V1(ref c) => c.config.clone(),
     };
     let params = match ck {
-        LoadedCheckpoint::V2(mut c) => c.params,
-        LoadedCheckpoint::V1(mut c) => c.params,
+        LoadedCheckpoint::V2(c) => c.params,
+        LoadedCheckpoint::V1(c) => c.params,
     };
     Ok(TinyModel::from_params(config, params))
 }

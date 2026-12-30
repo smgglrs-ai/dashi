@@ -54,7 +54,72 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     MLGRU recurrence: forward t-ascending, BPTT with the
                     state-adjoint chain t-descending, FD-gated); glu.rs's
                     sigmoid/silu/silu' helpers are the crate's single
-                    definitions, shared by GLU and MLGRU
+                     definitions, shared by GLU and MLGRU; cutile_rung4.rs
+                    (dashi #4 rung 4, behind `cutile`): the NON-TERNARY
+                    classes — rmsnorm fwd+bwd bit-exact vs the PRODUCTION
+                    CPU kernels (sqrt/divf at explicit NearestEven+no-FTZ =
+                    IEEE; NO companion; wireable into the offload as-is)
+                    + the bitexact attention head forward and softmax-CE
+                    fwd+bwd vs their CPU COMPANIONS behind the same
+                    feature (exp = the shared fixed-order polynomial,
+                    ln = the Chebyshev-seed Newton-log; production CPU
+                    paths untouched — wiring the exp/log classes makes a
+                    bitexact-trained model a NEW experiment identity,
+                    the owner's call); per-element [1] grid forms where
+                    the DSL's power-of-two tile-dim constraint demands
+                    them; fingerprints G11-G13, gated at zero delta;
+                    the flip's ON≡OFF invariant is untouched by all
+                    three (rmsnorm preserves it; the others sit beside
+                    the path); cutile_ternary.rs
+                    (feat/gpu-kernels, dashi #4 rungs 1-2, DEFAULT-OFF
+                    `cutile` feature): the batched ternary kernel family
+                    on the GB10s' sm_121 GPU through the org's cuda-oxide
+                    fork — forward accumulate + transpose input adjoint +
+                    STE outer product + two-phase ternarize + the W-wide
+                    coalesced variants (W lanes / W-wide extract loads,
+                    order-preserving: each output runs the CPU reference's
+                    own serial chain) + the step-level bridge (codes
+                    quantized once per step — kills the 64× re-quant
+                    waste, measured 79.3 ms/step on the CPU alone) — ALL
+                    BIT-EXACT to the CPU reference at zero delta (the
+                    exact-product argument for the ternary kernels; the
+                    STE's generic products measured uncontracted on this
+                    toolchain, gate-pinned per W, fail-closed on a cutile
+                    update); ternary step-class 17.7× vs the production
+                    CPU form, cross-host fingerprints G5/G6/G7 identical
+                    on the GB10 pair; the gate battery is
+                    examples/ternary_gpu_probe.rs behind required-features;
+                    rung 3 (same branch): the SEGMENTED STE (the harness's
+                    per-sequence accumulation grouping reproduced by
+                    construction — the flat token chain is provably
+                    non-identical, B8d's adversarial control), the slot-view
+                    + pinned-staging batched crossings (scale-sync 0.12 →
+                    0.006 ms, crossings 1.2 → 0.25 ms), the OFFLOAD SWITCH
+                    (dashi-model tiny/gpu_offload.rs: the batched
+                    stage-synchronized forward/backward — the offloaded
+                    training step is BIT-IDENTICAL to the production CPU
+                    path, det-gated ON-vs-OFF at smoke AND the arm shape,
+                    293 → ~32 ms/step = 9.2× end-to-end) + the rung-4 POC
+                    bitexact_exp (exp as a fixed-order f32 polynomial
+                    shared verbatim by CPU and GPU — bit-exact at zero
+                    mismatches, 1.4e-5 relative seam vs libm; the
+                    transcendental classes are bit-exactable by
+                    ELIMINATING the transcendental, not by matching libm);
+                    fingerprints G5-G10 cross-host identical on the GB10
+                    pair; rung 3.5 — THE FLIP, owner-ruled 2026-12-29
+                    ("We need to wire dashi's GPU. It is important to
+                    have GPU to be able to scale."): the offload IS the
+                    production wiring — a `cutile` build of dashi-exp
+                    auto-offloads the tiny-ternary batch step whenever
+                    a GPU is present at runtime (detection IS
+                    construction; any CUDA failure = the CPU path
+                    verbatim), `--no-gpu-offload` forces the CPU arm,
+                    a feature-off build is TODAY'S code exactly (every
+                    seam cfg-gated; the mode is a host capability,
+                    never experiment identity — the manifest/CSV
+                    byte-gates are path-independent); GPU hosts build
+                    `--features cutile`, CPU-only hosts build default —
+                    the bit-identity contract spans both
 dashi-opt/          AdamW (bit-deterministic, bias-corrected) + schedules;
                     AdamWState (m/v as exact bits + step_count) with
                     state()/from_state() — the resume-grade optimizer
@@ -603,6 +668,20 @@ cargo test        # unit + proptest + in-process ring gates (no NIXL needed)
 cargo build -p dashi-train --features ???   # (no features yet; the nixl arm
                                            # arrives with cross-node DP)
 ```
+
+**The production GPU config (dashi #4's flip, owner-ruled 2026-12-29):
+GPU hosts (the GB10s, fishtank-class CUDA hosts) build and run
+`--features cutile`** — every dashi-exp entry (run, det-gate, resume)
+then auto-offloads the tiny-ternary batch step when a GPU is present,
+falling back to the CPU path verbatim otherwise; `--no-gpu-offload`
+forces the CPU arm. CPU-only hosts (the laptop) build default — the
+`cutile` feature needs the CUDA toolkit at build time and stays
+default-off there BY DESIGN. The bit-identity contract spans both
+paths: the offloaded run is bit-identical to the CPU run (det-gate
+ON≡OFF at smoke AND the arm shape; the b128x-t90 full-record byte-gate
+through the offloaded path — results/bytegate-driver-flip-d33b.sh), so
+recorded trajectories replay byte-identically on either and the
+offload mode is a host capability, never experiment identity.
 
 The GB10 target: aarch64 + CUDA 13.5, sm_121. The cutile JIT path is
 PROVEN on sm_121 (2026-12-22 probe: cold-cache compile+launch PASS;
