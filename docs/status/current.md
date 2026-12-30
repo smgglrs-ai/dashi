@@ -1,8 +1,68 @@
 # dashi status — current
 
-# dashi status — current
-
-Last updated: 2026-12-30 (dashi #4 flip merge — **THE FLIP IS MERGED AND
+Last updated: 2026-12-30 (dashi #4 **THE WIRING ROUND — all three
+remaining kernel classes are IN the production offload, per the
+owner's ruling ("Do all. Make the planning efficient.", 2026-12-30):
+rmsnorm, attention-row softmax, softmax-CE — three per-class commits
+on main (`d43e2e9` / `9b4c59e` / `ee352b8`, pushed), each gated, and
+the EXPERIMENT-IDENTITY CHANGE is DECLARED (the owner pre-accepted
+it): a `cutile`-built tiny-ternary run is a NEW identity vs the
+libm-trained standing records; feature-off builds and the f32 path
+keep the libm identity verbatim, so the standing records stay
+replayable on feature-off builds and cross-identity byte-comparisons
+are meaningless BY DECLARATION. THE WIRED-TIP GATES (9b99 + a772, the
+sha-verified-binary pair, dashi-exp `9ef6b7c5…`): the probe battery
+ALL GATES PASS with G5-G14 identical on BOTH nodes (G14
+`0x50c7f3e5329674b4` — the NEW batched-attention fingerprint, its
+first execution; the AB arms: the batched multi-head kernel vs the
+per-sequence companion at ZERO delta + determinism + fault injection +
+the companion-backward FD gate + the wrapper bits); the det-gates
+ON≡OFF PASS with the NEW identity's checksums — smoke
+`0xdc577892573440ad`, arm `0x0e4373082fba4423` — cpu==gpu on BOTH
+nodes (the production arm switched WITH the offload arms: the identity
+seam is coherent across the whole path); dashi-model cutile 69/69
+(the end-to-end FD wiring check passes THROUGH the bitexact path),
+dashi-exp cutile 70+1, workspace 242/0 (laptop, feature-off — the
+seam compiles the production path verbatim without the feature).
+THE FRESH ANCHOR (the round-class standard, the new identity's own):
+a 2k-step record at the recorded arm recipe through the OFFLOADED
+production path (9b99, X925-pinned, MemoryMax=8G, fingerprint-gated,
+"gpu offload ACTIVE" receipt), resume-1000→2000 pure-resume segment
+== the fresh tail BIT-IDENTICALLY (all 4 eval rows, every
+resume/step checkpoint 1500/2000, and the sidecar
+byte-identical — the seeded-prefix+fresh-tail == the fresh record);
+preserved at results/checkpoints-wired-tip/ (git-ignored) with the
+committed shas in results/wired-tip-anchor-shas.txt — future rounds'
+resume-tail byte-gates replay from the resume-1000 point
+(`35212a78…`) on the GB10 class with a cutile build. THE NUMBERS
+(offload_bench, the new step-decomposition instrument in
+dashi-model/examples — its CPU arm calibrates against the recorded
+293 ms/step form at 292.3 measured): the offloaded step went
+28.50 → 28.13 (rmsnorm, −0.37 ms) → ~28.44 (attention, +0.31) →
+**28.70 ms/step** (softmax-CE, +0.26) — THE HONEST VERDICT: the
+wiring is IDENTITY work, not perf work (the bitexact CPU attention
+backward + the CE backward's per-element recompute form are the
+costs), and the round's most valuable number is the CORRECTED
+DECOMPOSITION: the "~28 ms non-ternary CPU stages" premise was a
+MISATTRIBUTION — the step is ~15 ms ternary GPU kernels (the recorded
+latency plateau: the serial chain IS the spec) + ~9 ms lm_head
+linears (the next rung's first candidate — an ungated class) + ~3 ms
+silu-glu + ~1.5 ms remaining CPU + crossings. Process notes: the
+laptop battery's mid-round run showed 16 failures, ALL
+`Disk quota exceeded` — zero code failures; cleaned 6.4 GB of
+reclaimables (dashi target/debug + stale /tmp/opencode artifacts) and
+re-ran 242/0. The probe's first AB pass FAILED for the right reason —
+the gate's own comparison basis was wrong (the companion run over the
+whole batch as one sequence, crossing sequence boundaries; the kernel
+is block-diagonal per sequence) — fixed, the gate now proves the
+block-diagonal form at zero delta. The standing b128x-t90 record and
+its family stay UNTOUCHED, on their own identity. NEXT-DECISION (the
+owner's): the #4 ladder's GGUF/serving rungs (dashi trains → exports
+→ tempura serves at the ternary mark) are now next — the flip + the
+wiring unblock them; the lm_head class is the measured next perf
+rung. Before this: the flip merge round close (903fe35, the
+merged-tip gates + the full-replay arc sweep, 2026-12-30 ~05:25 CET).**
+Before this: dashi #4 flip merge — **THE FLIP IS MERGED AND
 GATED: `feat/gpu-kernels` onto main at `903fe35`, executing the owner's
 gate-5 ruling ("We need to wire dashi's GPU. It is important to have GPU
 to be able to scale.", 2026-12-29, recorded on dashi #4). The merge:

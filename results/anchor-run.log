@@ -1,0 +1,8 @@
+run: gpu offload ACTIVE (dashi #4 production wiring: the ternary class on the GPU, bit-identical to CPU)
+=== grokking pilot: results/grok-wired-tip ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=2000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=500
+wall: 0h03m42s (9.0 steps/s)
+memorization step: none (train acc never reached 99%)
+generalization step: none (val acc never reached 90%)
+final @ step 2000: train_loss=0.169097 train_acc=0.9740 val_loss=4.165017 val_acc=0.4057
+GROKKING SIGNATURE: NOT observed

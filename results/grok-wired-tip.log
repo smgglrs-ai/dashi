@@ -1,0 +1,20 @@
+[start] p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=2000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=500
+[host] host: gx10-9b99.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: unknown
+[eval      0] train_loss=4.648324 train_acc=0.0080 val_loss=4.642999 val_acc=0.0097 (+16.7s)
+[eval    250] train_loss=4.479233 train_acc=0.0390 val_loss=4.671834 val_acc=0.0137 (+39.6s)
+[checkpoint    500] results/grok-wired-tip-store/run-2416795373/step-500.dshk
+[resume-ckpt    500] results/grok-wired-tip-store/run-2416795373/resume-500.dshk
+[eval    500] train_loss=3.541091 train_acc=0.3045 val_loss=4.677204 val_acc=0.0653 (+23.7s)
+[eval    750] train_loss=2.103858 train_acc=0.5995 val_loss=4.378786 val_acc=0.1863 (+23.7s)
+[checkpoint   1000] results/grok-wired-tip-store/run-2416795373/step-1000.dshk
+[resume-ckpt   1000] results/grok-wired-tip-store/run-2416795373/resume-1000.dshk
+[eval   1000] train_loss=0.921731 train_acc=0.8315 val_loss=4.094693 val_acc=0.3040 (+23.7s)
+[eval   1250] train_loss=0.410462 train_acc=0.9420 val_loss=3.978422 val_acc=0.3737 (+23.7s)
+[checkpoint   1500] results/grok-wired-tip-store/run-2416795373/step-1500.dshk
+[resume-ckpt   1500] results/grok-wired-tip-store/run-2416795373/resume-1500.dshk
+[eval   1500] train_loss=0.280244 train_acc=0.9575 val_loss=4.084437 val_acc=0.3920 (+23.7s)
+[eval   1750] train_loss=0.177574 train_acc=0.9785 val_loss=4.091628 val_acc=0.3987 (+23.7s)
+[checkpoint   2000] results/grok-wired-tip-store/run-2416795373/step-2000.dshk
+[resume-ckpt   2000] results/grok-wired-tip-store/run-2416795373/resume-2000.dshk
+[eval   2000] train_loss=0.169097 train_acc=0.9740 val_loss=4.165017 val_acc=0.4057 (+23.7s)
+[done] wall 0h03m42s

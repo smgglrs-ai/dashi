@@ -699,12 +699,24 @@ then auto-offloads the tiny-ternary batch step when a GPU is present,
 falling back to the CPU path verbatim otherwise; `--no-gpu-offload`
 forces the CPU arm. CPU-only hosts (the laptop) build default — the
 `cutile` feature needs the CUDA toolkit at build time and stays
-default-off there BY DESIGN. The bit-identity contract spans both
-paths: the offloaded run is bit-identical to the CPU run (det-gate
-ON≡OFF at smoke AND the arm shape; the b128x-t90 full-record byte-gate
-through the offloaded path — results/bytegate-driver-flip-d33b.sh), so
-recorded trajectories replay byte-identically on either and the
-offload mode is a host capability, never experiment identity.
+default-off there BY DESIGN. THE IDENTITY GRAMMAR (the wiring round,
+owner-ruled 2026-12-30 "Do all"): the OFFLOAD MODE remains a host
+capability, never experiment identity — but the FEATURE FLAG is
+identity-relevant for tiny-ternary since the wiring round: a
+`--features cutile` build runs the bitexact polynomial attention/CE
+constructions (rmsnorm is bit-identity-neutral), so a cutile-built
+tiny-ternary run is a NEW experiment identity vs the libm-trained
+standing records, and the standing records replay byte-identically
+ONLY on feature-off builds. Cross-identity byte-comparisons are
+meaningless by declaration; the wired-tip identity's own preserved
+anchor (results/checkpoints-wired-tip/, the resume-1000 point + the
+continuation family + the sidecar, shas in
+results/wired-tip-anchor-shas.txt) is the byte-gate base for future
+rounds' resume-tail replays — run on the GB10 class with a cutile
+build. The bit-identity contract spans the offload arms within one
+identity: the offloaded run is bit-identical to the same-identity CPU
+run (det-gate ON≡OFF at smoke AND the arm shape; the wired-tip
+checksums 0xdc577892573440ad / 0x0e4373082fba4423).
 
 The GB10 target: aarch64 + CUDA 13.5, sm_121. The cutile JIT path is
 PROVEN on sm_121 (2026-12-22 probe: cold-cache compile+launch PASS;

@@ -1,0 +1,10 @@
+[09:17:33] === wired-tip anchor start (binary 9ef6b7c5bdcead0d…, host gx10-9b99.local) ===
+[09:17:33] stage 0: fingerprint PASS (0x4558c3d239152736)
+[09:21:15] stage 1: THE RUN rc=0
+[09:21:15] stage 1: offload receipt present
+[09:21:15] FAIL: no resume-1000 in 
+[09:26:18] stage 2: the resume segment rc=0
+[09:26:29] stage 2: tail gate PASS
+[09:26:29] === anchor COMPLETE ===
+[09:26:48] stage 2: tail gate PASS (4 rows bit-identical)
+[09:26:48] === anchor COMPLETE ===
