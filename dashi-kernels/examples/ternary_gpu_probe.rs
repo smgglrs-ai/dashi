@@ -4007,7 +4007,17 @@ fn main() {
         };
         use dashi_kernels::glu::silu_glu_forward;
 
-        let rung4 = CutileRung4::from_stream(stream.clone());
+        // The GL section runs on a FRESH STREAM: the full battery's
+        // accumulated stream state (~2k launches before this section)
+        // deterministically wedges libcuda's sync path at this
+        // section's launch pattern on a772 (RIP-sampled inside the
+        // driver, GPU idle, the process spinning userspace — the
+        // platform's recorded livelock family's a772 manifestation;
+        // the SAME arms pass standalone, siluglu_wedge_probe). A
+        // recorded finding, never silent: the fresh stream isolates
+        // the gates from the driver-state accumulation.
+        let gl_stream = ctx.new_stream().expect("gl stream");
+        let rung4 = CutileRung4::from_stream(gl_stream.clone());
         let mut glu_ok = true;
         let mut glu_outs: Vec<Vec<f32>> = Vec::new();
 
@@ -4030,10 +4040,13 @@ fn main() {
                     let bound = if draw == "stress" { 80.0 } else { 3.0 };
                     let dbound = if draw == "stress" { 1e6 } else { 1.0 };
                     let mut rng = SplitMix64::new(seed);
-                    let g: Vec<f32> = (0..n).map(|_| rng.uniform(-bound, bound)).collect();
-                    let u: Vec<f32> = (0..n).map(|_| rng.uniform(-bound, bound)).collect();
+                    // uniform(lo, SPAN) — the (lo, span) idiom of the L
+                    // arms, two-sided draws: g/u in [-bound, +bound),
+                    // d_out in [-dbound, +dbound)
+                    let g: Vec<f32> = (0..n).map(|_| rng.uniform(-bound, 2.0 * bound)).collect();
+                    let u: Vec<f32> = (0..n).map(|_| rng.uniform(-bound, 2.0 * bound)).collect();
                     let d_out: Vec<f32> =
-                        (0..n).map(|_| rng.uniform(-dbound, dbound)).collect();
+                        (0..n).map(|_| rng.uniform(-dbound, 2.0 * dbound)).collect();
                     let mut gu = vec![0.0f32; 2 * n];
                     gu[..n].copy_from_slice(&g);
                     gu[n..].copy_from_slice(&u);
@@ -4047,18 +4060,18 @@ fn main() {
                     silu_glu_forward_bitexact(&g, &u, &mut h_cpu);
                     let gu_dev = Arc::new(
                         api::copy_host_vec_to_device::<f32>(&Arc::new(gu))
-                            .sync_on(&stream)
+                            .sync_on(&gl_stream)
                             .expect("H2D glu gu"),
                     );
-                    let h_dev = Arc::new(api::zeros::<f32>(&[n]).sync_on(&stream).expect("alloc h"));
+                    let h_dev = Arc::new(api::zeros::<f32>(&[n]).sync_on(&gl_stream).expect("alloc h"));
                     rung4
                         .silu_glu_forward_wide_into(&h_dev, &gu_dev, n, w_lane)
                         .expect("glu fwd 1");
-                    let h1 = h_dev.clone().to_host_vec().sync_on(&stream).expect("D2H h 1");
+                    let h1 = h_dev.clone().to_host_vec().sync_on(&gl_stream).expect("D2H h 1");
                     rung4
                         .silu_glu_forward_wide_into(&h_dev, &gu_dev, n, w_lane)
                         .expect("glu fwd 2");
-                    let h2 = h_dev.clone().to_host_vec().sync_on(&stream).expect("D2H h 2");
+                    let h2 = h_dev.clone().to_host_vec().sync_on(&gl_stream).expect("D2H h 2");
                     let (mm, maxd) = bit_compare(&h1, &h_cpu);
                     let (mm2, _) = bit_compare(&h2, &h1);
                     let ok = mm == 0 && mm2 == 0;
@@ -4080,19 +4093,19 @@ fn main() {
                     silu_glu_backward_bitexact(&g, &u, &d_out, &mut dg_cpu, &mut du_cpu);
                     let do_dev = Arc::new(
                         api::copy_host_vec_to_device::<f32>(&Arc::new(d_out))
-                            .sync_on(&stream)
+                            .sync_on(&gl_stream)
                             .expect("H2D glu do"),
                     );
                     let dgu_dev =
-                        Arc::new(api::zeros::<f32>(&[2 * n]).sync_on(&stream).expect("alloc dgu"));
+                        Arc::new(api::zeros::<f32>(&[2 * n]).sync_on(&gl_stream).expect("alloc dgu"));
                     rung4
                         .silu_glu_backward_wide_into(&dgu_dev, &gu_dev, &do_dev, n, w_lane)
                         .expect("glu bwd 1");
-                    let dgu1 = dgu_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dgu 1");
+                    let dgu1 = dgu_dev.clone().to_host_vec().sync_on(&gl_stream).expect("D2H dgu 1");
                     rung4
                         .silu_glu_backward_wide_into(&dgu_dev, &gu_dev, &do_dev, n, w_lane)
                         .expect("glu bwd 2");
-                    let dgu2 = dgu_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dgu 2");
+                    let dgu2 = dgu_dev.clone().to_host_vec().sync_on(&gl_stream).expect("D2H dgu 2");
                     let (mm, maxd) = bit_compare(&dgu1[..n], &dg_cpu);
                     let (mm3, maxd3) = bit_compare(&dgu1[n..], &du_cpu);
                     let (mm2, _) = bit_compare(&dgu2, &dgu1);
@@ -4126,14 +4139,14 @@ fn main() {
             gu[..n].copy_from_slice(&g);
             let gu_dev = Arc::new(
                 api::copy_host_vec_to_device::<f32>(&Arc::new(gu))
-                    .sync_on(&stream)
+                    .sync_on(&gl_stream)
                     .expect("H2D gl3 gu"),
             );
-            let h_dev = Arc::new(api::zeros::<f32>(&[n]).sync_on(&stream).expect("alloc gl3"));
+            let h_dev = Arc::new(api::zeros::<f32>(&[n]).sync_on(&gl_stream).expect("alloc gl3"));
             rung4
                 .silu_glu_forward_wide_into(&h_dev, &gu_dev, n, 32)
                 .expect("gl3 fwd");
-            let h = h_dev.clone().to_host_vec().sync_on(&stream).expect("D2H gl3");
+            let h = h_dev.clone().to_host_vec().sync_on(&gl_stream).expect("D2H gl3");
             let (mm, _) = bit_compare(&h, &h_cpu);
             let trips = mm > 0;
             println!(
@@ -4165,14 +4178,14 @@ fn main() {
             silu_glu_forward(&g, &u, &mut h_libm);
             let gu_dev = Arc::new(
                 api::copy_host_vec_to_device::<f32>(&Arc::new(gu))
-                    .sync_on(&stream)
+                    .sync_on(&gl_stream)
                     .expect("H2D gl4 gu"),
             );
-            let h_dev = Arc::new(api::zeros::<f32>(&[n]).sync_on(&stream).expect("alloc gl4"));
+            let h_dev = Arc::new(api::zeros::<f32>(&[n]).sync_on(&gl_stream).expect("alloc gl4"));
             rung4
                 .silu_glu_forward_wide_into(&h_dev, &gu_dev, n, 32)
                 .expect("gl4 fwd");
-            let h = h_dev.clone().to_host_vec().sync_on(&stream).expect("D2H gl4");
+            let h = h_dev.clone().to_host_vec().sync_on(&gl_stream).expect("D2H gl4");
             let (mm, maxd) = bit_compare(&h, &h_libm);
             let seam_real = mm > 0;
             println!(
@@ -4252,19 +4265,19 @@ fn main() {
             gu[n..].copy_from_slice(&u32);
             let gu_dev = Arc::new(
                 api::copy_host_vec_to_device::<f32>(&Arc::new(gu))
-                    .sync_on(&stream)
+                    .sync_on(&gl_stream)
                     .expect("H2D gl5 gu"),
             );
             let do_dev = Arc::new(
                 api::copy_host_vec_to_device::<f32>(&Arc::new(r32))
-                    .sync_on(&stream)
+                    .sync_on(&gl_stream)
                     .expect("H2D gl5 do"),
             );
-            let dgu_dev = Arc::new(api::zeros::<f32>(&[2 * n]).sync_on(&stream).expect("alloc gl5"));
+            let dgu_dev = Arc::new(api::zeros::<f32>(&[2 * n]).sync_on(&gl_stream).expect("alloc gl5"));
             rung4
                 .silu_glu_backward_wide_into(&dgu_dev, &gu_dev, &do_dev, n, 8)
                 .expect("gl5 bwd");
-            let dgu = dgu_dev.clone().to_host_vec().sync_on(&stream).expect("D2H gl5");
+            let dgu = dgu_dev.clone().to_host_vec().sync_on(&gl_stream).expect("D2H gl5");
             let mut band_ok = true;
             for i in 0..n {
                 if (dg_c[i] as f64 - dg64[i]).abs() > 1e-4 * (1.0 + dg64[i].abs()) {
