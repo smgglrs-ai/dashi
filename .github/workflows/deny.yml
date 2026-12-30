@@ -1,31 +1,37 @@
-# cargo-deny supply-chain gate (org #9 wave 3, org #5's rung).
+# cargo-deny supply-chain gate (org #9 wave 3, org #5's rung; the
+# GPU-flip merge round's three-checkout fix, 2026-12-30).
 #
 # DEVIATION FROM THE TURNKEY RECIPE, AND WHY (recorded per the sweep's
 # honesty rule): this is a REPO-LOCAL job (noren's shape), not the
 # reusable `uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v5`
-# call the other org repos use. Two structural reasons, both verified
-# on the laptop against the exact CI condition (2026-12-29):
+# call the other org repos use. Three structural reasons, all verified
+# against the exact CI condition:
 #
 # 1. The committed Cargo.lock carries the serve-oracle arm's
 #    tempura-engine subtree (tempura-engine/kernel-api/kernels/staticpar
 #    as path packages), so `cargo metadata` validates those manifests
 #    even under the DEFAULT feature set — the optional path dep
 #    `../../tempura/engine` must EXIST or metadata fails hard
-#    ("failed to load manifest for workspace member dashi-exp"). The
-#    reusable workflow checks out exactly one repo and cannot provide
-#    the sibling.
-# 2. The cargo-deny action runs in a Docker container mounting the
-#    workspace at /github/workspace; a sibling checked out OUTSIDE the
-#    workspace (path: ../tempura) would be invisible to it. So both
-#    repos are checked out NESTED INSIDE the workspace (dashi/,
-#    tempura/) and the path dep resolves within the mount:
-#    <ws>/dashi/dashi-exp/../../tempura/engine = <ws>/tempura/engine.
+#    ("failed to load manifest for workspace member dashi-exp").
+# 2. The merged GPU line (dashi #4) adds the cutile/cuda-core optional
+#    path deps `../../../NVLabs/cuda-oxide/...` — same class: metadata
+#    loads them under the default feature set too, and the missing
+#    sibling hard-fails the gate (found live on the merge push, run
+#    52676574194).
+# 3. The cargo-deny action runs in a Docker container mounting the
+#    workspace at /github/workspace; siblings OUTSIDE the workspace are
+#    invisible to it. So all three repos are checked out NESTED at the
+#    laptop's own layout inside the workspace (smgglrs-ai/{dashi,
+#    tempura} + NVLabs/cuda-oxide) and every path dep resolves within
+#    the mount — tempura's deny.yml shape, one repo deeper.
 #
-# The tempura checkout is MANIFEST-LOAD SCAFFOLDING ONLY: the default
-# resolve never enters it (58 packages, tempura-engine absent — the
-# checked graph is dashi's own supply chain; see deny.toml's SCOPE
-# header for why the serve-oracle subtree is deliberately not gated
-# here).
+# The cuda-oxide checkout is pinned to the EXACT fork tree the GPU
+# gates validated (c47e0ce15, the capture-tolerance tip; provenance:
+# the GPU seam's unit is the binary + the fork tree it was built from).
+# The tempura checkout is manifest-load scaffolding for the serve-oracle
+# arm (that subtree is deliberately NOT gated here — deny.toml's SCOPE
+# header); the cutile/cuda-core path packages ARE in the default
+# resolve (the committed lock carries them) and are checked.
 #
 # FAIL-CLOSED contract (the reusable workflow's, preserved): a missing
 # deny.toml hard-fails BEFORE cargo-deny runs — cargo-deny 0.21
@@ -53,21 +59,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout dashi (nested — the tempura sibling sits beside it)
+      - name: Checkout dashi (nested at the laptop's org layout)
         uses: actions/checkout@v4
         with:
-          path: dashi
+          path: smgglrs-ai/dashi
 
-      - name: Checkout sibling tempura (manifest-load scaffolding, see header)
+      - name: Checkout sibling tempura (serve-oracle manifest scaffolding, see header)
         uses: actions/checkout@v4
         with:
           repository: smgglrs-ai/tempura
           ref: main
-          path: tempura
+          path: smgglrs-ai/tempura
+
+      - name: Checkout sibling cuda-oxide (the cutile path-dep scaffolding, pinned tree)
+        uses: actions/checkout@v4
+        with:
+          repository: NVLabs/cuda-oxide
+          ref: c47e0ce153cce777c2f787cfd4b9a6b711a7868e
+          fetch-depth: 1
+          path: NVLabs/cuda-oxide
 
       - name: Resolve deny config (fail-closed)
         run: |
-          CFG="dashi/deny.toml"
+          CFG="smgglrs-ai/dashi/deny.toml"
           if [ ! -f "$CFG" ]; then
             echo "::error::deny config '$CFG' not found in the workspace"
             exit 1
@@ -81,5 +95,5 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@70f81531115945ba6eb6b941ec9d39d063438eb9 # v2.1.2
         with:
           command: check advisories bans licenses sources
-          arguments: --config dashi/deny.toml
-          manifest-path: dashi/Cargo.toml
+          arguments: --config smgglrs-ai/dashi/deny.toml
+          manifest-path: smgglrs-ai/dashi/Cargo.toml
