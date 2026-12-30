@@ -3950,7 +3950,6 @@ fn main() {
             let mut rng = SplitMix64::new(0xFA17_1E_u64);
             let x: Vec<f32> = (0..m * k).map(|_| rng.uniform(-3.0, 6.0)).collect();
             let mut w: Vec<f32> = (0..v * k).map(|_| rng.uniform(-0.5, 1.0)).collect();
-            let dy: Vec<f32> = (0..m * v).map(|_| rng.uniform(-0.5, 1.0)).collect();
             let mut logits_cpu = vec![0.0f32; m * v];
             for t in 0..m {
                 linear_forward(v, k, &x[t * k..(t + 1) * k], &w, &mut logits_cpu[t * v..(t + 1) * v]);
@@ -4006,7 +4005,7 @@ fn main() {
         use dashi_kernels::cutile_rung4::{
             silu_glu_backward_bitexact, silu_glu_forward_bitexact, CutileRung4,
         };
-        use dashi_kernels::glu::{silu_glu_backward, silu_glu_forward};
+        use dashi_kernels::glu::silu_glu_forward;
 
         let rung4 = CutileRung4::from_stream(stream.clone());
         let mut glu_ok = true;
@@ -4118,7 +4117,6 @@ fn main() {
             let mut rng = SplitMix64::new(0xFA17_61u64);
             let mut g: Vec<f32> = (0..n).map(|_| rng.uniform(-3.0, 3.0)).collect();
             let u: Vec<f32> = (0..n).map(|_| rng.uniform(-3.0, 3.0)).collect();
-            let d_out: Vec<f32> = (0..n).map(|_| rng.uniform(-1.0, 1.0)).collect();
             let mut gu = vec![0.0f32; 2 * n];
             gu[..n].copy_from_slice(&g);
             gu[n..].copy_from_slice(&u);
