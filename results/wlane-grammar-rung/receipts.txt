@@ -69,3 +69,26 @@ the established-pattern grammar; the O(seq^2) recompute redundancy is dead
 code). The follow-on recorded for the owner: the qkv readback elimination
 (~0.1-0.2 ms, spike B's recorded path (b)) is now the only remaining
 attention-class lever; the graph/capture class stays closed.
+
+=== stage 6: the RESUME-TAIL BYTE-GATE at the landed tip (the L-B sweep
+precedent: a landed wiring round pays it) — FULL MATCH ===
+run: dashi 68a7f73 (the merged tip), binary 6a30e7f6fbcb3fb9, the gen-2
+anchor's recorded recipe verbatim (resume-1000 -> 2000, offload ACTIVE,
+X925-pinned single-threaded under the systemd scope MemoryMax=4G):
+  resume-1500.dshk  1a4486aace09d143... == anchor   MATCH
+  resume-2000.dshk  e692a1f3b2daa0d6... == anchor   MATCH
+  step-1500.dshk    e4f21a2db8007fe5... == anchor   MATCH
+  step-2000.dshk    bceef94f97860449... == anchor   MATCH
+  chronology.dshl   a56050ec52c32116d... == anchor   MATCH
+  CSV data rows     5 rows BYTE-IDENTICAL; manifest identity lines all MATCH
+  wall 1m37s @ 10.2 steps/s; final 0.156522/0.9800/4.173938/0.4023 == anchor
+  (the header/manifest diffs printed EMPTY — even the provenance lines
+   aligned; stronger than the recorded rustc-line-diff class)
+VERDICT: the landing's trajectory contract holds at the full-record level —
+the two funded classes are bit-invisible from resume-1000 through 2000.
+Process note (honest): the gate ran TWICE — the first pass (FULL MATCH
+too) carried a stale-tree provenance line (7e35c05: the checkout dance
+was blocked by untracked receipts, while the BINARY was the landed
+7c0a5f5 build); the recorded receipt is the clean re-run at 68a7f73.
+The re-run attempt between them tripped the harness's own fail-closed
+(the populated store refuses a fresh run) — cleared and re-run clean.
