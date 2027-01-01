@@ -738,6 +738,65 @@ impl CutileRung4 {
         Ok(())
     }
 
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::rmsnorm_forward_into`] enqueued WITHOUT
+    /// blocking the host — [`DeviceOp::async_on`] just enqueues while
+    /// [`DeviceOp::sync_on`] executes-and-blocks (its trait contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `out`, keep every submitted
+    /// resource alive until then, and order conflicting accesses. The
+    /// offload's whole-step dependency analysis (dashi #4, the sweep's
+    /// design note) establishes all three by construction: single-stream
+    /// FIFO order, struct-owned buffers, the d2h joins at every
+    /// host-consumption site.
+    pub unsafe fn rmsnorm_forward_async_on(
+        &self,
+        out: &Tensor<f32>,
+        x: &Arc<Tensor<f32>>,
+        w: &Arc<Tensor<f32>>,
+        rows: usize,
+        d: usize,
+        eps: f32,
+    ) -> Result<(), KernelError> {
+        if d == 0 || rows == 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if out.size() < rows * d || x.size() < rows * d || w.size() < d {
+            return Err(KernelError::Shape {
+                expected: rows * d,
+                got: out.size(),
+            });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                out.device_pointer().cu_deviceptr(),
+                out.context().clone(),
+                vec![(rows * d) as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::rmsnorm_forward(
+                out_view.partition([d]),
+                Arc::clone(x),
+                Arc::clone(w),
+                eps,
+                d as f32,
+            )
+            .generics(vec![d.to_string()])
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
     /// `rmsnorm_backward` over `rows` rows of width `d` (one program per
     /// row; both `d_x` and `d_w` written). Fails closed on shape
     /// mismatch or launch error.
@@ -786,6 +845,71 @@ impl CutileRung4 {
         )
         .generics(vec![d.to_string()])
         .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::rmsnorm_backward_into`] enqueued WITHOUT
+    /// blocking the host — [`DeviceOp::async_on`] just enqueues while
+    /// [`DeviceOp::sync_on`] executes-and-blocks (its trait contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `d_x`/`d_w`, keep every
+    /// submitted resource alive until then, and order conflicting
+    /// accesses. The offload's whole-step dependency analysis (dashi #4,
+    /// the sweep's design note) establishes all three by construction:
+    /// single-stream FIFO order, struct-owned buffers, the d2h joins at
+    /// every host-consumption site.
+    pub unsafe fn rmsnorm_backward_async_on(
+        &self,
+        d_x: &Tensor<f32>,
+        d_w: &Tensor<f32>,
+        x: &Arc<Tensor<f32>>,
+        w: &Arc<Tensor<f32>>,
+        d_out: &Arc<Tensor<f32>>,
+        rows: usize,
+        d: usize,
+        eps: f32,
+    ) -> Result<(), KernelError> {
+        if d == 0 || rows == 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if d_x.size() < rows * d || d_w.size() < rows * d {
+            return Err(KernelError::Shape {
+                expected: rows * d,
+                got: d_x.size(),
+            });
+        }
+        let stream = &self.stream;
+        let mk_view = |t: &Tensor<f32>| -> Tensor<f32> {
+            unsafe {
+                Tensor::borrow_raw_parts(
+                    t.device_pointer().cu_deviceptr(),
+                    t.context().clone(),
+                    vec![(rows * d) as i32],
+                    vec![1],
+                )
+            }
+        };
+        unsafe {
+            kernels::rmsnorm_backward(
+                mk_view(d_x).partition([d]),
+                mk_view(d_w).partition([d]),
+                Arc::clone(x),
+                Arc::clone(w),
+                Arc::clone(d_out),
+                eps,
+                d as f32,
+            )
+            .generics(vec![d.to_string()])
+            .async_on(stream)
+        }
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
@@ -902,6 +1026,80 @@ impl CutileRung4 {
         Ok(())
     }
 
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::attention_forward_batched_into`] enqueued
+    /// WITHOUT blocking the host — [`DeviceOp::async_on`] just enqueues
+    /// while [`DeviceOp::sync_on`] executes-and-blocks (its trait
+    /// contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `out`, keep every submitted
+    /// resource alive until then, and order conflicting accesses. The
+    /// offload's whole-step dependency analysis (dashi #4, the sweep's
+    /// design note) establishes all three by construction: single-stream
+    /// FIFO order, struct-owned buffers, the d2h joins at every
+    /// host-consumption site.
+    pub unsafe fn attention_forward_batched_async_on(
+        &self,
+        out: &Tensor<f32>,
+        q: &Arc<Tensor<f32>>,
+        k: &Arc<Tensor<f32>>,
+        v: &Arc<Tensor<f32>>,
+        seqs: usize,
+        seq: usize,
+        heads: usize,
+        hd: usize,
+        d_all: usize,
+    ) -> Result<(), KernelError> {
+        let tokens = seqs * seq;
+        if hd == 0 || tokens == 0 || heads == 0 || d_all != heads * hd {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if out.size() < tokens * d_all
+            || q.size() < tokens * d_all
+            || k.size() < tokens * d_all
+            || v.size() < tokens * d_all
+        {
+            return Err(KernelError::Shape {
+                expected: tokens * d_all,
+                got: out.size(),
+            });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                out.device_pointer().cu_deviceptr(),
+                out.context().clone(),
+                vec![(tokens * d_all) as i32],
+                vec![1],
+            )
+        };
+        // the production kernel's OWN host-side scale form — identical
+        // bits on both sides by construction
+        let scale = 1.0f32 / (hd as f32).sqrt();
+        unsafe {
+            kernels::attention_forward_batched(
+                out_view.partition([hd]),
+                Arc::clone(q),
+                Arc::clone(k),
+                Arc::clone(v),
+                scale,
+                seq as i32,
+                heads as i32,
+                d_all as i32,
+            )
+            .generics(vec![hd.to_string()])
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
     /// The bit-exact softmax-CE forward over `rows` rows of vocab `v`
     /// (one program per row). Fails closed on shape mismatch or launch
     /// error.
@@ -941,6 +1139,63 @@ impl CutileRung4 {
             v as i32,
         )
         .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::softmax_ce_forward_bitexact_into`]
+    /// enqueued WITHOUT blocking the host — [`DeviceOp::async_on`] just
+    /// enqueues while [`DeviceOp::sync_on`] executes-and-blocks (its
+    /// trait contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `loss`, keep every submitted
+    /// resource alive until then, and order conflicting accesses. The
+    /// offload's whole-step dependency analysis (dashi #4, the sweep's
+    /// design note) establishes all three by construction: single-stream
+    /// FIFO order, struct-owned buffers, the d2h joins at every
+    /// host-consumption site.
+    pub unsafe fn softmax_ce_forward_bitexact_async_on(
+        &self,
+        loss: &Tensor<f32>,
+        logits: &Arc<Tensor<f32>>,
+        target_logits: &Arc<Tensor<f32>>,
+        rows: usize,
+        v: usize,
+    ) -> Result<(), KernelError> {
+        if v == 0 || rows == 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if logits.size() < rows * v || target_logits.size() < rows || loss.size() < rows {
+            return Err(KernelError::Shape {
+                expected: rows,
+                got: loss.size(),
+            });
+        }
+        let stream = &self.stream;
+        let loss_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                loss.device_pointer().cu_deviceptr(),
+                loss.context().clone(),
+                vec![rows as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::softmax_ce_forward_bitexact(
+                loss_view.partition([1]),
+                Arc::clone(logits),
+                Arc::clone(target_logits),
+                v as i32,
+            )
+            .async_on(stream)
+        }
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
@@ -987,6 +1242,65 @@ impl CutileRung4 {
             v as i32,
         )
         .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::softmax_ce_backward_bitexact_into`]
+    /// enqueued WITHOUT blocking the host — [`DeviceOp::async_on`] just
+    /// enqueues while [`DeviceOp::sync_on`] executes-and-blocks (its
+    /// trait contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `d_logits`, keep every
+    /// submitted resource alive until then, and order conflicting
+    /// accesses. The offload's whole-step dependency analysis (dashi #4,
+    /// the sweep's design note) establishes all three by construction:
+    /// single-stream FIFO order, struct-owned buffers, the d2h joins at
+    /// every host-consumption site.
+    pub unsafe fn softmax_ce_backward_bitexact_async_on(
+        &self,
+        d_logits: &Tensor<f32>,
+        logits: &Arc<Tensor<f32>>,
+        delta: &Arc<Tensor<f32>>,
+        d_loss: f32,
+        rows: usize,
+        v: usize,
+    ) -> Result<(), KernelError> {
+        if v == 0 || rows == 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if d_logits.size() < rows * v || logits.size() < rows * v || delta.size() < rows * v {
+            return Err(KernelError::Shape {
+                expected: rows * v,
+                got: d_logits.size(),
+            });
+        }
+        let stream = &self.stream;
+        let dl_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_logits.device_pointer().cu_deviceptr(),
+                d_logits.context().clone(),
+                vec![(rows * v) as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::softmax_ce_backward_bitexact(
+                dl_view.partition([1]),
+                Arc::clone(logits),
+                Arc::clone(delta),
+                d_loss,
+                v as i32,
+            )
+            .async_on(stream)
+        }
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
@@ -1038,6 +1352,66 @@ impl CutileRung4 {
         Ok(())
     }
 
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::lm_head_forward_wide_into`] enqueued
+    /// WITHOUT blocking the host — [`DeviceOp::async_on`] just enqueues
+    /// while [`DeviceOp::sync_on`] executes-and-blocks (its trait
+    /// contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `logits`, keep every
+    /// submitted resource alive until then, and order conflicting
+    /// accesses. The offload's whole-step dependency analysis (dashi #4,
+    /// the sweep's design note) establishes all three by construction:
+    /// single-stream FIFO order, struct-owned buffers, the d2h joins at
+    /// every host-consumption site.
+    pub unsafe fn lm_head_forward_wide_async_on(
+        &self,
+        logits: &Tensor<f32>,
+        x: &Arc<Tensor<f32>>,
+        w: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w_lane == 0 || k % w_lane != 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if logits.size() < m * n || x.size() < m * k || w.size() < n * k {
+            return Err(KernelError::Shape {
+                expected: m * n,
+                got: logits.size(),
+            });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                logits.device_pointer().cu_deviceptr(),
+                logits.context().clone(),
+                vec![(m * n) as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::lm_head_forward_wide(
+                out_view.partition([1]),
+                Arc::clone(x),
+                Arc::clone(w),
+                n as i32,
+            )
+            .generics(vec![k.to_string(), w_lane.to_string()])
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
     /// The lm_head input adjoint over `m` tokens (the lane form, W
     /// adjacent columns per program; the position-(seq−1) rows are
     /// computed but unread — the CE kernels' own class). Fails closed
@@ -1081,6 +1455,65 @@ impl CutileRung4 {
         )
         .generics(vec![k.to_string(), w_lane.to_string()])
         .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::lm_head_dx_wide_into`] enqueued WITHOUT
+    /// blocking the host — [`DeviceOp::async_on`] just enqueues while
+    /// [`DeviceOp::sync_on`] executes-and-blocks (its trait contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `d_x`, keep every submitted
+    /// resource alive until then, and order conflicting accesses. The
+    /// offload's whole-step dependency analysis (dashi #4, the sweep's
+    /// design note) establishes all three by construction: single-stream
+    /// FIFO order, struct-owned buffers, the d2h joins at every
+    /// host-consumption site.
+    pub unsafe fn lm_head_dx_wide_async_on(
+        &self,
+        d_x: &Tensor<f32>,
+        w: &Arc<Tensor<f32>>,
+        d_y: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w_lane == 0 || k % w_lane != 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if d_x.size() < m * k || w.size() < n * k || d_y.size() < m * n {
+            return Err(KernelError::Shape {
+                expected: m * k,
+                got: d_x.size(),
+            });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_x.device_pointer().cu_deviceptr(),
+                d_x.context().clone(),
+                vec![(m * k) as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::lm_head_dx_wide(
+                out_view.partition([w_lane]),
+                Arc::clone(w),
+                Arc::clone(d_y),
+                n as i32,
+            )
+            .generics(vec![k.to_string(), w_lane.to_string()])
+            .async_on(stream)
+        }
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
@@ -1136,6 +1569,69 @@ impl CutileRung4 {
         Ok(())
     }
 
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::lm_head_dw_segmented_wide_into`] enqueued
+    /// WITHOUT blocking the host — [`DeviceOp::async_on`] just enqueues
+    /// while [`DeviceOp::sync_on`] executes-and-blocks (its trait
+    /// contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `d_w`, keep every submitted
+    /// resource alive until then, and order conflicting accesses. The
+    /// offload's whole-step dependency analysis (dashi #4, the sweep's
+    /// design note) establishes all three by construction: single-stream
+    /// FIFO order, struct-owned buffers, the d2h joins at every
+    /// host-consumption site.
+    pub unsafe fn lm_head_dw_segmented_wide_async_on(
+        &self,
+        d_w: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        x: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+        seq: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w_lane == 0 || seq == 0 || k % w_lane != 0 || m % seq != 0
+        {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if d_w.size() < n * k || d_y.size() < m * n || x.size() < m * k {
+            return Err(KernelError::Shape {
+                expected: n * k,
+                got: d_w.size(),
+            });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_w.device_pointer().cu_deviceptr(),
+                d_w.context().clone(),
+                vec![(n * k) as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::lm_head_dw_segmented_wide(
+                out_view.partition([w_lane]),
+                Arc::clone(d_y),
+                Arc::clone(x),
+                m as i32,
+                n as i32,
+            )
+            .generics(vec![k.to_string(), w_lane.to_string(), seq.to_string()])
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
     /// The silu-glu forward over `n` elements (the W-lane elementwise
     /// form; `gu` is `[2n]`: g at 0, u at n; `h` is `[n]`). Fails
     /// closed on shape mismatch, `n % w != 0`, or launch error.
@@ -1171,6 +1667,58 @@ impl CutileRung4 {
             .generics(vec![w_lane.to_string()])
             .sync_on(stream)
             .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::silu_glu_forward_wide_into`] enqueued
+    /// WITHOUT blocking the host — [`DeviceOp::async_on`] just enqueues
+    /// while [`DeviceOp::sync_on`] executes-and-blocks (its trait
+    /// contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `h`, keep every submitted
+    /// resource alive until then, and order conflicting accesses. The
+    /// offload's whole-step dependency analysis (dashi #4, the sweep's
+    /// design note) establishes all three by construction: single-stream
+    /// FIFO order, struct-owned buffers, the d2h joins at every
+    /// host-consumption site.
+    pub unsafe fn silu_glu_forward_wide_async_on(
+        &self,
+        h: &Tensor<f32>,
+        gu: &Arc<Tensor<f32>>,
+        n: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if n == 0 || w_lane == 0 || n % w_lane != 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if h.size() < n || gu.size() < 2 * n {
+            return Err(KernelError::Shape {
+                expected: n,
+                got: h.size(),
+            });
+        }
+        let stream = &self.stream;
+        let h_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                h.device_pointer().cu_deviceptr(),
+                h.context().clone(),
+                vec![n as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::silu_glu_forward_wide(h_view.partition([w_lane]), Arc::clone(gu), n as i32)
+                .generics(vec![w_lane.to_string()])
+                .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
 
@@ -1210,6 +1758,59 @@ impl CutileRung4 {
         )
         .generics(vec![w_lane.to_string()])
         .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::silu_glu_backward_wide_into`] enqueued
+    /// WITHOUT blocking the host — [`DeviceOp::async_on`] just enqueues
+    /// while [`DeviceOp::sync_on`] executes-and-blocks (its trait
+    /// contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `dgu`, keep every submitted
+    /// resource alive until then, and order conflicting accesses. The
+    /// offload's whole-step dependency analysis (dashi #4, the sweep's
+    /// design note) establishes all three by construction: single-stream
+    /// FIFO order, struct-owned buffers, the d2h joins at every
+    /// host-consumption site.
+    pub unsafe fn silu_glu_backward_wide_async_on(
+        &self,
+        dgu: &Tensor<f32>,
+        gu: &Arc<Tensor<f32>>,
+        d_out: &Arc<Tensor<f32>>,
+        n: usize,
+        w_lane: usize,
+    ) -> Result<(), KernelError> {
+        if n == 0 || w_lane == 0 || n % w_lane != 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if dgu.size() < 2 * n || gu.size() < 2 * n || d_out.size() < n {
+            return Err(KernelError::Shape {
+                expected: 2 * n,
+                got: dgu.size(),
+            });
+        }
+        let stream = &self.stream;
+        let dg_view = crate::cutile_ternary::slot_view_f32(dgu, 0, n);
+        let du_view = crate::cutile_ternary::slot_view_f32(dgu, n, n);
+        unsafe {
+            kernels::silu_glu_backward_wide(
+                dg_view.partition([w_lane]),
+                du_view.partition([w_lane]),
+                Arc::clone(gu),
+                Arc::clone(d_out),
+                n as i32,
+            )
+            .generics(vec![w_lane.to_string()])
+            .async_on(stream)
+        }
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }

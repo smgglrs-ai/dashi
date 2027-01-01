@@ -944,6 +944,69 @@ impl CutileTernary {
         Ok(())
     }
 
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::transpose_batched_wide_into`] enqueued
+    /// WITHOUT blocking the host — [`DeviceOp::async_on`] just enqueues
+    /// while [`DeviceOp::sync_on`] executes-and-blocks (its trait
+    /// contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `d_x`, keep every submitted
+    /// resource alive until then (the views here are raw borrows — the
+    /// base tensors must outlive the in-flight launch), and order
+    /// conflicting accesses. The offload's whole-step dependency
+    /// analysis (dashi #4, the sweep's design note) establishes all
+    /// three by construction: single-stream FIFO order, struct-owned
+    /// buffers, and the d2h joins at every host-consumption site.
+    pub unsafe fn transpose_batched_wide_async_on(
+        &self,
+        d_x: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        codes: &Arc<Tensor<i8>>,
+        scale: f32,
+        m: usize,
+        n: usize,
+        k: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if d_x.size() < m * k || d_y.size() < m * n || codes.size() < n * k {
+            return Err(KernelError::Shape {
+                expected: m * k,
+                got: d_x.size(),
+            });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_x.device_pointer().cu_deviceptr(),
+                d_x.context().clone(),
+                vec![(m * k) as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::ternary_transpose_batched_wide(
+                out_view.partition([w]),
+                Arc::clone(d_y),
+                Arc::clone(codes),
+                scale,
+                n as i32,
+            )
+            .generics(vec![k.to_string(), w.to_string()])
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
     /// The WIDE + PIPELINED transpose (the rung-3 latency SPIKE, answered
     /// NEGATIVE — see the kernel docs for the measured verdict; kept as
     /// the re-runnable record): bit-identical math to
@@ -1094,6 +1157,71 @@ impl CutileTernary {
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
+
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::ste_grad_segmented_wide_into`] enqueued
+    /// WITHOUT blocking the host — [`DeviceOp::async_on`] just enqueues
+    /// while [`DeviceOp::sync_on`] executes-and-blocks (its trait
+    /// contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `d_latent`, keep every
+    /// submitted resource alive until then (the views here are raw
+    /// borrows — the base tensors must outlive the in-flight launch),
+    /// and order conflicting accesses. The offload's whole-step
+    /// dependency analysis (dashi #4, the sweep's design note)
+    /// establishes all three by construction: single-stream FIFO order,
+    /// struct-owned buffers, and the d2h joins at every
+    /// host-consumption site.
+    pub unsafe fn ste_grad_segmented_wide_async_on(
+        &self,
+        d_latent: &Tensor<f32>,
+        d_y: &Arc<Tensor<f32>>,
+        x: &Arc<Tensor<f32>>,
+        m: usize,
+        n: usize,
+        k: usize,
+        seq: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w == 0 || seq == 0 || k % w != 0 || m % seq != 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if d_latent.size() < n * k || d_y.size() < m * n || x.size() < m * k {
+            return Err(KernelError::Shape {
+                expected: n * k,
+                got: d_latent.size(),
+            });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                d_latent.device_pointer().cu_deviceptr(),
+                d_latent.context().clone(),
+                vec![(n * k) as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::ternary_ste_grad_segmented_wide(
+                out_view.partition([w]),
+                Arc::clone(d_y),
+                Arc::clone(x),
+                m as i32,
+                n as i32,
+            )
+            .generics(vec![k.to_string(), w.to_string(), seq.to_string()])
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
     /// The rung-4 POC launch: elementwise [`bitexact_exp`] over `n`
     /// inputs (one program per element). Gates E1-E4 in the probe.
     pub fn bitexact_exp_poc_into(
@@ -1169,6 +1297,69 @@ impl CutileTernary {
         )
         .generics(vec![k.to_string(), w.to_string()])
         .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
+    /// The ASYNC sweep variant (dashi #4, the whole-step L-B round): the
+    /// same launch as [`Self::accumulate_batched_wide_into`] enqueued
+    /// WITHOUT blocking the host — [`DeviceOp::async_on`] just enqueues
+    /// while [`DeviceOp::sync_on`] executes-and-blocks (its trait
+    /// contract).
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `out`, keep every submitted
+    /// resource alive until then (the views here are raw borrows — the
+    /// base tensors must outlive the in-flight launch), and order
+    /// conflicting accesses. The offload's whole-step dependency
+    /// analysis (dashi #4, the sweep's design note) establishes all
+    /// three by construction: single-stream FIFO order, struct-owned
+    /// buffers, and the d2h joins at every host-consumption site.
+    pub unsafe fn accumulate_batched_wide_async_on(
+        &self,
+        out: &Tensor<f32>,
+        x: &Arc<Tensor<f32>>,
+        codes: &Arc<Tensor<i8>>,
+        scale: f32,
+        m: usize,
+        n: usize,
+        k: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
+        }
+        if out.size() < m * n || x.size() < m * k || codes.size() < n * k {
+            return Err(KernelError::Shape {
+                expected: m * n,
+                got: out.size(),
+            });
+        }
+        let stream = &self.stream;
+        let out_view: Tensor<f32> = unsafe {
+            Tensor::borrow_raw_parts(
+                out.device_pointer().cu_deviceptr(),
+                out.context().clone(),
+                vec![(m * n) as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::ternary_accumulate_batched_wide(
+                out_view.partition([1]),
+                Arc::clone(x),
+                Arc::clone(codes),
+                scale,
+                n as i32,
+            )
+            .generics(vec![k.to_string(), w.to_string()])
+            .async_on(stream)
+        }
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
