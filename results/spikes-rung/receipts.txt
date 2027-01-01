@@ -39,8 +39,33 @@ siluglu_) — the canary re-runs in stage 2 with the fixed name; the probe
 output was tail-trimmed in the first pass — the full-log re-run above is the
 receipt.
 
-=== ARM A: spike A — the fwd-accumulate worker-warp override ===
-[TO BE FILLED — stage2]
+=== ARM A: spike A — the fwd-accumulate worker-warp override — POSITIVE, LANDS ===
+the change: `.compile_options(CompileOptions { num_worker_warps_per_cta: Some(N), ..Default })
+` on the ternary_accumulate_batched_wide launch chain (both twins — the probe's
+blocking twin gates the overridden cubin; the offload's async twin carries the
+14 fwd launches/step). The fork's LIVE per-kernel surface; FINDING: the
+entry-level DSL optimization_hints are INERT under CompileOptions::default
+(apply_compile_options overrides them at _function.rs:558) — the launch-site
+compile_options is the only live per-kernel override.
+
+gates @ Some(4) (all through the override):
+det-gate smoke  0x490866d13f1afa5b cpu==gpu EXACT — PASS
+det-gate arm    0x5c76e1720e7e1cd8 cpu==gpu EXACT — PASS
+probe G5 0x9d8951b27a8bfb8e / G6 0x1805be4fc7050f2c / G14 0x50c7f3e5329674b4
+   all IDENTICAL, == 0 failure(s) — the CTA-structure-is-scheduling argument
+   verified at the per-kernel level (the tripwire held).
+
+the numbers (offload_bench 128/512/64 x100, X925-pinned, a772):
+   baseline (main, ww=1 default): 11.453 / 11.450 / 11.580  (mean 11.49)
+   Some(4) (the old packing):     11.169 / 11.009 / 11.041  (mean 11.07)
+   Some(2):                       11.054 / 11.029 / 11.054  (mean 11.05)
+
+VERDICT: the override recovers the fwd accumulate's +14% at the wall:
+-0.42 ms/step (-3.7%) at Some(4), the projected ~0.4 band. Some(2) is
+statistically indistinguishable (the arms overlap within the baseline's own
+0.13 spread). LANDS at Some(4): the fully-gated value, tileiras's own packing
+for this kernel (the minimal, best-understood restoration); Some(2) recorded
+as the sweep's indistinguishable edge. The plateau round's lever 2 is CLOSED.
 
 === ARM B: spike B — the GPU attention backward ===
 [TO BE FILLED — stage3]
