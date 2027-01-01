@@ -1,5 +1,67 @@
 # dashi status — current
 
+Last updated: 2027-01-01 (org #10 wave-in **THE COMMIT GATE + THE FMT
+DEBT CLEAR — the owner's 2027-01-01 tool-gating ruling (org practice
+22, `org@e8b7581`) lands in dashi: `.githooks/pre-commit` gates every
+commit, and the fmt-class debt it would block on is cleared first —
+747 rustfmt sites across 43 files at `4f797a5`, never fmt-gated before
+(the org #9 ledger's informational 43-file note; the tree was formatted
+under an older ambient rustfmt). THE LOAD-BEARING DERIVATION FINDING:
+`cargo fmt --all` is WRONG for this repo — cargo-fmt's `--all` walks
+the local path-based deps, and the committed Cargo.lock carries the
+serve-oracle tempura subtree, so `--all` enumerated 2834 raw sites of
+which 2087 were `../tempura` files (in fix mode it would REWRITE the
+sibling's tree); the hook and the clear both use the SCOPED form
+(`cargo fmt -p` over the seven workspace members) + a direct `rustfmt
+--check --edition 2021` on every staged `.rs` (files not yet
+mod-declared are invisible to cargo fmt — the negative control that
+proves that arm). THE GATE SET mirrors the repo's CI set — CI has NO
+lint arms (deny.yml = the supply-chain network class, never a commit
+gate; pages.yml = the site build), so this gate IS dashi's first
+fmt-class enforcement: fmt ALWAYS (sub-second, under the
+`rust-toolchain.toml` pin via `rustup which` — plain-PATH cargo is the
+ambient build and ignores the pin), actionlint on staged
+`.github/workflows/*.yml`, `zola build` in docs/ when `docs/**` is
+staged (pages.yml's Build site step — the arm fired live on the wiring
+commit's curriculum edit). CLIPPY NOT WIRED (decision-tree branch 3):
+**108 standing findings measured under the pin** (identical set under
+the ambient 1.100; the careful full inventory — `--all-targets`, no
+`-D`, JSON-deduped — CORRECTS the org #9 note's "16 sites", which was
+a `-D`-truncated abort: dashi-kernels fails, so model/exp never lint):
+46 numerics-adjacent (needless_range_loop 21, assign_op_pattern 10,
+unnecessary_cast 7, manual_is_multiple_of 5, manual_range_contains 2,
+manual_clamp 1 — the ordering/arithmetic/casts classes, NEVER touched
+in this round), 15 structural (too_many_arguments 12, type_complexity
+2, should_implement_trait 1), 47 mechanically safe. RECORDED on org
+#10 as the debt-round candidate (practice 21); that round clears
+per-class — the numerics-adjacent classes pay the byte-gate battery, a
+GB10/fishtank-class round of their own — then wires `cargo clippy
+--workspace --all-targets -- -D warnings` (default features; the
+cutile/serve-oracle arms need the CUDA toolkit / the tempura sibling
+and lint on their own hosts). NEGATIVE CONTROLS (all through real
+commit attempts, all torn down): unformatted test-target `.rs` BLOCKED
+at the fmt workspace arm; unformatted non-target src `.rs` BLOCKED at
+the staged-file arm; broken workflow yml BLOCKED at actionlint; broken
+docs page BLOCKED at zola; the wired hook PASSES a fmt-clean
+clippy-dirty file (the deferral live, not silent) while the debt
+round's invocation denies it (exit 101, the precise unused-variable
+error) and the full `--workspace` form is guaranteed-red (kernels 15 +
+train 1 at the first dirty crates — never land a guaranteed-red gate).
+BATTERY through the fmt clear: workspace **242/0 across 19 suites** +
+**Verus 161/161** (no source-model drift), both under the pin —
+fmt-class churn is round-class per the ee8df0a tiering, and the
+GB10-class resume-tail byte-gate (EVERY standing anchor — b128x-t90,
+wired-tip, siluglu-tip — is a GB10 record) is the QUEUED gate: not
+runnable in this round's window (no GPU batteries per the mandate),
+flagged to the orchestrator. CI on the landed commits: deny green on
+`d3b4d11` (run 53131337211); the wiring commit's deny + pages runs
+carry the round close. Commits `d3b4d11` (the fmt clear, its own
+per-class commit) + `b63ec58` (the wiring: the hook + AGENTS.md "The
+commit gate" + the getting-started Rules-of-the-road bullet, per the
+curriculum same-commit rule) + this entry (the round close). Setup
+once per clone: `git config core.hooksPath .githooks` (set on the
+laptop clone). Board record: smgglrs-ai/org#10.)
+
 Last updated: 2027-01-01 (dashi #4 **THE ABSMEAN OVERLAP — the
 re-ranked lever 1 landed: phase-0's 14 data-independent quantize
 chains OVERLAPPED on per-projection side streams and the offloaded
