@@ -1,5 +1,44 @@
 # dashi status — current
 
+Last updated: 2027-01-01 (dashi #4 **THE GRAPH/CAPTURE CLASS — THE RE-RANKED
+LEVER 1 EXECUTED AND CLOSED AS A MEASURED NEGATIVE on the GB10 platform at
+the tiny-ternary step shape: the fork's `CudaGraph::scope` capture/replay of
+the step's capture-safe launch runs, built in TWO variants (v1: 37 per-window
+graphs; v2: the measured winners — ONE merged phase-0 fork/join graph + the
+hb window) and gated END-TO-END — the mechanism is COMPLETE and BIT-EXACT
+(det-gate ON≡OFF `0x490866d13f1afa5b` smoke / `0x5c76e1720e7e1cd8` arm
+cpu==gpu EXACT through the LIVE capture path; G5/G6/G16 + the GL battery
+fingerprints identical, the blocking twins verbatim; a NEW anti-vacuity
+3-step unit gate asserting the capture engaged + per-step bit-compares vs
+production under AdamW lockstep; 70/70+4/4 battery; the wedge probe clean) —
+but EVERY variant is SLOWER than the eager `async_on` path it replaces:
+eager control 11.595 (rebuilt + re-benched in-session; the recorded class
+11.53), v1 11.88, v2 12.00 ms/step. THE LOAD-BEARING FINDING — THE POOL WAS
+A MIRAGE: the ~1 ms "enqueue-path pool" was host-issue time OVERLAPPED with
+GPU execution (hidden from the critical path; the async_on enqueues issue
+while the GPU runs the previous window), and the platform's graph costs
+(cuGraphLaunch 14.07 μs for small graphs = 2× a cuLaunchKernel at 5.3–6.7 μs,
+~117 μs for the 58-node fork-fan, plus a ~15–30 μs GPU-side dispatch tax per
+graph execution) ADD visible idle where the eager path had none. NOTHING
+LANDS (the change-acceptance ruling: a perf loss is a fail) — main stays
+byte-for-byte at the L-B close `ee62752`; the implementation is preserved on
+the branch `dashi4-graph-capture` for a platform where cuGraphLaunch
+undercuts a kernel launch. The 28 scale-scalar launches (14 accumulates +
+14 transposes) were capture-unsafe regardless — the per-step absmean scale
+arrives as a LAUNCH ARG (baked at capture = wrong numerics; a red, never a
+workaround; the scale-from-memory kernel variant is a new-fingerprint-surface
+round, owner's call). Receipts `results/graph-capture-rung/`; the resume-tail
+byte-gate MOOT (nothing landed — the tip's standing record holds); d33b
+untouched; the wedge class never appeared (the per-step host API profile
+DROPS to ~71 calls under graphs). THE RE-RANKED FOLLOW-ONS at 11.53 ms/step:
+(1) the host-exposed compute windows (~1 ms — the CPU attention backward is
+now the only pool with real headroom; a GPU batched attention-backward kernel
+is a new-fingerprint-surface round, owner's call); (2) the fwd accumulate's
++14% (~0.4 ms); (3) the CE backward form (0.53 ms); the graph class CLOSED
+at this shape/platform. The full record: smgglrs-ai/dashi#4
+issuecomment-8281009528 (the design note, recorded before the code) + the
+round-close comment.)
+
 Last updated: 2027-01-01 (dashi #4 **THE WHOLE-STEP ASYNC SWEEP — the
 re-ranked lever 2 (the L-B class) landed: every post-phase-0 launch
 enqueued WITHOUT blocking (13 `*_async_on` twins, the blocking variants

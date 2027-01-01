@@ -1,0 +1,76 @@
+== dashi #4 THE GRAPH/CAPTURE CLASS — the receipts (gx10-a772, dashi working tree vs the L-B tip ee62752, fork 9ecaa52e5 = v2027.01-ww1+hooks, rustc 1.101.0, X925-pinned) ==
+
+THE VERDICT: MEASURED NEGATIVE at the tiny-ternary step shape on the GB10 platform —
+every capture variant is SLOWER than the eager async_on path it would replace, and the
+premise it attacked (the ~1 ms enqueue-path pool as recoverable wall time) is falsified:
+the pool was host-issue time OVERLAPPED with GPU execution, not critical-path wall.
+Nothing lands on main (the change-acceptance ruling: a perf loss is a fail). The
+implementation is preserved on the branch dashi4-graph-capture — the mechanism itself
+is proven CORRECT and BIT-EXACT (every gate below green through the LIVE capture path).
+
+=== the three arms (offload_bench 128/512/64 x100, 3 runs each, this session) ===
+eager (the L-B tip, rebuilt as the control) : 11.595 ms/step  (the recorded class 11.53 ± 0.05)
+v1 — 37 window graphs (14 per-chain P0 + 23 main windows): 11.886 / 11.884 / 11.875 (mean 11.88)
+v2 — the measured winners only (ONE merged phase-0 fork/join graph + hb): 11.985 / 12.001 / 12.012 (mean 12.00)
+one-time capture sweep (v2): 13.0–14.3 ms, once per run (never per step)
+
+=== the platform cost structure (nsys cuda_api_sum, 201-step profiles, same session) ===
+cuLaunchKernel            : 5.3–6.7 us avg (99.2/step eager)
+cuMemcpy{HtoD,DtoH}Async  : 4.0–4.4 us avg (77/step eager)
+cuGraphLaunch, small graph: 14.07 us avg — 2x a kernel launch
+cuGraphLaunch, 58-node fork-fan (the merged phase-0): ~117 us (the 2/step avg 65.9)
+per-graph GPU-side dispatch tax: ~15–30 us (v1's main-window span-SUM 2.13 ms vs ~1.35 ms
+  of constituent exec; the graph trace spans include inter-node dispatch gaps)
+host API total per step: eager 0.830 ms -> v2 0.694 ms (the graphs DO fold host issue time)
+busy-union: eager 8.584 -> v1 8.82 -> v2 8.636 ms/step (the graph spans' internal gaps
+  count as busy; the eager kernels' exec is unchanged — same work, same kernels)
+wall: 11.595 -> 11.88 -> 12.00 — the saved host time was NOT on the critical path; the
+  graph launch latencies (the merged P0's ~117 us launch-to-start) ADD visible GPU idle.
+
+=== WHY the pool was a mirage (the round's load-bearing finding) ===
+The L-B close attributed ~1.04 ms of the 2.9 ms wall−busy gap to "the enqueue path
+(~99 launches × ~10.5 us of host issue time that async_on does not remove — only
+capture does)". The async_on enqueues issue WHILE THE GPU RUNS the previous window —
+the issue cost lands on the critical path only where the GPU is idle (launch-bound
+windows). The graph class removes the hidden host time but pays NEW visible latency:
+per-window cuGraphLaunch (14 us) + the per-graph GPU dispatch tax + the fork-fan's
+117 us launch. Net at this shape: +0.29 (v1) / +0.41 (v2) ms/step. The 28
+scale-scalar launches (14 accumulates + 14 transposes) were capture-unsafe anyway
+(the per-step absmean scale arrives as a launch arg — baked at capture = wrong
+numerics; a red, never a workaround).
+
+=== the correctness receipts — ALL through the LIVE capture path (steps 2+ replay) ===
+det-gate ON≡OFF smoke (d32/f64/b16 x100, the recorded default recipe):
+  param checksums cpu=0x490866d13f1afa5b gpu=0x490866d13f1afa5b (identical: true) PASS
+det-gate ON≡OFF arm (d128/f512/b64 x40):
+  param checksums cpu=0x5c76e1720e7e1cd8 gpu=0x5c76e1720e7e1cd8 (identical: true) PASS
+  (process note: a first smoke attempt with --wd 0.1 produced a different-but-identical
+   pair 0xe75ab07387487f62 — the invocation lesson again; the RECORDED recipe is the
+   default flag set, and that reproduces the standing checksum exactly)
+the anti-vacuity unit gate (NEW, in the branch): 3 steps = eager -> capture -> replay,
+  per-step grads bit-compared vs the production form with AdamW lockstep updates
+  (a stale-data/baked-arg bug diverges on the updated model): PASS, capture ASSERTED
+  engaged ("engaged after 3 steps, all gradients bit-identical")
+dashi-model cutile battery on the graph build: 70/70 lib + 4/4 fresh-process resume gates
+ternary probe battery: G5 0x9d8951b27a8bfb8e, G6 0x1805be4fc7050f2c (the standing
+  fingerprints IDENTICAL; the kernel SET untouched — the blocking twins verbatim)
+GL battery (its OWN process): G16 0xb939a5d2dc06f19b, ALL GL GATES PASS
+siluglu_wedge_probe: completes clean (exit 0) — the wedge class never appeared under
+  the graph launch pattern (the per-step API profile DROPS to ~71 calls)
+CPU-vs-CPU det-gate determinism (both arms offloaded): PASS
+
+=== the resume-tail byte-gate: MOOT for this round ===
+Nothing lands on main — the tip's tree is byte-for-byte the L-B close (ee62752), whose
+byte-gate record stands. The det-gate pair at BOTH shapes through the live capture
+carries the capture path's bit-invisibility proof.
+
+=== where the follow-ons stand after this round (the re-ranking) ===
+1. The host-exposed compute windows (~1 ms: the CPU attention backward, the residual
+   loops, the staging) — now the ONLY remaining wall−busy class with headroom; a GPU
+   batched attention-backward kernel is a NEW-fingerprint-surface round (owner's call).
+2. The fwd accumulate's +14% (~0.4 ms, the worker-warp override) — unchanged.
+3. The CE backward form (0.53 ms at 534 us/launch) — unchanged.
+4. The graph/capture class: CLOSED on this platform at this shape — do not re-open
+   without a platform-cost argument (a host where cuGraphLaunch < cuLaunchKernel and
+   the per-graph dispatch tax is negligible; the branch dashi4-graph-capture holds
+   the proven mechanism).

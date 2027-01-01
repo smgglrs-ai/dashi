@@ -186,7 +186,23 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     gen-2 checksums + the resume-tail byte-gate exact
                     through it); the remaining wall−busy gap is
                     host-exposed compute + the enqueue path (~1 ms —
-                    the graph class's pool) + the rung-4 POC
+                    the graph class's pool) + the graph/capture round,
+                    2027-01-01: the re-ranked lever 1 EXECUTED AND
+                    CLOSED AS A MEASURED NEGATIVE on the GB10 platform —
+                    the fork's CudaGraph::scope capture/replay of the
+                    capture-safe runs is bit-exact through every gate
+                    (both gen-2 checksums through the LIVE capture; the
+                    implementation preserved on the branch
+                    `dashi4-graph-capture`) but SLOWER than eager
+                    async_on in every variant (11.88/12.00 vs the
+                    11.595 in-session control) — cuGraphLaunch costs
+                    14 μs (small) to 117 μs (fork-fan) vs a 5.3-6.7 μs
+                    kernel launch + a ~15-30 μs per-graph GPU dispatch
+                    tax, AND the ~1 ms "enqueue-path pool" was
+                    OVERLAPPED host time, not critical-path wall — the
+                    class is CLOSED at this shape: do not re-open
+                    without a platform-cost argument (receipts
+                    results/graph-capture-rung/); + the rung-4 POC
                     bitexact_exp (exp as a fixed-order f32 polynomial
                     shared verbatim by CPU and GPU — bit-exact at zero
                     mismatches, 1.4e-5 relative seam vs libm; the

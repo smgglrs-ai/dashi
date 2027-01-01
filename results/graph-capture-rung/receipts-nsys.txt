@@ -1,0 +1,52 @@
+== the nsys decomposition: eager vs v1 vs v2 (200-step offload_bench profiles, gx10-a772) ==
+
+=== cuda_api_sum (host driver time; the per-step figures divide by 201/202) ===
+-- eager (the L-B tip control) --
+cuLaunchKernel          19,945 calls  avg 5.3 us   (99.2/step)   0.521 ms/step
+cuMemcpyDtoHAsync_v2     8,844 calls  avg 4.0 us   (44.0/step)   0.176 ms/step
+cuMemcpyHtoDAsync_v2     6,633 calls  avg 4.0 us   (33.0/step)   0.133 ms/step
+cuCtxSynchronize         3,839 calls  avg 405 us  (19.1/step)   the joins (host waits)
+                          host API total: 0.830 ms/step | busy-union 8.584 | wall 11.595
+
+-- v1 (37 window graphs) --
+cuGraphLaunch             7,437 calls  avg 14.07 us (36.8/step)   0.520 ms/step
+cuLaunchKernel            7,044 calls  avg 6.7 us  (34.9/step)   0.235 ms/step
+cuMemcpyDtoH/HtoD       1,888+1,466   avg 4.3 us  (~16.3/step)  0.070 ms/step
+cuModuleLoadData             27 calls  (the step-1 JIT + capture-time loads)
+                          host API total: ~0.825 ms/step | busy-union 8.821 | wall 11.88
+
+-- v2 (merged phase-0 fork/join + hb) --
+cuGraphLaunch               402 calls  avg 65.9 us  (2.0/step)    0.132 ms/step
+cuLaunchKernel           13,644 calls  avg 5.5 us  (67.9/step)    0.376 ms/step
+cuMemcpyDtoH/HtoD       5,488+3,666   avg 4.1 us  (45.3/step)    0.186 ms/step
+                          host API total: 0.694 ms/step | busy-union 8.636 | wall 12.00
+
+=== the per-graph GPU spans (CUPTI_ACTIVITY_KIND_GRAPH_TRACE, v2) ===
+the merged phase-0 graph (58 nodes: 14 chains [H2D,P1,P2,D2H] forked by event edges):
+  avg span 1512.8 us — the chains still overlap (the fork/join preserves the absmean
+  round's 2.5x concurrency; the span matches the eager phase-0's ~1.4-1.5 ms) — but
+  the cuGraphLaunch for the fan costs ~117 us host-side and the chains' start waits
+  on it (the eager version's first H2D hit the GPU ~5 us after step start).
+the hb window graph (8 nodes): avg span 642.3 us — TIGHT (constituent exec ~646 us:
+  CE-bwd 534 + lm dx 29 + lm dw 31 + rms-bwd 37 + 4 memcpys) — the big-window graphs
+  do NOT inflate; the tax is per-graph, not per-node.
+
+=== the per-graph GPU spans (v1, the window set) — the per-graph dispatch tax ===
+main-stream windows: spans 18.8–641.9 us; the span-SUM 2.13 ms/step vs ~1.35 ms of
+constituent exec + memcpy time — ~0.78 ms of inter-node dispatch gaps across 23
+graphs ≈ 30 us/graph. The 14 per-chain P0 graphs: spans 158–793 us, individually
+tight — the tax hits at the graph-execution boundary, dominated by small windows.
+
+=== the interval analysis script ===
+sqlite over CUPTI_ACTIVITY_KIND_{KERNEL,GRAPH_TRACE,MEMCPY,RUNTIME}; busy-union =
+merge-all-intervals; the graph-internal kernels are NOT individually traced (they
+execute as graph nodes) — the graph trace interval is the observable. The eager
+control profile (/tmp/eagerbench) is the L-B tip rebuilt and re-benched in the same
+session: 11.595 ms/step == the recorded 11.53 class.
+
+THE ATTRIBUTION (the round's answer to "what does the ~1 ms pool consist of"):
+0.83 ms of host driver time per step (99 launches + 77 memcpys), ALMOST ALL OF IT
+ISSUED WHILE THE GPU RUNS — hidden from the critical path. Removing it (v2: 0.694)
+buys nothing; the graph launch latencies add visible idle instead. The wall−busy
+gap's true structure: the host-exposed compute windows (~1 ms) + the launch-bound
+window tails + the sync-wait tails — the follow-on pool, not the enqueue path.
