@@ -1272,12 +1272,9 @@ impl CutileRung4 {
         // the stats split (dashi #4, the CE-bwd form round): the m/s
         // chains computed ONCE per row (grid = rows), then the apply
         // kernel reads the stash — FIFO same-stream order
-        let m_view = |off: usize| -> Arc<Tensor<f32>> {
-            Arc::new(crate::cutile_ternary::slot_view_f32(stats, off, rows))
-        };
         kernels::softmax_ce_stats_bitexact(
-            m_view(0).partition([1]),
-            m_view(rows).partition([1]),
+            crate::cutile_ternary::slot_view_f32(stats, 0, rows).partition([1]),
+            crate::cutile_ternary::slot_view_f32(stats, rows, rows).partition([1]),
             Arc::clone(logits),
             v as i32,
         )
@@ -1287,8 +1284,8 @@ impl CutileRung4 {
             dl_view.partition([1]),
             Arc::clone(logits),
             Arc::clone(delta),
-            m_view(0),
-            m_view(rows),
+            Arc::new(crate::cutile_ternary::slot_view_f32(stats, 0, rows)),
+            Arc::new(crate::cutile_ternary::slot_view_f32(stats, rows, rows)),
             d_loss,
             v as i32,
         )
@@ -1351,13 +1348,10 @@ impl CutileRung4 {
         // launches enqueued async — FIFO same-stream order is the
         // apply kernel's stash dependency (the async_on contract's
         // single-stream clause)
-        let m_view = |off: usize| -> Arc<Tensor<f32>> {
-            Arc::new(crate::cutile_ternary::slot_view_f32(stats, off, rows))
-        };
         unsafe {
             kernels::softmax_ce_stats_bitexact(
-                m_view(0).partition([1]),
-                m_view(rows).partition([1]),
+                crate::cutile_ternary::slot_view_f32(stats, 0, rows).partition([1]),
+                crate::cutile_ternary::slot_view_f32(stats, rows, rows).partition([1]),
                 Arc::clone(logits),
                 v as i32,
             )
@@ -1369,8 +1363,8 @@ impl CutileRung4 {
                 dl_view.partition([1]),
                 Arc::clone(logits),
                 Arc::clone(delta),
-                m_view(0),
-                m_view(rows),
+                Arc::new(crate::cutile_ternary::slot_view_f32(stats, 0, rows)),
+                Arc::new(crate::cutile_ternary::slot_view_f32(stats, rows, rows)),
                 d_loss,
                 v as i32,
             )
