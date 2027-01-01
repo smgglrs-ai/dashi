@@ -1,0 +1,12 @@
+dashi-manifest: 1
+tag: grok-tinymlm-m2-cutile
+resume_from: -
+fingerprint: 0x4558c3d239152736
+host_arch: aarch64
+host_uname_m: aarch64
+host_glibc: ldd (GNU libc) 2.39
+host_rustc: rustc 1.101.0 (4fe83d837 2026-12-22)
+kind: grok
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=200 eval_every=1000 ckpt_every=100 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tinymlm resume_every=100
+dataset_hash: 0xa826354313de0905
+config_hash: 0x5ffafbb03b3b6fca
