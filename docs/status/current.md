@@ -1,5 +1,50 @@
 # dashi status — current
 
+Last updated: 2027-01-01 (dashi #4 **THE [W]-LANE GRAMMAR ROUND — the
+second funded class EXECUTED AND LANDED, AND SPIKE B'S SIGN IS FLIPPED: the
+attention backward goes stash-reading at the [W]-lane grammar and the step
+10.60 → 9.480/9.509/9.530 ms/step (mean 9.51, −1.09, −10.3%; 30.7× vs the
+CPU form; the two funded classes together recovered −1.56 ms/step, −14.1%,
+from the 11.07 tip)**. The design note BEFORE the code:
+issuecomment-8284863900; the landing is the ff-merge of
+`dashi4-attn-bwd-rewrite` (spike-b's preserved code rebased onto the
+round-1-closed main): a THREE-launch chain per layer —
+`attention_backward_stats_batched` (NEW: one program per (seq, head, query
+row), the row's m/denom/rowdot computed ONCE and stashed [3·tokens·heads])
+→ the stash-reading dq (pass-4 only — passes 1-3 die) → the stash-reading
+dkv (ONE score dot + ONE dp dot per (i,j) pair — the O(seq²) per-column
+recompute that cost 485 μs/launch is DEAD) — all [HD]-wide loads with
+extract-serial e-ascending dots (the lm_head L1-pinned extract×generic
+pattern), the companion's accumulation orders + scale-at-end verbatim.
+THE POOL DECOMPOSITION (nsys): stats 14,780 + dq 11,066 + dkv 12,523 ns
+avg × 2/step each = **76.7 μs/step** vs spike B's ~1.34 ms/step — a 17.5×
+pool reduction (dkv alone 485 → 12.5 μs/launch, 39×); the ~0.55 ms CPU
+window is DEAD and its enqueue-pipeline stall died with it (the wall delta
+−1.09 exceeds the window — the second-order effect spike B's negative-side
+attribution could not reach). THE GATES ALL EXACT: host-class
+`0x4558c3d239152736`; **AB6 zero-delta 6/6 arms** (3 shapes × 2 draws —
+THE LOAD-BEARING PIN: the extract×generic products UNCONTRACTED through
+tileiras at the rewritten form) + fault injection TRIPPED; **G17
+`0x4bd5f3794e97b9eb` IDENTICAL** (the family's dq/dk/dv outputs unchanged
+through the grammar rewrite); **G19 `0xa5fd5ff20c9155dd` DECLARED** (the
+stats surface); G13/G14/C15/G16/G18 all == standing records (the CE
+family's cross-run stability: apply 23.7/fwd 13.6/stats 13.0 μs
+reproduced); det-gate ON≡OFF smoke `0x490866d13f1afa5b` + arm
+`0x5c76e1720e7e1cd8` cpu==gpu EXACT **through the LIVE wiring — the GPU
+attention backward IS the production path now** (the stale-qkv hazard
+class did not recur: the per-layer buffers + the stats FIFO are correct);
+laptop battery 242/0 + Verus 161/161 at the merged tip. The remaining step
+decomposition at the 9.51 tip: the ternary fwd-accumulate (230,950 ns avg
+× 14/step = 3.23 ms, the Some(4) class) is the largest kernel family; the
+attention-bwd + CE families are at their grammar's floor (~0.077 +
+~0.050 ms/step); the recorded follow-ons for the owner: the qkv readback
+elimination (~0.1–0.2 ms, spike B's path (b) — the last attention-class
+lever) and the residual host windows (~0.35 ms). Receipts
+`results/wlane-grammar-rung/` + `results/cebwd-form-rung/`; the round
+close comments on the board. Validated on gx10-a772 at the org-pinned
+1.101.0, the commit gate green; d33b untouched. The full record:
+smgglrs-ai/dashi#4.)
+
 Last updated: 2027-01-01 (dashi #4 **THE CE-BWD FORM ROUND — the first of
 the two funded remaining classes EXECUTED AND LANDED: the worst per-launch
 kernel class (the softmax-CE backward, 0.53 ms/step at 534 μs/launch, the

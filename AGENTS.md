@@ -140,7 +140,36 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     the ~2k-launch battery wedges libcuda's sync path
                     deterministically at this section's pattern, the
                     same arms pass standalone; siluglu_wedge_probe is
-                    the committed diagnostic); cutile_ternary.rs
+                    the committed diagnostic); + the attention
+                    BACKWARD, the [W]-lane grammar form (2027-01-01,
+                    the [W]-lane grammar round — spike B proved the
+                    feasibility but the no-stash form COST +0.36
+                    ms/step: the dkv recomputed every attended row's
+                    full m/denom/rowdot chains per (i,j) pair at
+                    [1]-loads, 485 μs/launch): a THREE-launch chain —
+                    attention_backward_stats_batched (NEW: per (seq,
+                    head, row), the row stats computed ONCE and
+                    stashed [3·tokens·heads]), then the stash-reading
+                    dq (pass-4 only) and dkv (ONE score dot + ONE dp
+                    dot per pair) — all [HD]-wide loads with
+                    extract-serial e-ascending dots (the lm_head
+                    L1-pinned extract×generic class; the AB6 arms are
+                    the live FMA-contraction tripwire), WIRED into the
+                    offload (per-layer qkv buffers, the shared
+                    attn_stats_dev, FIFO same-stream) replacing the
+                    CPU attention-backward window — the pool 1.34 →
+                    0.077 ms/step, the step 10.60 → 9.51 (with the
+                    CE-bwd round, 11.07 → 9.51 across the two funded
+                    classes); fingerprints G17 (dq/dk/dv, UNCHANGED
+                    through the rewrite) + G19 (the stats surface,
+                    DECLARED); the CE-bwd STATS+APPLY split
+                    (2027-01-01, the CE-bwd form round): the worst
+                    per-launch class (534 μs/launch, the [1]-grid
+                    per-element recompute) became softmax_ce_stats_
+                    bitexact (per-row chains once, stashed) + the
+                    apply kernel reading the stash — scheduling-only,
+                    0.53 → 0.037 ms/step, G18 DECLARED;
+                    cutile_ternary.rs
                     (feat/gpu-kernels, dashi #4 rungs 1-2, DEFAULT-OFF
                     `cutile` feature): the batched ternary kernel family
                     on the GB10s' sm_121 GPU through the org's cuda-oxide

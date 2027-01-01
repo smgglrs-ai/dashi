@@ -1,0 +1,71 @@
+== dashi #4 round 2 — the [W]-lane grammar round (the attention backward goes stash-reading): receipts ==
+tree: dashi4-attn-bwd-rewrite 7c0a5f5 (spike-b rebased onto the round-1
+closed main a32f2f0); fork 9ecaa52e5 = v2027.01-ww1+hooks; rustc 1.101.0;
+staging: the bundle-synced clone, warm target. Platform: driver 620.70.10,
+kernel 6.12.0-264.24.1 RUNNING (the armed boot-boundary NOT crossed).
+gate script: /tmp/opencode-bundles/wlane-gates-a772.sh (fail-closed; G17
+must stay IDENTICAL, AB6 zero-delta, det-gate EXACT through the LIVE wiring).
+
+=== stage 0: the host-class fingerprint ===
+host_class_fingerprint:  0x4558c3d239152736   == standing record  PASS
+
+=== stage 1: the probe battery (ALL GATES PASS, 0 failures) ===
+G6/G13/G14/G15/G16/G18:      all == standing records (incl. round-1's G18
+                             0x024265027994b969 — cross-run stability)
+G17 (attention-bwd-batched): 0x4bd5f3794e97b9eb  IDENTICAL — the family's
+                             dq/dk/dv outputs UNCHANGED through the grammar
+                             rewrite (the construction argument held)
+G19 (attention-bwd-stats):   0xa5fd5ff20c9155dd  DECLARED (the new stats
+                             producer's first execution — never silent)
+AB6a+6b at 3 shapes (arm 16/4/32, degenerate 1/4/32, genericity 4/2/8) x 2
+   draws: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 — 6/6 PASS
+   arms. THE LOAD-BEARING PIN: the extract x generic products (the lm_head
+   L1 class) are UNCONTRACTED through tileiras at the rewritten form —
+   zero delta vs the companion at every shape x draw. FAIL-CLOSED held.
+AB6c fault injection: TRIPPED (PASS)
+GL battery (own process): ALL GL GATES PASS; wedge canary not re-run (the
+   GL battery IS the canary surface; the main probe carried the class).
+
+=== stage 2/3: det-gate ON=OFF (through the LIVE wiring — the GPU
+attention backward IS the production path now) ===
+smoke (d32/f64/b16 x100):   cpu=0x490866d13f1afa5b gpu=0x490866d13f1afa5b EXACT
+arm   (d128/f512/b64 x40):  cpu=0x5c76e1720e7e1cd8 gpu=0x5c76e1720e7e1cd8 EXACT
+    (arm rates: cpu=1090.6 gpu-offload=807.8 ms/step, 1.35x — the standing
+     class; the stale-qkv hazard class from spike B's debug record did NOT
+     recur — the per-layer buffers + the stats FIFO are correct)
+
+=== stage 4: the bench x3 (the recovery vs spike B's +0.36 negative) ===
+round-1 tip (the baseline):   10.590 / 10.599 / 10.608   (mean 10.60)
+this round ([W]-lane):         9.480 / 9.509 / 9.530    (mean  9.51)
+=> -1.09 ms/step (-10.3%) AT THE WALL; vs spike B's 11.81 the sign flipped
+   by -2.30 ms/step; vs the ORIGINAL 11.07 tip the two funded classes
+   recovered -1.56 ms/step (-14.1%). The tip class: 30.7x vs the CPU form
+   (292.0 measured same-arm in the nsys run).
+
+=== stage 5: the nsys attribution (60-step profile — the pool decomposition) ===
+attention_backward_stats_batched_entry: 14,780 ns avg x 2/step  (122 instances)
+attention_backward_dq_batched_entry:    11,066 ns avg x 2/step  (122 instances)
+attention_backward_dkv_batched_entry:   12,523 ns avg x 2/step  (122 instances)
+=> the attention-backward pool: ~1.34 ms/step (spike B: dkv 485,353 + dq
+   185,756 ns avg x 2/step at the no-stash form) -> 76.7 us/step (38.4
+   us/launch-pair per layer) — a 17.5x pool reduction; dkv alone
+   485 -> 12.5 us/launch (39x). The ~0.55 ms CPU window the pool replaced
+   is DEAD; the ~0.08 ms of GPU exec that replaces it overlaps the GPU
+   pipeline (async_on) — the wall delta (-1.09) exceeds the window itself
+   (~0.55): killing the host window also killed its enqueue-pipeline stall
+   (the host runs ahead further; the second-order effect spike B's
+   attribution could not reach from the negative side).
+the CE family reproduced EXACTLY across the two rounds' runs (apply 23.7,
+   fwd 13.6, stats 13.0 us — cross-run stability of the round-1 class).
+the remaining step decomposition at the 9.51 tip: ternary fwd-accumulate
+   (230,950 ns avg x 14/step = 3.23 ms, the Some(4) class) remains the
+   largest kernel family; the attention bwd + CE families are both at
+   their grammar's floor (~0.077 + ~0.050 ms/step).
+
+VERDICT: the [W]-lane grammar rewrite FLIPS SPIKE B'S SIGN — the
+attention-backward pool goes from +0.36 (closed negative) to -1.09 ms/step
+at the wall. LANDS (the change-acceptance ruling: better measured perf at
+the established-pattern grammar; the O(seq^2) recompute redundancy is dead
+code). The follow-on recorded for the owner: the qkv readback elimination
+(~0.1-0.2 ms, spike B's recorded path (b)) is now the only remaining
+attention-class lever; the graph/capture class stays closed.

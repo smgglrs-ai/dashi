@@ -1,0 +1,6 @@
+det-gate: host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: rustc 1.101.0 (4fe83d837 2026-12-22)
+det-gate: gpu-offload arm (dashi #4 rung 3): ON vs OFF bit-identity gate
+run: gpu offload ACTIVE (dashi #4 production wiring: the ternary class on the GPU, bit-identical to CPU)
+det-gate-gpu: 40 steps, 64 seqs/step (256 tokens); cpu=1090.6 ms/step, gpu-offload=807.8 ms/step (1.35x)
+det-gate-gpu: param checksums cpu=0x5c76e1720e7e1cd8 gpu=0x5c76e1720e7e1cd8 (identical: true)
+det-gate-gpu: PASS — 40 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
