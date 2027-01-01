@@ -1,0 +1,14 @@
+oracle: tempura loaded /tmp/opencode/m3-replay-f32.gguf (d=128 ffn=512 layers=2 vocab=98 ctx=8)
+oracle: 5663 val probes (p=97, full split)
+oracle: recorded-protocol CE over the 3000-pair subsample = val_loss=4.596737 val_acc=0.0087 (recorded: 4.596737 / 0.0087)
+oracle: probes                 = 5663
+oracle: mean |Δlogit|          = 0.000000
+oracle: max  |Δlogit|          = 0.000003
+oracle: worst probe (a=94, b=85): dashi -2.238327 vs served -2.238323
+oracle: mean CE  dashi         = 4.597617
+oracle: mean CE  served        = 4.597617
+oracle: mean ΔCE (served-dashi)= +0.000000
+oracle: CE ratio served/dashi = 1.000000 (the standing band is ≤ 1.10)
+oracle: argmax agreement       = 5663/5663 (100.0000%)
+oracle: argmax correct  dashi  = 52/5663 (0.9182%)
+oracle: argmax correct  served = 52/5663 (0.9182%)

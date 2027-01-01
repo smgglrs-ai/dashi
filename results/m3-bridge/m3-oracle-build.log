@@ -1,0 +1,1610 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.192
+   Compiling cfg-if v1.0.5
+   Compiling version_check v0.9.5
+   Compiling memchr v2.8.4
+   Compiling zerocopy v0.8.66
+   Compiling find-msvc-tools v0.1.18
+   Compiling crossbeam-utils v0.8.23
+   Compiling shlex v2.0.1
+   Compiling autocfg v1.5.2
+   Compiling libm v0.2.16
+   Compiling serde_core v1.0.230
+   Compiling glob v0.3.4
+   Compiling prettyplease v0.2.37
+   Compiling once_cell v1.21.4
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling minimal-lexical v0.2.1
+   Compiling regex-syntax v0.8.12
+   Compiling crc32fast v1.5.6
+   Compiling either v1.19.0
+   Compiling serde v1.0.230
+   Compiling cc v1.16.0
+   Compiling libloading v0.8.9
+   Compiling getrandom v0.4.4
+   Compiling bindgen v0.72.1
+   Compiling generic-array v0.14.7
+   Compiling bitflags v2.13.2
+   Compiling aho-corasick v1.1.5
+   Compiling nom v7.1.3
+   Compiling itertools v0.13.0
+   Compiling num-traits v0.2.19
+   Compiling object v0.39.1
+   Compiling rustc-hash v2.1.5
+   Compiling log v0.4.35
+   Compiling shlex v1.3.0
+   Compiling object v0.36.7
+   Compiling crossbeam-epoch v0.9.21
+   Compiling clang-sys v1.9.1
+   Compiling thiserror v1.0.69
+   Compiling crossbeam-deque v0.8.8
+   Compiling anyhow v1.0.105
+   Compiling indexmap v2.15.0
+   Compiling parking_lot_core v0.9.12
+   Compiling syn v2.0.119
+   Compiling syn v3.0.10
+   Compiling zmij v1.0.23
+   Compiling rayon-core v1.13.0
+   Compiling itoa v1.0.19
+   Compiling serde_json v1.0.157
+   Compiling cuda-core v0.5.0 (/home/fdupont/Code/github.com/NVLabs/cuda-oxide/cuda-core)
+   Compiling foldhash v0.2.0
+   Compiling paste v1.0.15
+   Compiling regex-automata v0.4.19
+   Compiling pulp v0.21.5
+   Compiling linkme v0.3.40
+   Compiling futures-sink v0.3.34
+   Compiling typenum v1.20.1
+   Compiling smallvec v1.16.7
+   Compiling linkme-impl v0.3.40
+   Compiling foldhash v0.1.5
+   Compiling futures-core v0.3.34
+   Compiling futures-channel v0.3.34
+   Compiling hashbrown v0.15.5
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-task v0.3.34
+   Compiling reborrow v0.5.5
+   Compiling stacker v0.1.25
+   Compiling cexpr v0.6.0
+   Compiling slab v0.4.12
+   Compiling futures-io v0.3.34
+   Compiling dyn-stack-macros v0.1.3
+   Compiling rayon v1.12.0
+   Compiling raw-cpuid v11.6.0
+   Compiling getrandom v0.3.4
+   Compiling cutile-compiler v0.6.0 (/home/fdupont/Code/github.com/NVLabs/cuda-oxide/cutile-rs/cutile-compiler)
+   Compiling scopeguard v1.2.0
+   Compiling seq-macro v0.3.6
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling lock_api v0.4.14
+   Compiling regex v1.13.2
+   Compiling ar_archive_writer v0.5.5
+   Compiling strsim v0.11.1
+   Compiling fnv v1.0.7
+   Compiling cuda-repr v0.5.0 (/home/fdupont/Code/github.com/NVLabs/cuda-oxide/cuda-repr)
+   Compiling ident_case v1.0.1
+   Compiling hashbrown v0.14.5
+   Compiling darling_core v0.20.11
+   Compiling uuid v1.30.0
+   Compiling bytemuck_derive v1.12.1
+   Compiling serde_derive v1.0.230
+   Compiling futures-macro v0.3.34
+   Compiling psm v0.1.32
+   Compiling dashmap v6.2.1
+   Compiling digest v0.10.7
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling rand_core v0.9.5
+   Compiling futures-util v0.3.34
+   Compiling zerocopy-derive v0.8.66
+   Compiling thiserror-impl v1.0.69
+   Compiling bytemuck v1.25.2
+   Compiling cuda-core-derive v0.5.0 (/home/fdupont/Code/github.com/NVLabs/cuda-oxide/cuda-core-derive)
+   Compiling num-complex v0.4.6
+   Compiling dyn-stack v0.13.2
+   Compiling oxide-artifacts v0.2.1
+   Compiling pkg-config v0.3.34
+   Compiling unicode-segmentation v1.14.0
+   Compiling darling_macro v0.20.11
+   Compiling rustversion v1.0.23
+   Compiling thiserror v2.0.24
+   Compiling convert_case v0.8.0
+   Compiling onig_sys v69.9.3
+   Compiling thiserror-impl v2.0.24
+   Compiling verus_syn v0.0.0-2026-12-06-0432
+   Compiling itertools v0.14.0
+   Compiling portable-atomic v1.15.0
+   Compiling dashi-kernel-api v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/dashi/dashi-kernel-api)
+   Compiling verus_prettyplease v0.0.0-2026-12-06-0432
+   Compiling darling v0.20.11
+   Compiling derive_builder_core v0.20.2
+   Compiling esaxx-rs v0.1.10
+   Compiling futures-executor v0.3.34
+   Compiling ahash v0.8.17
+   Compiling futures v0.3.34
+   Compiling unicode-width v0.2.3
+   Compiling tp-ring v0.2.0 (https://github.com/smgglrs-ai/collectives?tag=v0.2.1#abb68705)
+   Compiling memo-map v0.3.4
+   Compiling derive_builder_macro v0.20.2
+   Compiling console v0.15.11
+   Compiling minijinja v2.24.0
+   Compiling castaway v0.2.4
+   Compiling monostate-impl v0.1.18
+   Compiling synstructure v0.13.2
+   Compiling tempura-kernels v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels)
+   Compiling static_assertions v1.1.0
+   Compiling macro_rules_attribute-proc_macro v0.2.3
+   Compiling base64 v0.13.1
+   Compiling ryu v1.0.23
+   Compiling number_prefix v0.4.0
+   Compiling pastey v0.2.4
+   Compiling vstd v0.0.0-2026-12-20-0236
+   Compiling convert_case v0.4.0
+   Compiling indicatif v0.17.11
+   Compiling compact_str v0.9.1
+   Compiling macro_rules_attribute v0.2.3
+   Compiling monostate v0.1.18
+   Compiling derive_builder v0.20.2
+   Compiling spm_precompiled v0.1.4
+   Compiling dary_heap v0.3.9
+   Compiling cuda-bindings v0.5.0 (/home/fdupont/Code/github.com/NVLabs/cuda-oxide/cuda-bindings)
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling rmp v0.8.15
+   Compiling verus_builtin v0.0.0-2026-12-13-1030
+   Compiling staticpar v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/tempura/crates/staticpar)
+   Compiling half v2.7.1
+   Compiling rayon-cond v0.4.0
+   Compiling unicode_categories v0.1.1
+   Compiling rmp-serde v1.3.1
+   Compiling dashi-train v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/dashi/dashi-train)
+   Compiling safetensors v0.5.3
+   Compiling dashi-opt v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/dashi/dashi-opt)
+   Compiling memmap2 v0.9.12
+   Compiling ppv-lite86 v0.2.21
+   Compiling cutile-ir v0.6.0 (/home/fdupont/Code/github.com/NVLabs/cuda-oxide/cutile-rs/cutile-ir)
+   Compiling rand_chacha v0.9.0
+   Compiling rand v0.9.5
+   Compiling gemm-common v0.18.2
+   Compiling gemm-f32 v0.18.2
+   Compiling gemm-f64 v0.18.2
+   Compiling gemm-c32 v0.18.2
+   Compiling gemm-c64 v0.18.2
+   Compiling verus_state_machines_macros v0.0.0-2026-12-06-0432
+   Compiling verus_builtin_macros v0.0.0-2026-12-20-0236
+   Compiling gemm-f16 v0.18.2
+   Compiling tempura-kernel-api v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/tempura/kernel-api)
+   Compiling gemm v0.18.2
+   Compiling minijinja-contrib v2.24.0
+   Compiling hf-chat-template v0.2.1
+warning: unused import: `Q4K_GROUPS`
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/gpu_block_layout.rs:13:46
+   |
+13 | use crate::{Q4K_BLOCK_BYTES, Q4K_BLOCK_SIZE, Q4K_GROUPS, Q6K_BLOCK_BYTES, Q6K_BLOCK_SIZE};
+   |                                              ^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `super::blocks::*`
+ --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama.rs:7:5
+  |
+7 | use super::blocks::*;
+  |     ^^^^^^^^^^^^^^^^
+
+warning: unused import: `super::helpers::f16_to_f32`
+ --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama.rs:8:5
+  |
+8 | use super::helpers::f16_to_f32;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type `NeonVecDotQ4_KQ8_K` should have an upper camel case name
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_neon.rs:341:12
+    |
+341 | pub struct NeonVecDotQ4_KQ8_K;
+    |            ^^^^^^^^^^^^^^^^^^ help: convert the identifier to upper camel case: `NeonVecDotQ4Kq8K`
+    |
+    = note: `#[warn(non_camel_case_types)]` (part of `#[warn(nonstandard_style)]`) on by default
+
+warning: type `NeonVecDotQ6_KQ8_K` should have an upper camel case name
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_neon.rs:364:12
+    |
+364 | pub struct NeonVecDotQ6_KQ8_K;
+    |            ^^^^^^^^^^^^^^^^^^ help: convert the identifier to upper camel case: `NeonVecDotQ6Kq8K`
+
+warning: unused import: `run_microtile_scalar_iq4xs`
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/tiled/driver.rs:60:46
+   |
+60 | use super::microtile::{run_microtile_scalar, run_microtile_scalar_iq4xs, run_microtile_scalar_kq};
+   |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `MICRO`, `TILE_K`, `TileAcc`, `TileSrc0`, and `TileSrc1`
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/tiled/microtile_avx2.rs:27:19
+   |
+27 | use super::tile::{TileAcc, TileSrc0, TileSrc1, MICRO, TILE_K};
+   |                   ^^^^^^^  ^^^^^^^^  ^^^^^^^^  ^^^^^  ^^^^^^
+
+warning: unused import: `super::unpack::NB_IQ4_XS`
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/tiled/microtile_avx2.rs:28:5
+   |
+28 | use super::unpack::NB_IQ4_XS;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `TileAcc` and `TileSrc0`
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/tiled/microtile_avx512.rs:52:19
+   |
+52 | use super::tile::{TileAcc, TileSrc0, TileSrc1, MICRO, TILE_K};
+   |                   ^^^^^^^  ^^^^^^^^
+
+warning: unused import: `super::unpack::NB_IQ4_XS`
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/tiled/microtile_avx512.rs:53:5
+   |
+53 | use super::unpack::NB_IQ4_XS;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `BlockQ8K`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:825:41
+    |
+825 |     use crate::ggml::blocks::{BlockQ4K, BlockQ8K};
+    |                                         ^^^^^^^^
+
+warning: unused import: `BlockQ8K`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:872:41
+    |
+872 |     use crate::ggml::blocks::{BlockQ6K, BlockQ8K};
+    |                                         ^^^^^^^^
+
+warning: unused import: `BlockQ8K`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:1276:41
+     |
+1276 |     use crate::ggml::blocks::{BlockQ6K, BlockQ8K};
+     |                                         ^^^^^^^^
+
+warning: unused import: `BlockQ8K`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:1402:41
+     |
+1402 |     use crate::ggml::blocks::{BlockQ5K, BlockQ8K};
+     |                                         ^^^^^^^^
+
+warning: unused macro definition: `q2_0_unpack_sub`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:2928:14
+     |
+2928 | macro_rules! q2_0_unpack_sub {
+     |              ^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_macros)]` (part of `#[warn(unused)]`) on by default
+help: consider annotating the enclosing module with `#[macro_use]`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/lib.rs:138:1
+     |
+ 138 + #[macro_use]
+ 139 | pub mod quantized;
+     |
+
+warning: unused import: `BlockQ8K`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5500:49
+     |
+5500 |             use crate::ggml::blocks::{BlockQ4K, BlockQ8K};
+     |                                                 ^^^^^^^^
+
+warning: the feature `stdarch_neon_dotprod` has been stable since 1.98.0 and no longer requires an attribute to enable
+ --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/lib.rs:9:46
+  |
+9 | #![cfg_attr(target_arch = "aarch64", feature(stdarch_neon_dotprod))]
+  |                                              ^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(stable_features)]` on by default
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:1876:24
+     |
+1876 |                 "smmla {acc}.4s, {l0}.16b, {r0}.16b",
+     |                        ^^^^^
+1877 |                 "smmla {acc}.4s, {l1}.16b, {r1}.16b",
+     |                        ^^^^^
+1878 |                 "smmla {acc}.4s, {l2}.16b, {r2}.16b",
+     |                        ^^^^^
+1879 |                 "smmla {acc}.4s, {l3}.16b, {r3}.16b",
+     |                        ^^^^^
+1880 |                 acc = inout(vreg) acc,
+     |                                   --- for this argument
+     |
+     = help: use `{0:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{0:v}` to keep the default formatting of `v0` (for 16-byte values)
+     = note: `#[warn(asm_sub_register)]` on by default
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:1876:34
+     |
+1876 |                 "smmla {acc}.4s, {l0}.16b, {r0}.16b",
+     |                                  ^^^^
+...
+1881 |                 l0 = in(vreg) l0,
+     |                               -- for this argument
+     |
+     = help: use `{1:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{1:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:1876:44
+     |
+1876 |                 "smmla {acc}.4s, {l0}.16b, {r0}.16b",
+     |                                            ^^^^
+...
+1882 |                 r0 = in(vreg) r0,
+     |                               -- for this argument
+     |
+     = help: use `{2:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{2:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:1877:34
+     |
+1877 |                 "smmla {acc}.4s, {l1}.16b, {r1}.16b",
+     |                                  ^^^^
+...
+1883 |                 l1 = in(vreg) l1,
+     |                               -- for this argument
+     |
+     = help: use `{3:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{3:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:1877:44
+     |
+1877 |                 "smmla {acc}.4s, {l1}.16b, {r1}.16b",
+     |                                            ^^^^
+...
+1884 |                 r1 = in(vreg) r1,
+     |                               -- for this argument
+     |
+     = help: use `{4:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{4:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:1878:34
+     |
+1878 |                 "smmla {acc}.4s, {l2}.16b, {r2}.16b",
+     |                                  ^^^^
+...
+1885 |                 l2 = in(vreg) l2,
+     |                               -- for this argument
+     |
+     = help: use `{5:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{5:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:1878:44
+     |
+1878 |                 "smmla {acc}.4s, {l2}.16b, {r2}.16b",
+     |                                            ^^^^
+...
+1886 |                 r2 = in(vreg) r2,
+     |                               -- for this argument
+     |
+     = help: use `{6:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{6:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:1879:34
+     |
+1879 |                 "smmla {acc}.4s, {l3}.16b, {r3}.16b",
+     |                                  ^^^^
+...
+1887 |                 l3 = in(vreg) l3,
+     |                               -- for this argument
+     |
+     = help: use `{7:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{7:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:1879:44
+     |
+1879 |                 "smmla {acc}.4s, {l3}.16b, {r3}.16b",
+     |                                            ^^^^
+...
+1888 |                 r3 = in(vreg) r3,
+     |                               -- for this argument
+     |
+     = help: use `{8:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{8:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2019:24
+     |
+2019 |                 "smmla {acc}.4s, {l0}.16b, {r0}.16b",
+     |                        ^^^^^
+2020 |                 "smmla {acc}.4s, {l1}.16b, {r1}.16b",
+     |                        ^^^^^
+2021 |                 "smmla {acc}.4s, {l2}.16b, {r2}.16b",
+     |                        ^^^^^
+2022 |                 "smmla {acc}.4s, {l3}.16b, {r3}.16b",
+     |                        ^^^^^
+2023 |                 acc = inout(vreg) acc,
+     |                                   --- for this argument
+     |
+     = help: use `{0:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{0:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2019:34
+     |
+2019 |                 "smmla {acc}.4s, {l0}.16b, {r0}.16b",
+     |                                  ^^^^
+...
+2024 |                 l0 = in(vreg) l0,
+     |                               -- for this argument
+     |
+     = help: use `{1:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{1:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2019:44
+     |
+2019 |                 "smmla {acc}.4s, {l0}.16b, {r0}.16b",
+     |                                            ^^^^
+...
+2025 |                 r0 = in(vreg) r0,
+     |                               -- for this argument
+     |
+     = help: use `{2:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{2:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2020:34
+     |
+2020 |                 "smmla {acc}.4s, {l1}.16b, {r1}.16b",
+     |                                  ^^^^
+...
+2026 |                 l1 = in(vreg) l1,
+     |                               -- for this argument
+     |
+     = help: use `{3:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{3:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2020:44
+     |
+2020 |                 "smmla {acc}.4s, {l1}.16b, {r1}.16b",
+     |                                            ^^^^
+...
+2027 |                 r1 = in(vreg) r1,
+     |                               -- for this argument
+     |
+     = help: use `{4:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{4:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2021:34
+     |
+2021 |                 "smmla {acc}.4s, {l2}.16b, {r2}.16b",
+     |                                  ^^^^
+...
+2028 |                 l2 = in(vreg) l2,
+     |                               -- for this argument
+     |
+     = help: use `{5:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{5:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2021:44
+     |
+2021 |                 "smmla {acc}.4s, {l2}.16b, {r2}.16b",
+     |                                            ^^^^
+...
+2029 |                 r2 = in(vreg) r2,
+     |                               -- for this argument
+     |
+     = help: use `{6:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{6:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2022:34
+     |
+2022 |                 "smmla {acc}.4s, {l3}.16b, {r3}.16b",
+     |                                  ^^^^
+...
+2030 |                 l3 = in(vreg) l3,
+     |                               -- for this argument
+     |
+     = help: use `{7:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{7:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2022:44
+     |
+2022 |                 "smmla {acc}.4s, {l3}.16b, {r3}.16b",
+     |                                            ^^^^
+...
+2031 |                 r3 = in(vreg) r3,
+     |                               -- for this argument
+     |
+     = help: use `{8:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{8:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2737:32
+     |
+2737 |                         "smmla {acc}.4s, {l}.16b, {r}.16b",
+     |                                ^^^^^
+2738 |                         "smmla {acc}.4s, {h}.16b, {r2}.16b",
+     |                                ^^^^^
+2739 |                         acc = inout(vreg) vr,
+     |                                           -- for this argument
+     |
+     = help: use `{0:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{0:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2737:42
+     |
+2737 |                         "smmla {acc}.4s, {l}.16b, {r}.16b",
+     |                                          ^^^
+...
+2740 |                         l = in(vreg) vx_l,
+     |                                      ---- for this argument
+     |
+     = help: use `{1:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{1:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2737:51
+     |
+2737 |                         "smmla {acc}.4s, {l}.16b, {r}.16b",
+     |                                                   ^^^
+...
+2741 |                         r = in(vreg) vy_l,
+     |                                      ---- for this argument
+     |
+     = help: use `{2:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{2:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2738:42
+     |
+2738 |                         "smmla {acc}.4s, {h}.16b, {r2}.16b",
+     |                                          ^^^
+...
+2742 |                         h = in(vreg) vx_h,
+     |                                      ---- for this argument
+     |
+     = help: use `{3:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{3:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:2738:51
+     |
+2738 |                         "smmla {acc}.4s, {h}.16b, {r2}.16b",
+     |                                                   ^^^^
+...
+2743 |                         r2 = in(vreg) vy_h,
+     |                                       ---- for this argument
+     |
+     = help: use `{4:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{4:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:3276:32
+     |
+3276 |                         "smmla {acc}.4s, {l0}.16b, {r0}.16b",
+     |                                ^^^^^
+3277 |                         "smmla {acc}.4s, {h0}.16b, {r1}.16b",
+     |                                ^^^^^
+3278 |                         "smmla {acc}.4s, {l1}.16b, {r2}.16b",
+     |                                ^^^^^
+3279 |                         "smmla {acc}.4s, {h1}.16b, {r3}.16b",
+     |                                ^^^^^
+3280 |                         acc = inout(vreg) vr,
+     |                                           -- for this argument
+     |
+     = help: use `{0:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{0:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:3276:42
+     |
+3276 |                         "smmla {acc}.4s, {l0}.16b, {r0}.16b",
+     |                                          ^^^^
+...
+3281 |                         l0 = in(vreg) vx_l0,
+     |                                       ----- for this argument
+     |
+     = help: use `{1:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{1:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:3276:52
+     |
+3276 |                         "smmla {acc}.4s, {l0}.16b, {r0}.16b",
+     |                                                    ^^^^
+...
+3282 |                         r0 = in(vreg) vy_l0,
+     |                                       ----- for this argument
+     |
+     = help: use `{2:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{2:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:3277:42
+     |
+3277 |                         "smmla {acc}.4s, {h0}.16b, {r1}.16b",
+     |                                          ^^^^
+...
+3283 |                         h0 = in(vreg) vx_h0,
+     |                                       ----- for this argument
+     |
+     = help: use `{3:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{3:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:3277:52
+     |
+3277 |                         "smmla {acc}.4s, {h0}.16b, {r1}.16b",
+     |                                                    ^^^^
+...
+3284 |                         r1 = in(vreg) vy_h0,
+     |                                       ----- for this argument
+     |
+     = help: use `{4:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{4:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:3278:42
+     |
+3278 |                         "smmla {acc}.4s, {l1}.16b, {r2}.16b",
+     |                                          ^^^^
+...
+3285 |                         l1 = in(vreg) vx_l1,
+     |                                       ----- for this argument
+     |
+     = help: use `{5:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{5:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:3278:52
+     |
+3278 |                         "smmla {acc}.4s, {l1}.16b, {r2}.16b",
+     |                                                    ^^^^
+...
+3286 |                         r2 = in(vreg) vy_l1,
+     |                                       ----- for this argument
+     |
+     = help: use `{6:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{6:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:3279:42
+     |
+3279 |                         "smmla {acc}.4s, {h1}.16b, {r3}.16b",
+     |                                          ^^^^
+...
+3287 |                         h1 = in(vreg) vx_h1,
+     |                                       ----- for this argument
+     |
+     = help: use `{7:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{7:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: formatting may not be suitable for sub-register argument
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_sve.rs:3279:52
+     |
+3279 |                         "smmla {acc}.4s, {h1}.16b, {r3}.16b",
+     |                                                    ^^^^
+...
+3288 |                         r3 = in(vreg) vy_h1,
+     |                                       ----- for this argument
+     |
+     = help: use `{8:q}` to have the register formatted as `q0` (for 16-byte values)
+     = help: or use `{8:v}` to keep the default formatting of `v0` (for 16-byte values)
+
+warning: unreachable pattern
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/dequantize.rs:1153:9
+     |
+1117 |         GgmlType::IQ2S => {
+     |         -------------- matches all the relevant values
+...
+1153 |         GgmlType::IQ2S => {
+     |         ^^^^^^^^^^^^^^ no value can reach this
+     |
+     = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `neq1`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/flash_attn_llama.rs:494:5
+    |
+494 |     neq1: usize, // n_tokens (N) -- for dst layout
+    |     ^^^^ help: if this is intentional, prefix it with an underscore: `_neq1`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `neq2`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/flash_attn_llama.rs:495:5
+    |
+495 |     neq2: usize, // n_head
+    |     ^^^^ help: if this is intentional, prefix it with an underscore: `_neq2`
+
+warning: unused variable: `tiled`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:9824:25
+     |
+9824 | pub fn q2_lut_gemv_fast(tiled: &[u8], lut: &Q2Lut, output: &mut [f32], n: usize, k: usize) {
+     |                         ^^^^^ help: if this is intentional, prefix it with an underscore: `_tiled`
+
+warning: unused variable: `lut`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:9824:39
+     |
+9824 | pub fn q2_lut_gemv_fast(tiled: &[u8], lut: &Q2Lut, output: &mut [f32], n: usize, k: usize) {
+     |                                       ^^^ help: if this is intentional, prefix it with an underscore: `_lut`
+
+warning: unused variable: `output`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:9824:52
+     |
+9824 | pub fn q2_lut_gemv_fast(tiled: &[u8], lut: &Q2Lut, output: &mut [f32], n: usize, k: usize) {
+     |                                                    ^^^^^^ help: if this is intentional, prefix it with an underscore: `_output`
+
+warning: unused variable: `n`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:9824:72
+     |
+9824 | pub fn q2_lut_gemv_fast(tiled: &[u8], lut: &Q2Lut, output: &mut [f32], n: usize, k: usize) {
+     |                                                                        ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `k`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:9824:82
+     |
+9824 | pub fn q2_lut_gemv_fast(tiled: &[u8], lut: &Q2Lut, output: &mut [f32], n: usize, k: usize) {
+     |                                                                                  ^ help: if this is intentional, prefix it with an underscore: `_k`
+
+warning: unused variable: `nb`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/iqp_llama.rs:1086:9
+     |
+1086 |     let nb = n / QK_K;
+     |         ^^ help: if this is intentional, prefix it with an underscore: `_nb`
+
+warning: unused variable: `nb`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/iqp_llama.rs:1127:9
+     |
+1127 |     let nb = n / QK_K;
+     |         ^^ help: if this is intentional, prefix it with an underscore: `_nb`
+
+warning: unused variable: `nb`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/iqp_llama.rs:1159:9
+     |
+1159 |     let nb = n / QK_K;
+     |         ^^ help: if this is intentional, prefix it with an underscore: `_nb`
+
+warning: unused variable: `row_packed_bytes`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5858:13
+     |
+5858 |         let row_packed_bytes = k / 4;
+     |             ^^^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_row_packed_bytes`
+
+warning: unused variable: `w_scale`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5859:13
+     |
+5859 |         let w_scale = f32::from_ne_bytes([
+     |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_w_scale`
+
+warning: unused variable: `row_packed_bytes`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5930:13
+     |
+5930 |         let row_packed_bytes = k / 4;
+     |             ^^^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_row_packed_bytes`
+
+warning: unused variable: `w_scale`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5931:13
+     |
+5931 |         let w_scale = f32::from_ne_bytes([
+     |             ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_w_scale`
+
+warning: unused variable: `a`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5309:9
+     |
+5309 |         a: &[f32],
+     |         ^ help: if this is intentional, prefix it with an underscore: `_a`
+
+warning: unused variable: `b_repacked`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5310:9
+     |
+5310 |         b_repacked: &[crate::ggml::blocks::BlockQ4Kx8],
+     |         ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_b_repacked`
+
+warning: unused variable: `output`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5311:9
+     |
+5311 |         output: &mut [f32],
+     |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_output`
+
+warning: unused variable: `m`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5312:9
+     |
+5312 |         m: usize,
+     |         ^ help: if this is intentional, prefix it with an underscore: `_m`
+
+warning: unused variable: `n`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5313:9
+     |
+5313 |         n: usize,
+     |         ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `k`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:5314:9
+     |
+5314 |         k: usize,
+     |         ^ help: if this is intentional, prefix it with an underscore: `_k`
+
+warning: unused variable: `k`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:4855:13
+     |
+4855 |         let k = a.len();
+     |             ^ help: if this is intentional, prefix it with an underscore: `_k`
+
+warning: value assigned to `qh` is never read
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama_generic.rs:237:22
+    |
+237 |         let mut qh = 0u32;
+    |                      ^^^^ this value is reassigned later and never used
+238 |         let qh_bytes = x[ib].qh;
+239 |         qh = u32::from_le_bytes(qh_bytes);
+    |         --------------------------------- `qh` is overwritten here before the previous value is used
+    |
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `packed_x4`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:2413:5
+     |
+2413 |     packed_x4: &[u8],
+     |     ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_packed_x4`
+
+warning: unused variable: `preq`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:2414:5
+     |
+2414 |     preq: &PreQuantizedActivations,
+     |     ^^^^ help: if this is intentional, prefix it with an underscore: `_preq`
+
+warning: unused variable: `output`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:2415:5
+     |
+2415 |     output: &mut [f32],
+     |     ^^^^^^ help: if this is intentional, prefix it with an underscore: `_output`
+
+warning: unused variable: `n`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:2416:5
+     |
+2416 |     n: usize,
+     |     ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `k`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:2417:5
+     |
+2417 |     k: usize,
+     |     ^ help: if this is intentional, prefix it with an underscore: `_k`
+
+warning: unused variable: `i2s_data`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3209:5
+     |
+3209 |     i2s_data: &[u8],
+     |     ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_i2s_data`
+
+warning: unused variable: `blk_scales`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3210:5
+     |
+3210 |     blk_scales: &[f32],
+     |     ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_blk_scales`
+
+warning: unused variable: `preq`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3211:5
+     |
+3211 |     preq: &PreQuantizedActivations,
+     |     ^^^^ help: if this is intentional, prefix it with an underscore: `_preq`
+
+warning: unused variable: `output`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3212:5
+     |
+3212 |     output: &mut [f32],
+     |     ^^^^^^ help: if this is intentional, prefix it with an underscore: `_output`
+
+warning: unused variable: `n`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3213:5
+     |
+3213 |     n: usize,
+     |     ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `row_bytes`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3216:9
+     |
+3216 |     let row_bytes = k / 4;
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_row_bytes`
+
+warning: unused variable: `blocks_per_row`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3217:9
+     |
+3217 |     let blocks_per_row = k / Q2_0_BLOCK_SIZE;
+     |         ^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_blocks_per_row`
+
+warning: unused variable: `q8`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3250:5
+     |
+3250 |     q8: &[i8],
+     |     ^^ help: if this is intentional, prefix it with an underscore: `_q8`
+
+warning: unused variable: `scales`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3251:5
+     |
+3251 |     scales: &[f32],
+     |     ^^^^^^ help: if this is intentional, prefix it with an underscore: `_scales`
+
+warning: unused variable: `asum`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3252:5
+     |
+3252 |     asum: &[i32],
+     |     ^^^^ help: if this is intentional, prefix it with an underscore: `_asum`
+
+warning: unused variable: `n_tiles`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:3261:9
+     |
+3261 |     let n_tiles = n / TILE;
+     |         ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_n_tiles`
+
+warning: unused variable: `use_vnni`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:784:9
+    |
+784 |     let use_vnni = false;
+    |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_use_vnni`
+
+warning: unused variable: `q8kx4_act`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:1076:5
+     |
+1076 |     q8kx4_act: *const crate::ggml::blocks::BlockQ8Kx4,
+     |     ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_q8kx4_act`
+
+warning: unused variable: `n`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:1079:5
+     |
+1079 |     n: usize,
+     |     ^ help: if this is intentional, prefix it with an underscore: `_n`
+
+warning: unused variable: `k`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/quantized.rs:1081:5
+     |
+1081 |     k: usize,
+     |     ^ help: if this is intentional, prefix it with an underscore: `_k`
+
+warning: value assigned to `sumi1` is never read
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/repack_llama.rs:1609:37
+     |
+1609 |                     let mut sumi1 = 0i32;
+     |                                     ^^^^ this value is reassigned later and never used
+...
+1624 |                         sumi1 = v0 * (a.qs[q8_base] as i32);
+     |                         ----------------------------------- `sumi1` is overwritten here before the previous value is used
+
+warning: value assigned to `sumi2` is never read
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/repack_llama.rs:1610:37
+     |
+1610 |                     let mut sumi2 = 0i32;
+     |                                     ^^^^ this value is reassigned later and never used
+...
+1625 |                         sumi2 = v1 * (a.qs[q8_base + 32] as i32);
+     |                         ---------------------------------------- `sumi2` is overwritten here before the previous value is used
+
+warning: value assigned to `sumi3` is never read
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/repack_llama.rs:1611:37
+     |
+1611 |                     let mut sumi3 = 0i32;
+     |                                     ^^^^ this value is reassigned later and never used
+...
+1626 |                         sumi3 = v2 * (a.qs[q8_base + 64] as i32);
+     |                         ---------------------------------------- `sumi3` is overwritten here before the previous value is used
+
+warning: value assigned to `sumi4` is never read
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/repack_llama.rs:1612:37
+     |
+1612 |                     let mut sumi4 = 0i32;
+     |                                     ^^^^ this value is reassigned later and never used
+...
+1627 |                         sumi4 = v3 * (a.qs[q8_base + 96] as i32);
+     |                         ---------------------------------------- `sumi4` is overwritten here before the previous value is used
+
+warning: value assigned to `sumi1` is never read
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/repack_llama.rs:1727:37
+     |
+1727 |                     let mut sumi1 = 0i32;
+     |                                     ^^^^ this value is reassigned later and never used
+...
+1748 |                         sumi1 = v0 * a.qs[q8_offset] as i32;
+     |                         ----------------------------------- `sumi1` is overwritten here before the previous value is used
+
+warning: value assigned to `sumi2` is never read
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/repack_llama.rs:1728:37
+     |
+1728 |                     let mut sumi2 = 0i32;
+     |                                     ^^^^ this value is reassigned later and never used
+...
+1749 |                         sumi2 = v1 * a.qs[q8_offset + 32] as i32;
+     |                         ---------------------------------------- `sumi2` is overwritten here before the previous value is used
+
+warning: value assigned to `sumi1` is never read
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/repack_llama.rs:1846:45
+     |
+1846 | ...                   let mut sumi1 = 0i32;
+     |                                       ^^^^ this value is reassigned later and never used
+...
+1872 | ...                       sumi1 = v0 * a.qs[q8_offset] as i32;
+     |                           ----------------------------------- `sumi1` is overwritten here before the previous value is used
+
+warning: value assigned to `sumi2` is never read
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/repack_llama.rs:1847:45
+     |
+1847 | ...                   let mut sumi2 = 0i32;
+     |                                       ^^^^ this value is reassigned later and never used
+...
+1873 | ...                       sumi2 = v1 * a.qs[q8_offset + 128] as i32;
+     |                           ----------------------------------------- `sumi2` is overwritten here before the previous value is used
+
+warning: static `ATTN_AVX512_ENABLED` is never used
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/attention.rs:1373:8
+     |
+1373 | static ATTN_AVX512_ENABLED: OnceLock<bool> = OnceLock::new();
+     |        ^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `attn_avx512_enabled` is never used
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/attention.rs:1390:4
+     |
+1390 | fn attn_avx512_enabled() -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^
+
+warning: function `dequant_q4k_block` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/gpu_block_layout.rs:44:15
+   |
+44 | pub(crate) fn dequant_q4k_block(block: &[u8], out: &mut [f32]) {
+   |               ^^^^^^^^^^^^^^^^^
+
+warning: function `dequant_q6k_block` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/gpu_block_layout.rs:72:15
+   |
+72 | pub(crate) fn dequant_q6k_block(block: &[u8], out: &mut [f32]) {
+   |               ^^^^^^^^^^^^^^^^^
+
+warning: function `vec_mad_f32` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/flash_attn_llama.rs:32:4
+   |
+32 | fn vec_mad_f32(acc: &mut [f32], src: &[f32], vs: f32) {
+   |    ^^^^^^^^^^^
+
+warning: constant `GELU_COEF_A` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/ops_llama.rs:11:7
+   |
+11 | const GELU_COEF_A: f32 = 0.044715;
+   |       ^^^^^^^^^^^
+
+warning: constant `GELU_QUICK_COEF` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/ops_llama.rs:12:7
+   |
+12 | const GELU_QUICK_COEF: f32 = -1.702;
+   |       ^^^^^^^^^^^^^^^
+
+warning: constant `SQRT_2_OVER_PI` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/ops_llama.rs:13:7
+   |
+13 | const SQRT_2_OVER_PI: f32 = 0.797_884_56;
+   |       ^^^^^^^^^^^^^^
+
+warning: static `K_SHUFFLE_Q3K` is never used
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama.rs:100:8
+    |
+100 | static K_SHUFFLE_Q3K: [u8; 128] = [
+    |        ^^^^^^^^^^^^^
+
+warning: static `K_SHUFFLE_K4` is never used
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama.rs:115:8
+    |
+115 | static K_SHUFFLE_K4: [u8; 256] = [
+    |        ^^^^^^^^^^^^
+
+warning: struct `M4Bytes` is never constructed
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama.rs:130:8
+    |
+130 | struct M4Bytes([u8; 32]);
+    |        ^^^^^^^
+
+warning: static `M4_MASK` is never used
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama.rs:131:8
+    |
+131 | static M4_MASK: M4Bytes = M4Bytes([0x0F; 32]);
+    |        ^^^^^^^
+
+warning: static `K_SHUFFLE` is never used
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/quants_llama.rs:140:8
+    |
+140 | static K_SHUFFLE: [u8; 128] = [
+    |        ^^^^^^^^^
+
+warning: function `run_avx2` is never used
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/tiled/driver.rs:762:4
+    |
+762 | fn run_avx2(
+    |    ^^^^^^^^
+
+warning: function `unpack_env_flag` is never used
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/tiled/unpack.rs:264:4
+    |
+264 | fn unpack_env_flag(name: &str) -> bool {
+    |    ^^^^^^^^^^^^^^^
+
+warning: constant `QK_NVFP4_SUB` is never used
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/vec_dot_neon_tq.rs:371:7
+    |
+371 | const QK_NVFP4_SUB: usize = 16;
+    |       ^^^^^^^^^^^^
+
+warning: constant `GELU_COEF_A` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/vec_llama.rs:23:7
+   |
+23 | const GELU_COEF_A: f32 = 0.044715;
+   |       ^^^^^^^^^^^
+
+warning: constant `GELU_QUICK_COEF` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/vec_llama.rs:24:7
+   |
+24 | const GELU_QUICK_COEF: f32 = -1.702;
+   |       ^^^^^^^^^^^^^^^
+
+warning: constant `SQRT_2_OVER_PI` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/ggml/vec_llama.rs:25:7
+   |
+25 | const SQRT_2_OVER_PI: f32 = 0.7978845608028654;
+   |       ^^^^^^^^^^^^^^
+
+warning: function `detect_l1d_bytes` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/tl2.rs:15:4
+   |
+15 | fn detect_l1d_bytes() -> usize {
+   |    ^^^^^^^^^^^^^^^^
+
+warning: function `gemm_chunk_size` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/tl2.rs:28:4
+   |
+28 | fn gemm_chunk_size() -> usize {
+   |    ^^^^^^^^^^^^^^^
+
+warning: constant `BK2` is never used
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/tl2.rs:521:7
+    |
+521 | const BK2: usize = 32;
+    |       ^^^
+
+warning: feature `stdarch_arm_hints` is declared but not used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/kernels/src/lib.rs:10:46
+   |
+10 | #![cfg_attr(target_arch = "aarch64", feature(stdarch_arm_hints))]
+   |                                              ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_features)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling onig v6.5.3
+   Compiling tokenizers v0.21.4
+   Compiling cuda-async v0.5.0 (/home/fdupont/Code/github.com/NVLabs/cuda-oxide/cuda-async)
+warning: `tempura-kernels` (lib) generated 123 warnings (run `cargo fix --lib -p tempura-kernels` to apply 55 suggestions)
+   Compiling tempura-engine v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/tempura/engine)
+warning: unused import: `tempura_kernels::ggml::GgmlType`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:3052:21
+     |
+3052 |                 use tempura_kernels::ggml::GgmlType;
+     |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `tempura_kernels::ggml::GgmlType`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/qwen4.rs:1106:13
+     |
+1106 |         use tempura_kernels::ggml::GgmlType;
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `RoPE`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:2625:40
+     |
+2625 |         use tempura_kernels::{RMSNorm, RoPE};
+     |                                        ^^^^
+
+warning: variable does not need to be mutable
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/deltanet_host.rs:338:21
+    |
+338 |             let mut wr = |name: &str, d: &[f32]| {
+    |                 ----^^
+    |                 |
+    |                 help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/deltanet_host.rs:668:17
+    |
+668 |         let mut wr = |name: &str, d: &[f32]| {
+    |             ----^^
+    |             |
+    |             help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/eagle.rs:152:17
+    |
+152 |         let mut mat = |name: &str, want: usize| -> Result<Vec<f32>, String> {
+    |             ----^^^
+    |             |
+    |             help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/eagle.rs:283:13
+    |
+283 |     let mut put = |buf: &mut [u8], i: usize, v: u8| buf[i] = v;
+    |         ----^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/ep.rs:117:17
+    |
+117 |         let mut r = EpRun {
+    |             ----^
+    |             |
+    |             help: remove this `mut`
+
+warning: unreachable pattern
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/gguf_loader.rs:1266:13
+     |
+1245 |             "indexer.q_norm.weight" => "self_attn.indexer_q_norm.weight",
+     |             ----------------------- matches all the relevant values
+...
+1266 |             "indexer.q_norm.weight" => "self_attn.indexer_q_norm.weight",
+     |             ^^^^^^^^^^^^^^^^^^^^^^^ no value can reach this
+     |
+     = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/gguf_loader.rs:1267:13
+     |
+1247 |             "indexer.k_norm.weight" => "self_attn.indexer_k_norm.weight",
+     |             ----------------------- matches all the relevant values
+...
+1267 |             "indexer.k_norm.weight" => "self_attn.indexer_k_norm.weight",
+     |             ^^^^^^^^^^^^^^^^^^^^^^^ no value can reach this
+
+warning: unused variable: `config`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/gguf_loader.rs:1566:5
+     |
+1566 |     config: &ModelConfig,
+     |     ^^^^^^ help: if this is intentional, prefix it with an underscore: `_config`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `n`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/weights.rs:1147:27
+     |
+1147 |             if let Some(&(n, k)) = tensor_shapes.get(&name) {
+     |                           ^
+     |
+help: you might have meant to pattern match on the similarly named constant `N`
+     |
+1147 -             if let Some(&(n, k)) = tensor_shapes.get(&name) {
+1147 +             if let Some(&(qwen4::q4prof::N, k)) = tensor_shapes.get(&name) {
+     |
+help: if this is intentional, prefix it with an underscore
+     |
+1147 |             if let Some(&(_n, k)) = tensor_shapes.get(&name) {
+     |                           +
+
+warning: unused variable: `k`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/weights.rs:1147:30
+     |
+1147 |             if let Some(&(n, k)) = tensor_shapes.get(&name) {
+     |                              ^
+     |
+help: you might have meant to pattern match on the similarly named constant `N`
+     |
+1147 -             if let Some(&(n, k)) = tensor_shapes.get(&name) {
+1147 +             if let Some(&(n, qwen4::q4prof::N)) = tensor_shapes.get(&name) {
+     |
+help: if this is intentional, prefix it with an underscore
+     |
+1147 |             if let Some(&(n, _k)) = tensor_shapes.get(&name) {
+     |                              +
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/gguf_loader.rs:3992:17
+     |
+3992 |         let mut shapes = HashMap::new();
+     |             ----^^^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/gguf_loader.rs:3994:17
+     |
+3994 |         let mut q2_count = 0usize;
+     |             ----^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: unused variable: `arch`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/gguf_loader.rs:3993:13
+     |
+3993 |         let arch = self.arch_name();
+     |             ^^^^ help: if this is intentional, prefix it with an underscore: `_arch`
+
+warning: unused variable: `q2_count`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/gguf_loader.rs:3994:13
+     |
+3994 |         let mut q2_count = 0usize;
+     |             ^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_q2_count`
+
+warning: unused variable: `name`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/gguf_loader.rs:3995:14
+     |
+3995 |         for (name, &(_, _, dtype)) in &self.mmap_ranges {
+     |              ^^^^ help: if this is intentional, prefix it with an underscore: `_name`
+
+warning: unused variable: `name`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/hadamard.rs:129:9
+    |
+129 |         name: &str,
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_name`
+
+warning: unused variable: `buf`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/kv_cache.rs:121:30
+    |
+121 | pub fn f16_storage_roundtrip(buf: &mut [f32]) {
+    |                              ^^^ help: if this is intentional, prefix it with an underscore: `_buf`
+
+warning: unused variable: `dst_offset`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/kv_cache.rs:291:17
+    |
+291 |             let dst_offset = self.seq_len * stride;
+    |                 ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_dst_offset`
+
+warning: variable does not need to be mutable
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/kv_cache.rs:417:21
+    |
+417 |             let mut out = vec![0.0f32; len];
+    |                 ----^^^
+    |                 |
+    |                 help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/kv_cache.rs:443:21
+    |
+443 |             let mut out = vec![0.0f32; len];
+    |                 ----^^^
+    |                 |
+    |                 help: remove this `mut`
+
+warning: unused variable: `layer_theta`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:950:17
+    |
+950 |             let layer_theta = cfg.layer_rope_theta(layer);
+    |                 ^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_layer_theta`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:1899:17
+     |
+1899 |         let mut mm = |name: &str, a: &[f32], out: &mut [f32], m: usize, n: usize, k: usize| {
+     |             ----^^
+     |             |
+     |             help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:1956:17
+     |
+1956 |         let mut inp_per_layer = if ple > 0 {
+     |             ----^^^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/qwen4.rs:2920:13
+     |
+2920 |     let mut grouped = false;
+     |         ----^^^^^^^
+     |         |
+     |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/qwen4.rs:2921:13
+     |
+2921 |     let mut shared_done = false;
+     |         ----^^^^^^^^^^^
+     |         |
+     |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/qwen4.rs:1769:13
+     |
+1769 |     let mut gdn_dev_ran = false;
+     |         ----^^^^^^^^^^^
+     |         |
+     |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/qwen4.rs:1852:25
+     |
+1852 |                 let mut ran_dev = false;
+     |                     ----^^^^^^^
+     |                     |
+     |                     help: remove this `mut`
+
+warning: unused variable: `s_inter_opt`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/qwen4.rs:2925:9
+     |
+2925 |     let s_inter_opt = if has_shared {
+     |         ^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_s_inter_opt`
+
+warning: unused variable: `gdn_pf`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/qwen4.rs:1768:9
+     |
+1768 |     let gdn_pf = false;
+     |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_gdn_pf`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:5895:37
+     |
+5895 | ...                   let mut wr = |name: &str, d: &[f32]| {
+     |                           ----^^
+     |                           |
+     |                           help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:7122:33
+     |
+7122 |                         let mut wr = |name: &str, d: &[f32]| {
+     |                             ----^^
+     |                             |
+     |                             help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:8226:41
+     |
+8226 | ...                   let mut wr = |name: &str, d: &[f32]| {
+     |                           ----^^
+     |                           |
+     |                           help: remove this `mut`
+
+warning: variable does not need to be mutable
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:8383:45
+     |
+8383 | ...                   let mut wr = |name: &str, d: &[f32]| {
+     |                           ----^^
+     |                           |
+     |                           help: remove this `mut`
+
+warning: unused variable: `normed_f32p`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:3797:33
+     |
+3797 | ...                   let normed_f32p = unsafe {
+     |                           ^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_normed_f32p`
+
+warning: unused variable: `rt`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:3125:30
+     |
+3125 |                 if let (Some(rt), PreIndexedWeight::Typed(_, bytes)) = (&hd_rt, w) {
+     |                              ^^ help: if this is intentional, prefix it with an underscore: `_rt`
+
+warning: variable does not need to be mutable
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/prefix_cache.rs:635:17
+    |
+635 |         let mut parent_ok = match specs[0].parent {
+    |             ----^^^^^^^^^
+    |             |
+    |             help: remove this `mut`
+
+warning: unused variable: `kv_len_ptr`
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:3712:21
+     |
+3712 |                 let kv_len_ptr = layer_kv_lens.as_mut_ptr() as usize;
+     |                     ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_kv_len_ptr`
+
+warning: unused variable: `total_len`
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/net_transfer.rs:111:27
+    |
+111 |         let (state_pages, total_len) = if has_state {
+    |                           ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_total_len`
+
+warning: unnecessary `unsafe` block
+     --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:11465:35
+      |
+11465 |                         let val = unsafe { tempura_kernels::f16_gemv::f16_dot_dispatch(a, b_row, h) };
+      |                                   ^^^^^^ unnecessary `unsafe` block
+      |
+      = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: fields `beta_fast`, `beta_slow`, and `n_ctx_orig` are never read
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/mla.rs:33:5
+   |
+23 | pub struct MlaRope {
+   |            ------- fields in this struct
+...
+33 |     beta_fast: f32,
+   |     ^^^^^^^^^
+34 |     beta_slow: f32,
+   |     ^^^^^^^^^
+35 |     n_ctx_orig: usize,
+   |     ^^^^^^^^^^
+   |
+note: `beta_fast`, `beta_slow`, and `n_ctx_orig` are used in the expansion of the derive macro `Debug`, but this is intentionally ignored during dead code analysis
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/mla.rs:22:10
+   |
+22 | #[derive(Debug, Clone)]
+   |          ^^^^^
+note: `beta_fast`, `beta_slow`, and `n_ctx_orig` are used in the expansion of the derive macro `Clone`, but this is intentionally ignored during dead code analysis
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/mla.rs:22:17
+   |
+22 | #[derive(Debug, Clone)]
+   |                 ^^^^^
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `current_rss_mb` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:39:15
+   |
+39 | pub(crate) fn current_rss_mb() -> usize {
+   |               ^^^^^^^^^^^^^^
+
+warning: fields `q_is_q4k` and `k_is_q4k` are never read
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/model.rs:4462:21
+     |
+4454 |                 struct GpLayerWeights {
+     |                        -------------- fields in this struct
+...
+4462 |                     q_is_q4k: bool,
+     |                     ^^^^^^^^
+4463 |                     k_is_q4k: bool,
+     |                     ^^^^^^^^
+
+warning: function `qsa_timing_add` is never used
+   --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/qwen4.rs:900:15
+    |
+900 | pub(crate) fn qsa_timing_add(tag: &str, ns: u64) {
+    |               ^^^^^^^^^^^^^^
+
+warning: constant `BRIDGE` is never used
+  --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/qwen4.rs:56:15
+   |
+56 |     pub const BRIDGE: usize = 11; // exec.qmm bridge total
+   |               ^^^^^^
+
+warning: function `shard_cols` is never used
+    --> /home/fdupont/Code/github.com/smgglrs-ai/tempura/engine/src/tp.rs:1148:4
+     |
+1148 | fn shard_cols(w: &[f32], in_dim: usize, rank: u32, world: u32) -> Vec<f32> {
+     |    ^^^^^^^^^^
+
+   Compiling cutile-macro v0.6.0 (/home/fdupont/Code/github.com/NVLabs/cuda-oxide/cutile-rs/cutile-macro)
+   Compiling cutile v0.6.0 (/home/fdupont/Code/github.com/NVLabs/cuda-oxide/cutile-rs/cutile)
+   Compiling dashi-kernels v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/dashi/dashi-kernels)
+warning: `tempura-engine` (lib) generated 48 warnings (run `cargo fix --lib -p tempura-engine` to apply 38 suggestions)
+   Compiling dashi-data v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/dashi/dashi-data)
+   Compiling dashi-model v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/dashi/dashi-model)
+warning: unused variable: `bm`
+    --> dashi-model/src/tinymlm_gpu.rs:1893:9
+     |
+1893 |     let bm = rows * d;
+     |         ^^ help: if this is intentional, prefix it with an underscore: `_bm`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `bm`
+    --> dashi-model/src/tinymlm_gpu.rs:1996:9
+     |
+1996 |     let bm = rows * d;
+     |         ^^ help: if this is intentional, prefix it with an underscore: `_bm`
+
+warning: field `dqv_pin` is never read
+   --> dashi-model/src/tiny/gpu_offload.rs:235:5
+    |
+110 | pub struct GpuOffload {
+    |            ---------- field in this struct
+...
+235 |     dqv_pin: PinnedHostBuffer<f32>,
+    |     ^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling dashi-exp v0.1.0 (/home/fdupont/Code/github.com/smgglrs-ai/dashi/dashi-exp)
+warning: `dashi-model` (lib) generated 3 warnings (run `cargo fix --lib -p dashi-model` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 50.56s
