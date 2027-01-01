@@ -1147,6 +1147,936 @@ impl TinyMLM {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The M1b batched step (dashi #4, behind `cutile`): the whole batch's
+// forward + backward with the mixer dispatched ONCE per layer per step
+// (seqs=B) through the batched t-scan launch — the loop interchange
+// (per-seq × per-layer → per-layer × per-seq) that amortizes the
+// per-call host-API floor M1a measured at 88% of the per-seq mixer
+// cost (~27 μs/call × 21k calls/step-class).
+//
+// BIT-INVISIBILITY (the design rule): every per-seq op chain below
+// runs the OFF-arm loops VERBATIM on the seq's own flat slice (each
+// value a pure function of the seq's inputs — no cross-seq
+// reductions), the loss is summed and the gradients folded
+// sequences ascending exactly like the OFF arm's accumulator (the
+// (seq, position) contribution order is unchanged — the same
+// left-fold), and the mixer values are MG6-gated batched ≡ per-seq
+// at zero mismatches. The production per-seq `loss_and_backward`
+// above stays untouched — this is a separate composition the
+// det-gate's batched arm drives.
+// ---------------------------------------------------------------------------
+
+/// One layer's batched forward intermediates: the OFF-arm
+/// [`LayerCache`] fields at their per-seq shapes, flattened SEQ-MAJOR
+/// (seq s at `[s·m..(s+1)·m]`, `[s·tf..(s+1)·tf]` for the FFN-wide
+/// fields) — the flat IS the mixer kernel's own batched layout, so
+/// staging is one copy per tensor per phase. The QuantW codes are
+/// shared across the batch (a pure function of the weights; the OFF
+/// arm recomputes the identical values per seq).
+#[cfg(feature = "cutile")]
+struct BatchLayerCache {
+    x_in: Vec<f32>,
+    n1: Vec<f32>,
+    nf: Vec<f32>,
+    nc: Vec<f32>,
+    ng: Vec<f32>,
+    a_f: Vec<f32>,
+    a_c: Vec<f32>,
+    a_g: Vec<f32>,
+    h: Vec<f32>,
+    op: Vec<f32>,
+    no: Vec<f32>,
+    x_attn: Vec<f32>,
+    n2: Vec<f32>,
+    ngate: Vec<f32>,
+    nup: Vec<f32>,
+    gt: Vec<f32>,
+    up: Vec<f32>,
+    p: Vec<f32>,
+    nd: Vec<f32>,
+    q_f: QuantW,
+    q_c: QuantW,
+    q_g: QuantW,
+    q_o: QuantW,
+    q_gate: QuantW,
+    q_up: QuantW,
+    q_down: QuantW,
+}
+
+/// The batch's forward cache (the OFF-arm [`ForwardCache`] flattened).
+#[cfg(feature = "cutile")]
+struct BatchForwardCache {
+    layers: Vec<BatchLayerCache>,
+    x_final: Vec<f32>,
+    normed_f: Vec<f32>,
+    logits: Vec<f32>,
+}
+
+#[cfg(feature = "cutile")]
+impl TinyMLM {
+    /// The M1b batched step entry (see the block note above):
+    /// `(loss_sum, grads)` — the loss summed sequences ascending, the
+    /// gradients folded in the OFF arm's own per-seq order. The mixer
+    /// GPU state must be initialized ([`crate::tinymlm_gpu::init`])
+    /// for the batched launch; otherwise the batched dispatchers fall
+    /// back to the per-seq companions (bit-identical, and the
+    /// det-gate's anti-vacuity counter stays at zero — a silent
+    /// fallback is a RED gate, not a pass).
+    pub fn batch_loss_and_backward(
+        &self,
+        seqs_tokens: &[Vec<u32>],
+        d_loss: f32,
+    ) -> (f32, Vec<f32>) {
+        assert!(
+            !seqs_tokens.is_empty(),
+            "the batched step needs at least one sequence"
+        );
+        let t_len = self.check_tokens(&seqs_tokens[0]);
+        assert!(
+            t_len >= 2,
+            "the batched step needs at least one (input, target) pair per sequence"
+        );
+        for tokens in seqs_tokens {
+            assert_eq!(
+                tokens.len(),
+                t_len,
+                "the batched step needs uniform sequence lengths"
+            );
+            self.check_tokens(tokens);
+        }
+        let cache = self.batch_forward_cached(seqs_tokens);
+        // the per-seq loss sum, sequences ascending — the OFF arm's
+        // own fold (`acc += loss` per seq)
+        let v = self.config.vocab;
+        let positions = t_len - 1;
+        let mut loss_sum = 0.0f32;
+        for (s, tokens) in seqs_tokens.iter().enumerate() {
+            let mut per_position = Vec::with_capacity(positions);
+            let mut l = 0.0f32;
+            for t in 0..positions {
+                softmax_ce_forward(
+                    &cache.logits[s * t_len * v + t * v..s * t_len * v + (t + 1) * v],
+                    tokens[t + 1],
+                    &mut l,
+                );
+                per_position.push(l);
+            }
+            loss_sum += mean_over_positions(&per_position);
+        }
+        let grads = self.batch_backward_from(seqs_tokens, d_loss, &cache);
+        (loss_sum, grads)
+    }
+
+    /// The batched forward: per layer, the input side runs per seq
+    /// (the OFF-arm loops verbatim on the seq's flat slices), then
+    /// ONE batched mixer launch, then the output side + FFN per seq
+    /// (verbatim). The head (final norm + lm_head) runs per seq.
+    #[allow(clippy::too_many_lines)]
+    fn batch_forward_cached(&self, seqs_tokens: &[Vec<u32>]) -> BatchForwardCache {
+        let b = seqs_tokens.len();
+        let t_len = seqs_tokens[0].len();
+        let c = &self.config;
+        let d = c.d_model;
+        let f = c.d_ff;
+        let m = t_len * d;
+        let tf = t_len * f;
+        let bm = b * m;
+        let btf = b * tf;
+
+        // the embedding, per seq (verbatim)
+        let mut x = vec![0.0f32; bm];
+        for (s, tokens) in seqs_tokens.iter().enumerate() {
+            dashi_kernels::embedding::embedding_forward(
+                tokens,
+                self.params.view_at(self.tok_emb),
+                c.vocab,
+                d,
+                &mut x[s * m..(s + 1) * m],
+            );
+        }
+
+        let mut layers = Vec::with_capacity(c.n_layers);
+        for (li_ix, li) in self.layers.iter().enumerate() {
+            let x_in = x;
+            // the flats: seq-major, the kernel's own batched layout
+            let mut n1 = vec![0.0f32; bm];
+            let mut nf = vec![0.0f32; bm];
+            let mut nc = vec![0.0f32; bm];
+            let mut ng = vec![0.0f32; bm];
+            let mut a_f = vec![0.0f32; bm];
+            let mut a_c = vec![0.0f32; bm];
+            let mut a_g = vec![0.0f32; bm];
+            // quantize the mixer's four latents ONCE per layer (a pure
+            // function of the weights — the OFF arm recomputes the
+            // identical values per seq)
+            let q_f = QuantW::of(self.params.view_at(li.mixer.w_f));
+            let q_c = QuantW::of(self.params.view_at(li.mixer.w_c));
+            let q_g = QuantW::of(self.params.view_at(li.mixer.w_g));
+            let q_o = QuantW::of(self.params.view_at(li.mixer.w_o));
+
+            // ---- the input side, per seq (the OFF-arm loops verbatim
+            // on the seq's slices) ----
+            for s in 0..b {
+                let x_in = &x_in[s * m..(s + 1) * m];
+                let n1 = &mut n1[s * m..(s + 1) * m];
+                let nf = &mut nf[s * m..(s + 1) * m];
+                let nc = &mut nc[s * m..(s + 1) * m];
+                let ng = &mut ng[s * m..(s + 1) * m];
+                let a_f = &mut a_f[s * m..(s + 1) * m];
+                let a_c = &mut a_c[s * m..(s + 1) * m];
+                let a_g = &mut a_g[s * m..(s + 1) * m];
+                let w_attn_norm = self.params.view_at(li.attn_norm);
+                for t in 0..t_len {
+                    rmsnorm_forward_f32(
+                        &x_in[t * d..(t + 1) * d],
+                        w_attn_norm,
+                        EPS,
+                        &mut n1[t * d..(t + 1) * d],
+                    );
+                }
+                for t in 0..t_len {
+                    let n1_row = &n1[t * d..(t + 1) * d];
+                    rmsnorm_forward_f32(
+                        n1_row,
+                        self.params.view_at(li.mixer.gain_f),
+                        EPS,
+                        &mut nf[t * d..(t + 1) * d],
+                    );
+                    rmsnorm_forward_f32(
+                        n1_row,
+                        self.params.view_at(li.mixer.gain_c),
+                        EPS,
+                        &mut nc[t * d..(t + 1) * d],
+                    );
+                    rmsnorm_forward_f32(
+                        n1_row,
+                        self.params.view_at(li.mixer.gain_g),
+                        EPS,
+                        &mut ng[t * d..(t + 1) * d],
+                    );
+                    ternary_accumulate(
+                        d,
+                        &nf[t * d..(t + 1) * d],
+                        &q_f.codes,
+                        q_f.scale,
+                        &mut a_f[t * d..(t + 1) * d],
+                    );
+                    ternary_accumulate(
+                        d,
+                        &nc[t * d..(t + 1) * d],
+                        &q_c.codes,
+                        q_c.scale,
+                        &mut a_c[t * d..(t + 1) * d],
+                    );
+                    ternary_accumulate(
+                        d,
+                        &ng[t * d..(t + 1) * d],
+                        &q_g.codes,
+                        q_g.scale,
+                        &mut a_g[t * d..(t + 1) * d],
+                    );
+                    let b_f = self.params.view_at(li.mixer.b_f);
+                    let b_c = self.params.view_at(li.mixer.b_c);
+                    let b_g = self.params.view_at(li.mixer.b_g);
+                    for e in 0..d {
+                        a_f[t * d + e] += b_f[e];
+                        a_c[t * d + e] += b_c[e];
+                        a_g[t * d + e] += b_g[e];
+                    }
+                }
+            }
+
+            // ---- ONE batched mixer launch per layer (the M1b form) ----
+            let mut h = vec![0.0f32; bm];
+            let mut op = vec![0.0f32; bm];
+            crate::tinymlm_gpu::forward_mixer_batched(
+                li_ix, t_len, d, b, &a_f, &a_c, &a_g, &mut h, &mut op,
+            );
+
+            // ---- the output side + FFN, per seq (the OFF-arm loops
+            // verbatim on the seq's slices) ----
+            let mut no = vec![0.0f32; bm];
+            let mut x_attn = vec![0.0f32; bm];
+            let mut n2 = vec![0.0f32; bm];
+            let q_gate = QuantW::of(self.params.view_at(li.ffn.w_gate));
+            let q_up = QuantW::of(self.params.view_at(li.ffn.w_up));
+            let q_down = QuantW::of(self.params.view_at(li.ffn.w_down));
+            let mut ngate = vec![0.0f32; bm];
+            let mut nup = vec![0.0f32; bm];
+            let mut gt = vec![0.0f32; btf];
+            let mut up = vec![0.0f32; btf];
+            let mut p = vec![0.0f32; btf];
+            let mut nd = vec![0.0f32; btf];
+            let mut x_out = vec![0.0f32; bm];
+            for s in 0..b {
+                let x_in = &x_in[s * m..(s + 1) * m];
+                let op = &op[s * m..(s + 1) * m];
+                let no = &mut no[s * m..(s + 1) * m];
+                let x_attn = &mut x_attn[s * m..(s + 1) * m];
+                // the residual base: x_attn starts as x_in (the OFF
+                // arm's `x_in.clone()`)
+                x_attn.copy_from_slice(x_in);
+                {
+                    let q_o = &q_o;
+                    let w_gain_o = self.params.view_at(li.mixer.gain_o);
+                    let b_o = self.params.view_at(li.mixer.b_o);
+                    let mut o_row = vec![0.0f32; d];
+                    for t in 0..t_len {
+                        rmsnorm_forward_f32(
+                            &op[t * d..(t + 1) * d],
+                            w_gain_o,
+                            EPS,
+                            &mut no[t * d..(t + 1) * d],
+                        );
+                        ternary_accumulate(
+                            d,
+                            &no[t * d..(t + 1) * d],
+                            &q_o.codes,
+                            q_o.scale,
+                            &mut o_row,
+                        );
+                        // residual add: resid + block_out, residual first operand
+                        for e in 0..d {
+                            x_attn[t * d + e] = x_attn[t * d + e] + (o_row[e] + b_o[e]);
+                        }
+                    }
+                }
+                let w_ffn_norm = self.params.view_at(li.ffn_norm);
+                let n2 = &mut n2[s * m..(s + 1) * m];
+                for t in 0..t_len {
+                    rmsnorm_forward_f32(
+                        &x_attn[t * d..(t + 1) * d],
+                        w_ffn_norm,
+                        EPS,
+                        &mut n2[t * d..(t + 1) * d],
+                    );
+                }
+                let ngate = &mut ngate[s * m..(s + 1) * m];
+                let nup = &mut nup[s * m..(s + 1) * m];
+                let gt = &mut gt[s * tf..(s + 1) * tf];
+                let up = &mut up[s * tf..(s + 1) * tf];
+                for t in 0..t_len {
+                    let n2_row = &n2[t * d..(t + 1) * d];
+                    rmsnorm_forward_f32(
+                        n2_row,
+                        self.params.view_at(li.ffn.gain_gate),
+                        EPS,
+                        &mut ngate[t * d..(t + 1) * d],
+                    );
+                    rmsnorm_forward_f32(
+                        n2_row,
+                        self.params.view_at(li.ffn.gain_up),
+                        EPS,
+                        &mut nup[t * d..(t + 1) * d],
+                    );
+                    ternary_accumulate(
+                        d,
+                        &ngate[t * d..(t + 1) * d],
+                        &q_gate.codes,
+                        q_gate.scale,
+                        &mut gt[t * f..(t + 1) * f],
+                    );
+                    ternary_accumulate(
+                        d,
+                        &nup[t * d..(t + 1) * d],
+                        &q_up.codes,
+                        q_up.scale,
+                        &mut up[t * f..(t + 1) * f],
+                    );
+                }
+                let p = &mut p[s * tf..(s + 1) * tf];
+                silu_glu_forward(&gt, &up, p);
+                let nd = &mut nd[s * tf..(s + 1) * tf];
+                let x_out = &mut x_out[s * m..(s + 1) * m];
+                // x_out starts as x_attn (the OFF arm's `x_attn.clone()`)
+                x_out.copy_from_slice(x_attn);
+                {
+                    let q_down = &q_down;
+                    let w_gain_down = self.params.view_at(li.ffn.gain_down);
+                    let mut d_row = vec![0.0f32; d];
+                    for t in 0..t_len {
+                        rmsnorm_forward_f32(
+                            &p[t * f..(t + 1) * f],
+                            w_gain_down,
+                            EPS,
+                            &mut nd[t * f..(t + 1) * f],
+                        );
+                        ternary_accumulate(
+                            f,
+                            &nd[t * f..(t + 1) * f],
+                            &q_down.codes,
+                            q_down.scale,
+                            &mut d_row,
+                        );
+                        for e in 0..d {
+                            x_out[t * d + e] = x_out[t * d + e] + d_row[e];
+                        }
+                    }
+                }
+            }
+
+            layers.push(BatchLayerCache {
+                x_in,
+                n1,
+                nf,
+                nc,
+                ng,
+                a_f,
+                a_c,
+                a_g,
+                h,
+                op,
+                no,
+                x_attn,
+                n2,
+                ngate,
+                nup,
+                gt,
+                up,
+                p,
+                nd,
+                q_f,
+                q_c,
+                q_g,
+                q_o,
+                q_gate,
+                q_up,
+                q_down,
+            });
+            x = x_out;
+        }
+
+        let x_final = x;
+        let mut normed_f = vec![0.0f32; bm];
+        let mut logits = vec![0.0f32; b * t_len * c.vocab];
+        for s in 0..b {
+            let x_final_s = &x_final[s * m..(s + 1) * m];
+            let normed_f_s = &mut normed_f[s * m..(s + 1) * m];
+            let w_final = self.params.view_at(self.final_norm);
+            for t in 0..t_len {
+                rmsnorm_forward_f32(
+                    &x_final_s[t * d..(t + 1) * d],
+                    w_final,
+                    EPS,
+                    &mut normed_f_s[t * d..(t + 1) * d],
+                );
+            }
+            let w_lm = self.params.view_at(self.lm_head);
+            let logits_s = &mut logits[s * t_len * c.vocab..(s + 1) * t_len * c.vocab];
+            for t in 0..t_len {
+                linear_forward(
+                    c.vocab,
+                    d,
+                    &normed_f_s[t * d..(t + 1) * d],
+                    w_lm,
+                    &mut logits_s[t * c.vocab..(t + 1) * c.vocab],
+                );
+            }
+        }
+        BatchForwardCache {
+            layers,
+            x_final,
+            normed_f,
+            logits,
+        }
+    }
+
+    /// The batched backward: the head per seq (verbatim), then per
+    /// layer LAST to FIRST — the FFN + o_proj side per seq producing
+    /// the batched `d_op`, ONE batched mixer backward launch, then
+    /// the f/c/g input side per seq — then the embedding per seq.
+    /// Every kernel WRITES its scratch before the caller reads it
+    /// (overwrite semantics, gate-pinned), so the OFF arm's scratch
+    /// set is reused at batch level value-safely. The gradient fold
+    /// is the OFF arm's own TWO-LEVEL discipline: each seq's site
+    /// accumulations complete in their own slab (the per-seq
+    /// `loss_and_backward` gradient vector, bit-identical by
+    /// construction), then the slabs fold sequences ascending — the
+    /// harness caller's own `grad_acc += grads_s` loop, verbatim.
+    #[allow(clippy::too_many_lines)]
+    fn batch_backward_from(
+        &self,
+        seqs_tokens: &[Vec<u32>],
+        d_loss: f32,
+        cache: &BatchForwardCache,
+    ) -> Vec<f32> {
+        let b = seqs_tokens.len();
+        let t_len = seqs_tokens[0].len();
+        let c = &self.config;
+        let d = c.d_model;
+        let f = c.d_ff;
+        let v = c.vocab;
+        let m = t_len * d;
+        let tf = t_len * f;
+        let bm = b * m;
+        let positions = t_len - 1;
+        let mut grads = vec![0.0f32; self.params.param_count()];
+        // The OFF arm's own two-level fold (the harness discipline the
+        // det-gate's OFF arm and the rig's train_batch share): each
+        // seq's site accumulations complete in ITS OWN slab —
+        // bit-identical by construction to the per-seq
+        // `loss_and_backward` gradient vector (same adds, same order,
+        // zeroed start) — and only then do the slabs fold into the
+        // batch accumulator sequences ascending, exactly the OFF
+        // arm's `grad_acc += grads_s` loop. Folding the (seq,
+        // position) contributions interleaved instead would be a
+        // DIFFERENT reduction tree ((G_0 + G_1) vs
+        // ((g_{0,0} + …) + g_{1,0}) + …) — the bug the composition
+        // gate caught at its first run.
+        let mut slab: Vec<Vec<f32>> = (0..b)
+            .map(|_| vec![0.0f32; self.params.param_count()])
+            .collect();
+        let mut d_resid = vec![0.0f32; bm];
+
+        // ---- head: lm_head → final RMSNorm (positions 0..positions),
+        // per seq (the OFF-arm loop verbatim on the seq's slices) ----
+        {
+            let w_lm = self.params.view_at(self.lm_head);
+            let w_final = self.params.view_at(self.final_norm);
+            let off_lm = self.params.entry(self.lm_head).offset;
+            let off_final = self.params.entry(self.final_norm).offset;
+            for s in 0..b {
+                let tokens = &seqs_tokens[s];
+                let d_resid = &mut d_resid[s * m..(s + 1) * m];
+                let logits = &cache.logits[s * t_len * v..(s + 1) * t_len * v];
+                let normed_f = &cache.normed_f[s * m..(s + 1) * m];
+                let x_final = &cache.x_final[s * m..(s + 1) * m];
+                let mut d_logits_row = vec![0.0f32; v];
+                let mut d_normed_f_row = vec![0.0f32; d];
+                let mut d_sub = vec![0.0f32; d];
+                let mut d_w_lm = vec![0.0f32; v * d];
+                let mut d_w_norm = vec![0.0f32; d];
+                // the d_loss/P scaling is applied ONCE, here, not per position
+                let d_ce = d_loss / positions as f32;
+                for t in 0..positions {
+                    softmax_ce_backward(
+                        &logits[t * v..(t + 1) * v],
+                        tokens[t + 1],
+                        d_ce,
+                        &mut d_logits_row,
+                    );
+                    linear_backward(
+                        v,
+                        d,
+                        &normed_f[t * d..(t + 1) * d],
+                        w_lm,
+                        &d_logits_row,
+                        &mut d_normed_f_row,
+                        &mut d_w_lm,
+                    );
+                    add_into(&mut slab[s], off_lm, &d_w_lm);
+                    rmsnorm_backward_f32(
+                        &x_final[t * d..(t + 1) * d],
+                        w_final,
+                        EPS,
+                        &d_normed_f_row,
+                        &mut d_sub,
+                        &mut d_w_norm,
+                    );
+                    add_into(&mut slab[s], off_final, &d_w_norm);
+                    d_resid[t * d..(t + 1) * d].copy_from_slice(&d_sub);
+                }
+            }
+        }
+
+        // scratch buffers, sized for the largest weight in a layer —
+        // the OFF arm's own set at batch level (every kernel WRITES
+        // its scratch before the caller reads it, so reuse across
+        // layers/seqs/positions is value-safe)
+        let w_scratch_len = (d * d).max(d * f);
+        let mut d_nd = vec![0.0f32; f]; // down-BitLinear normed-input adjoint
+        let mut d_p = vec![0.0f32; f];
+        let mut d_gt = vec![0.0f32; f];
+        let mut d_up = vec![0.0f32; f];
+        let mut d_ngate = vec![0.0f32; d];
+        let mut d_nup = vec![0.0f32; d];
+        let mut d_n2 = vec![0.0f32; d];
+        let mut d_gate_x = vec![0.0f32; d];
+        let mut d_up_x = vec![0.0f32; d];
+        let mut d_sub = vec![0.0f32; d];
+        let mut d_no = vec![0.0f32; d];
+        let mut d_nf = vec![0.0f32; d];
+        let mut d_nc = vec![0.0f32; d];
+        let mut d_ng = vec![0.0f32; d];
+        let mut d_f_x = vec![0.0f32; d];
+        let mut d_c_x = vec![0.0f32; d];
+        let mut d_g_x = vec![0.0f32; d];
+        let mut d_n1 = vec![0.0f32; d];
+        let mut d_w_scratch = vec![0.0f32; w_scratch_len];
+        let mut d_gain_scratch = vec![0.0f32; f.max(d)];
+        let mut d_op = vec![0.0f32; bm];
+        let mut d_a_f = vec![0.0f32; bm];
+        let mut d_a_c = vec![0.0f32; bm];
+        let mut d_a_g = vec![0.0f32; bm];
+
+        // ---- layers, LAST to FIRST ----
+        for l in (0..c.n_layers).rev() {
+            let lc = &cache.layers[l];
+            let li = &self.layers[l];
+            let gain_gate = self.params.view_at(li.ffn.gain_gate);
+            let gain_up = self.params.view_at(li.ffn.gain_up);
+            let gain_down = self.params.view_at(li.ffn.gain_down);
+            let w_ffn_norm = self.params.view_at(li.ffn_norm);
+            let off_w_gate = self.params.entry(li.ffn.w_gate).offset;
+            let off_gain_gate = self.params.entry(li.ffn.gain_gate).offset;
+            let off_w_up = self.params.entry(li.ffn.w_up).offset;
+            let off_gain_up = self.params.entry(li.ffn.gain_up).offset;
+            let off_w_down = self.params.entry(li.ffn.w_down).offset;
+            let off_gain_down = self.params.entry(li.ffn.gain_down).offset;
+            let off_ffn_norm = self.params.entry(li.ffn_norm).offset;
+
+            // ---- FFN + o_proj backward per seq (the OFF-arm loops
+            // verbatim): the residual split + the sublayer adjoints,
+            // positions ascending; `d_op` staged seq-major for the
+            // ONE batched launch ----
+            let mut d_x_attn = d_resid.clone();
+            for s in 0..b {
+                let d_resid_s = &d_resid[s * m..(s + 1) * m];
+                let d_x_attn = &mut d_x_attn[s * m..(s + 1) * m];
+                let d_op = &mut d_op[s * m..(s + 1) * m];
+                let x_attn = &lc.x_attn[s * m..(s + 1) * m];
+                let n2 = &lc.n2[s * m..(s + 1) * m];
+                let ngate = &lc.ngate[s * m..(s + 1) * m];
+                let nup = &lc.nup[s * m..(s + 1) * m];
+                let gt = &lc.gt[s * tf..(s + 1) * tf];
+                let up = &lc.up[s * tf..(s + 1) * tf];
+                let p = &lc.p[s * tf..(s + 1) * tf];
+                let nd = &lc.nd[s * tf..(s + 1) * tf];
+                let op = &lc.op[s * m..(s + 1) * m];
+                let no = &lc.no[s * m..(s + 1) * m];
+                // ---- FFN sublayer backward: d_resid splits over
+                // x_attn (residual, first) and the sublayer path.
+                // Positions ascending (verbatim) ----
+                for t in 0..t_len {
+                    let d_row = &d_resid_s[t * d..(t + 1) * d];
+                    // down BitLinear: adjoint through the forward's codes
+                    ternary_accumulate_transpose(
+                        d,
+                        f,
+                        d_row,
+                        &lc.q_down.codes,
+                        lc.q_down.scale,
+                        &mut d_nd,
+                    );
+                    ternary_weight_grad(
+                        d,
+                        f,
+                        d_row,
+                        &nd[t * f..(t + 1) * f],
+                        &mut d_w_scratch[..d * f],
+                    );
+                    add_into(&mut slab[s], off_w_down, &d_w_scratch[..d * f]);
+                    rmsnorm_backward_f32(
+                        &p[t * f..(t + 1) * f],
+                        gain_down,
+                        EPS,
+                        &d_nd,
+                        &mut d_p,
+                        &mut d_gain_scratch[..f],
+                    );
+                    add_into(&mut slab[s], off_gain_down, &d_gain_scratch[..f]);
+                    silu_glu_backward(
+                        &gt[t * f..(t + 1) * f],
+                        &up[t * f..(t + 1) * f],
+                        &d_p,
+                        &mut d_gt,
+                        &mut d_up,
+                    );
+                    // gate BitLinear
+                    ternary_accumulate_transpose(
+                        f,
+                        d,
+                        &d_gt,
+                        &lc.q_gate.codes,
+                        lc.q_gate.scale,
+                        &mut d_ngate,
+                    );
+                    ternary_weight_grad(
+                        f,
+                        d,
+                        &d_gt,
+                        &ngate[t * d..(t + 1) * d],
+                        &mut d_w_scratch[..f * d],
+                    );
+                    add_into(&mut slab[s], off_w_gate, &d_w_scratch[..f * d]);
+                    rmsnorm_backward_f32(
+                        &n2[t * d..(t + 1) * d],
+                        gain_gate,
+                        EPS,
+                        &d_ngate,
+                        &mut d_gate_x,
+                        &mut d_gain_scratch[..d],
+                    );
+                    add_into(&mut slab[s], off_gain_gate, &d_gain_scratch[..d]);
+                    // up BitLinear
+                    ternary_accumulate_transpose(
+                        f,
+                        d,
+                        &d_up,
+                        &lc.q_up.codes,
+                        lc.q_up.scale,
+                        &mut d_nup,
+                    );
+                    ternary_weight_grad(
+                        f,
+                        d,
+                        &d_up,
+                        &nup[t * d..(t + 1) * d],
+                        &mut d_w_scratch[..f * d],
+                    );
+                    add_into(&mut slab[s], off_w_up, &d_w_scratch[..f * d]);
+                    rmsnorm_backward_f32(
+                        &n2[t * d..(t + 1) * d],
+                        gain_up,
+                        EPS,
+                        &d_nup,
+                        &mut d_up_x,
+                        &mut d_gain_scratch[..d],
+                    );
+                    add_into(&mut slab[s], off_gain_up, &d_gain_scratch[..d]);
+                    // d_n2 = d_gate + d_up, gate contribution first — fixed
+                    for e in 0..d {
+                        d_n2[e] = d_gate_x[e] + d_up_x[e];
+                    }
+                    rmsnorm_backward_f32(
+                        &x_attn[t * d..(t + 1) * d],
+                        w_ffn_norm,
+                        EPS,
+                        &d_n2,
+                        &mut d_sub,
+                        &mut d_gain_scratch[..d],
+                    );
+                    add_into(&mut slab[s], off_ffn_norm, &d_gain_scratch[..d]);
+                    // residual accumulation: residual path + sublayer path
+                    for e in 0..d {
+                        d_x_attn[t * d + e] = d_x_attn[t * d + e] + d_sub[e];
+                    }
+                }
+
+                // ---- o_proj BitLinear backward, positions ascending
+                // (verbatim): the residual path of the mixer sublayer
+                // is d_x_attn itself; d_op per position ----
+                {
+                    let gain_o = self.params.view_at(li.mixer.gain_o);
+                    let off_w_o = self.params.entry(li.mixer.w_o).offset;
+                    let off_gain_o = self.params.entry(li.mixer.gain_o).offset;
+                    let off_b_o = self.params.entry(li.mixer.b_o).offset;
+                    for t in 0..t_len {
+                        let d_o_row = &d_x_attn[t * d..(t + 1) * d];
+                        ternary_accumulate_transpose(
+                            d,
+                            d,
+                            d_o_row,
+                            &lc.q_o.codes,
+                            lc.q_o.scale,
+                            &mut d_no,
+                        );
+                        ternary_weight_grad(
+                            d,
+                            d,
+                            d_o_row,
+                            &no[t * d..(t + 1) * d],
+                            &mut d_w_scratch[..d * d],
+                        );
+                        add_into(&mut slab[s], off_w_o, &d_w_scratch[..d * d]);
+                        for e in 0..d {
+                            slab[s][off_b_o + e] += d_o_row[e];
+                        }
+                        rmsnorm_backward_f32(
+                            &op[t * d..(t + 1) * d],
+                            gain_o,
+                            EPS,
+                            &d_no,
+                            &mut d_op[t * d..(t + 1) * d],
+                            &mut d_gain_scratch[..d],
+                        );
+                        add_into(&mut slab[s], off_gain_o, &d_gain_scratch[..d]);
+                    }
+                }
+            }
+
+            // ---- ONE batched mixer backward per layer (the M1b form;
+            // the launch reads the forward's device-resident a_*/h
+            // twins — the host `lc.h` flat is the fallback path's own
+            // input) ----
+            crate::tinymlm_gpu::backward_mixer_batched(
+                l, t_len, d, b, &lc.a_f, &lc.a_c, &lc.a_g, &lc.h, &d_op, &mut d_a_f, &mut d_a_c,
+                &mut d_a_g,
+            );
+
+            // ---- f/c/g BitLinears + attn_norm + residual assembly,
+            // per seq, positions ascending (the OFF-arm loop verbatim
+            // — the parameter accumulation order) ----
+            {
+                let gain_f = self.params.view_at(li.mixer.gain_f);
+                let gain_c = self.params.view_at(li.mixer.gain_c);
+                let gain_g = self.params.view_at(li.mixer.gain_g);
+                let w_attn_norm = self.params.view_at(li.attn_norm);
+                let off_w_f = self.params.entry(li.mixer.w_f).offset;
+                let off_gain_f = self.params.entry(li.mixer.gain_f).offset;
+                let off_b_f = self.params.entry(li.mixer.b_f).offset;
+                let off_w_c = self.params.entry(li.mixer.w_c).offset;
+                let off_gain_c = self.params.entry(li.mixer.gain_c).offset;
+                let off_b_c = self.params.entry(li.mixer.b_c).offset;
+                let off_w_g = self.params.entry(li.mixer.w_g).offset;
+                let off_gain_g = self.params.entry(li.mixer.gain_g).offset;
+                let off_b_g = self.params.entry(li.mixer.b_g).offset;
+                let off_attn_norm = self.params.entry(li.attn_norm).offset;
+                for s in 0..b {
+                    let d_x_attn = &mut d_x_attn[s * m..(s + 1) * m];
+                    let d_a_f = &d_a_f[s * m..(s + 1) * m];
+                    let d_a_c = &d_a_c[s * m..(s + 1) * m];
+                    let d_a_g = &d_a_g[s * m..(s + 1) * m];
+                    let n1 = &lc.n1[s * m..(s + 1) * m];
+                    let nf = &lc.nf[s * m..(s + 1) * m];
+                    let nc = &lc.nc[s * m..(s + 1) * m];
+                    let ng = &lc.ng[s * m..(s + 1) * m];
+                    let x_in = &lc.x_in[s * m..(s + 1) * m];
+                    for t in 0..t_len {
+                        let d_a_f_row = &d_a_f[t * d..(t + 1) * d];
+                        let d_a_c_row = &d_a_c[t * d..(t + 1) * d];
+                        let d_a_g_row = &d_a_g[t * d..(t + 1) * d];
+                        // f
+                        ternary_accumulate_transpose(
+                            d,
+                            d,
+                            d_a_f_row,
+                            &lc.q_f.codes,
+                            lc.q_f.scale,
+                            &mut d_nf,
+                        );
+                        ternary_weight_grad(
+                            d,
+                            d,
+                            d_a_f_row,
+                            &nf[t * d..(t + 1) * d],
+                            &mut d_w_scratch[..d * d],
+                        );
+                        add_into(&mut slab[s], off_w_f, &d_w_scratch[..d * d]);
+                        for e in 0..d {
+                            slab[s][off_b_f + e] += d_a_f_row[e];
+                        }
+                        rmsnorm_backward_f32(
+                            &n1[t * d..(t + 1) * d],
+                            gain_f,
+                            EPS,
+                            &d_nf,
+                            &mut d_f_x,
+                            &mut d_gain_scratch[..d],
+                        );
+                        add_into(&mut slab[s], off_gain_f, &d_gain_scratch[..d]);
+                        // c
+                        ternary_accumulate_transpose(
+                            d,
+                            d,
+                            d_a_c_row,
+                            &lc.q_c.codes,
+                            lc.q_c.scale,
+                            &mut d_nc,
+                        );
+                        ternary_weight_grad(
+                            d,
+                            d,
+                            d_a_c_row,
+                            &nc[t * d..(t + 1) * d],
+                            &mut d_w_scratch[..d * d],
+                        );
+                        add_into(&mut slab[s], off_w_c, &d_w_scratch[..d * d]);
+                        for e in 0..d {
+                            slab[s][off_b_c + e] += d_a_c_row[e];
+                        }
+                        rmsnorm_backward_f32(
+                            &n1[t * d..(t + 1) * d],
+                            gain_c,
+                            EPS,
+                            &d_nc,
+                            &mut d_c_x,
+                            &mut d_gain_scratch[..d],
+                        );
+                        add_into(&mut slab[s], off_gain_c, &d_gain_scratch[..d]);
+                        // g
+                        ternary_accumulate_transpose(
+                            d,
+                            d,
+                            d_a_g_row,
+                            &lc.q_g.codes,
+                            lc.q_g.scale,
+                            &mut d_ng,
+                        );
+                        ternary_weight_grad(
+                            d,
+                            d,
+                            d_a_g_row,
+                            &ng[t * d..(t + 1) * d],
+                            &mut d_w_scratch[..d * d],
+                        );
+                        add_into(&mut slab[s], off_w_g, &d_w_scratch[..d * d]);
+                        for e in 0..d {
+                            slab[s][off_b_g + e] += d_a_g_row[e];
+                        }
+                        rmsnorm_backward_f32(
+                            &n1[t * d..(t + 1) * d],
+                            gain_g,
+                            EPS,
+                            &d_ng,
+                            &mut d_g_x,
+                            &mut d_gain_scratch[..d],
+                        );
+                        add_into(&mut slab[s], off_gain_g, &d_gain_scratch[..d]);
+                        // d_n1 = (d_f + d_c) + d_g, f/c/g order — fixed
+                        for e in 0..d {
+                            d_n1[e] = (d_f_x[e] + d_c_x[e]) + d_g_x[e];
+                        }
+                        rmsnorm_backward_f32(
+                            &x_in[t * d..(t + 1) * d],
+                            w_attn_norm,
+                            EPS,
+                            &d_n1,
+                            &mut d_sub,
+                            &mut d_gain_scratch[..d],
+                        );
+                        add_into(&mut slab[s], off_attn_norm, &d_gain_scratch[..d]);
+                        // residual accumulation into the layer-input adjoint
+                        for e in 0..d {
+                            d_x_attn[t * d + e] = d_x_attn[t * d + e] + d_sub[e];
+                        }
+                    }
+                }
+            }
+            d_resid = d_x_attn;
+        }
+
+        // ---- embedding, per seq: the kernel ZEROES its table first,
+        // so the per-seq scratch + the slab write reproduce the OFF
+        // arm's per-seq `grads_s[emb]` exactly (the kernel's own
+        // zero-then-scatter fold) ----
+        {
+            let emb = self.params.entry(self.tok_emb);
+            let mut d_emb = vec![0.0f32; c.vocab * d];
+            for s in 0..b {
+                dashi_kernels::embedding::embedding_backward(
+                    &seqs_tokens[s],
+                    &d_resid[s * m..(s + 1) * m],
+                    c.vocab,
+                    d,
+                    &mut d_emb,
+                );
+                add_into(&mut slab[s], emb.offset, &d_emb);
+            }
+        }
+        // the cross-seq fold: the slabs' completed per-seq sums fold
+        // sequences ascending — the OFF arm caller's own loop,
+        // verbatim (`grad_acc += grads_s` per seq)
+        for s in 0..b {
+            for (acc, g) in grads.iter_mut().zip(&slab[s]) {
+                *acc += *g;
+            }
+        }
+        grads
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1398,6 +2328,67 @@ mod tests {
         assert_eq!(la.to_bits(), lb.to_bits());
         for (a, b) in ga.iter().zip(&gb) {
             assert_eq!(a.to_bits(), b.to_bits());
+        }
+    }
+
+    /// The M1b batched composition vs the production per-seq fold
+    /// (dashi #4, behind `cutile`): with the mixer GPU state
+    /// UNINITIALIZED the batched dispatchers take the per-seq
+    /// companion fallback, so this gates the LOOP INTERCHANGE itself
+    /// (the flat restructure, the per-layer phases, the seq-order
+    /// loss/grad folds) against the OFF arm's own composition —
+    /// bit-exact, at the test shape AND the science shape.
+    #[cfg(feature = "cutile")]
+    #[test]
+    fn batched_composition_bit_matches_per_seq_fold() {
+        for cfg in [mlm_config(), {
+            let mut c = mlm_config();
+            c.d_model = 128;
+            c.d_ff = 512;
+            c.max_seq = 8;
+            c
+        }] {
+            let model = TinyMLM::new(cfg);
+            let b = 8usize;
+            let seqs: Vec<Vec<u32>> = (0..b)
+                .map(|s| mlm_tokens(0xBA7C5 + s as u64, 4, model.config.vocab as u32))
+                .collect();
+            let d_loss = 1.0 / b as f32;
+            // the OFF arm's own per-seq fold, verbatim
+            let mut loss_ref = 0.0f32;
+            let mut grads_ref = vec![0.0f32; model.params.param_count()];
+            for tokens in &seqs {
+                let (loss, grads) = model.loss_and_backward(tokens, d_loss);
+                loss_ref += loss;
+                for (a, g) in grads_ref.iter_mut().zip(&grads) {
+                    *a += *g;
+                }
+            }
+            let (loss_b, grads_b) = model.batch_loss_and_backward(&seqs, d_loss);
+            assert_eq!(
+                loss_ref.to_bits(),
+                loss_b.to_bits(),
+                "batched loss sum diverged (d_model={})",
+                model.config.d_model
+            );
+            let mut mm = 0usize;
+            let mut first: Option<usize> = None;
+            for (i, (a, g)) in grads_ref.iter().zip(&grads_b).enumerate() {
+                if a.to_bits() != g.to_bits() {
+                    mm += 1;
+                    if first.is_none() {
+                        first = Some(i);
+                    }
+                }
+            }
+            assert_eq!(
+                mm,
+                0,
+                "batched grads diverged at {mm}/{} elements (first at {:?}, d_model={})",
+                grads_ref.len(),
+                first,
+                model.config.d_model
+            );
         }
     }
 }
