@@ -84,7 +84,6 @@ pub fn init(t_len: usize, d: usize, n_layers: usize) -> Result<(), String> {
         .primary_context()
         .map_err(|e| format!("primary ctx: {e}"))?;
     let stream = ctx.new_stream().map_err(|e| format!("stream: {e}"))?;
-    let stream = Arc::new(stream);
     let kern = CutileMlgru::from_stream(stream.clone());
     let n = t_len * d;
     if t_len == 0 || d == 0 || n_layers == 0 || d % W_LANE != 0 {
@@ -102,14 +101,15 @@ pub fn init(t_len: usize, d: usize, n_layers: usize) -> Result<(), String> {
     let mk_pin = |len: usize| -> Result<PinnedHostBuffer<f32>, String> {
         PinnedHostBuffer::<f32>::zeroed(&ctx, len).map_err(|e| format!("pinned: {e}"))
     };
-    let slots = (0..n_layers)
-        .map(|_| LayerSlots {
+    let mut slots = Vec::with_capacity(n_layers);
+    for _ in 0..n_layers {
+        slots.push(LayerSlots {
             a_f: mk_dev(&[n])?,
             a_c: mk_dev(&[n])?,
             a_g: mk_dev(&[n])?,
             h: mk_dev(&[n, 1])?,
-        })
-        .collect();
+        });
+    }
     let mut gpu = MlgruGpu {
         stream,
         kern,
@@ -187,7 +187,7 @@ pub fn init(t_len: usize, d: usize, n_layers: usize) -> Result<(), String> {
                     1,
                     W_LANE,
                 )
-                .map_err(|e| format!("warmup fwd: {e}"))?;
+                .map_err(|e| format!("warmup fwd: {e:?}"))?;
             gpu.kern
                 .backward_async_on(
                     &gpu.slots[0].a_f,
@@ -203,7 +203,7 @@ pub fn init(t_len: usize, d: usize, n_layers: usize) -> Result<(), String> {
                     1,
                     W_LANE,
                 )
-                .map_err(|e| format!("warmup bwd: {e}"))?;
+                .map_err(|e| format!("warmup bwd: {e:?}"))?;
         }
         gpu.stream
             .synchronize()
@@ -237,16 +237,12 @@ fn h2d(
 
 fn d2h(
     stream: &Arc<Stream>,
-    pin: &PinnedHostBuffer<f32>,
+    dst: *mut f32,
+    len: usize,
     dev: &Arc<Tensor<f32>>,
 ) -> Result<(), String> {
     unsafe {
-        cuda_core::memcpy_dtoh_async::<f32>(
-            pin.as_ptr(),
-            dev.device_pointer().cu_deviceptr(),
-            pin.len(),
-            stream,
-        )
+        cuda_core::memcpy_dtoh_async::<f32>(dst, dev.device_pointer().cu_deviceptr(), len, stream)
     }
     .map_err(|e| format!("d2h: {e}"))
 }
@@ -266,7 +262,7 @@ pub fn forward_mixer(
     h_out: &mut [f32],
     op_out: &mut [f32],
 ) {
-    let gpu = match GPU.get() {
+    let mut gpu = match GPU.get() {
         Some(g) => g.lock().expect("mlgru gpu state poisoned"),
         None => {
             mlgru_forward_bitexact(t_len, d, a_f, a_c, a_g, h_out, op_out);
@@ -293,7 +289,7 @@ pub fn forward_mixer(
             )
             .expect("mlgru mixer fwd launch");
     }
-    d2h(&stream, &gpu.pin_op, &gpu.op).expect("mlgru mixer d2h op");
+    d2h(&stream, gpu.pin_op.as_mut_ptr(), gpu.pin_op.len(), &gpu.op).expect("mlgru mixer d2h op");
     stream.synchronize().expect("mlgru mixer join");
     op_out.copy_from_slice(gpu.pin_op.as_slice());
 }
@@ -316,7 +312,7 @@ pub fn backward_mixer(
     d_a_c: &mut [f32],
     d_a_g: &mut [f32],
 ) {
-    let gpu = match GPU.get() {
+    let mut gpu = match GPU.get() {
         Some(g) => g.lock().expect("mlgru gpu state poisoned"),
         None => {
             mlgru_backward_bitexact(t_len, d, a_f, a_c, a_g, h, d_op, d_a_f, d_a_c, d_a_g);
@@ -341,9 +337,27 @@ pub fn backward_mixer(
             )
             .expect("mlgru mixer bwd launch");
     }
-    d2h(&stream, &gpu.pin_d_a_f, &gpu.d_a_f).expect("mlgru mixer d2h d_a_f");
-    d2h(&stream, &gpu.pin_d_a_c, &gpu.d_a_c).expect("mlgru mixer d2h d_a_c");
-    d2h(&stream, &gpu.pin_d_a_g, &gpu.d_a_g).expect("mlgru mixer d2h d_a_g");
+    d2h(
+        &stream,
+        gpu.pin_d_a_f.as_mut_ptr(),
+        gpu.pin_d_a_f.len(),
+        &gpu.d_a_f,
+    )
+    .expect("mlgru mixer d2h d_a_f");
+    d2h(
+        &stream,
+        gpu.pin_d_a_c.as_mut_ptr(),
+        gpu.pin_d_a_c.len(),
+        &gpu.d_a_c,
+    )
+    .expect("mlgru mixer d2h d_a_c");
+    d2h(
+        &stream,
+        gpu.pin_d_a_g.as_mut_ptr(),
+        gpu.pin_d_a_g.len(),
+        &gpu.d_a_g,
+    )
+    .expect("mlgru mixer d2h d_a_g");
     stream.synchronize().expect("mlgru mixer join");
     d_a_f.copy_from_slice(gpu.pin_d_a_f.as_slice());
     d_a_c.copy_from_slice(gpu.pin_d_a_c.as_slice());
