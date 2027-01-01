@@ -395,8 +395,8 @@ pub mod kernels {
         // t−1 clamped at 0 (the dummy h[0] read at t == 0 is discarded by
         // the select below) — computed on a [1] tile + tile_to_scalar,
         // the flash-attn kv_len pattern (no scalar if-expressions)
-        let one_i: Tile<i32, { [1] }> = broadcast_scalar(1, shape![1]);
-        let zero_i: Tile<i32, { [1] }> = broadcast_scalar(0, shape![1]);
+        let one_i: Tile<i32, { [1] }> = broadcast_scalar(1_i32, shape![1]);
+        let zero_i: Tile<i32, { [1] }> = broadcast_scalar(0_i32, shape![1]);
         // d_h_T's carry starts at 0 (no future past the sequence)
         let mut carry: Tile<f32, { [W] }> = constant(0.0_f32, shape![W]);
         let mut t: i32 = t_len - 1;
@@ -414,7 +414,7 @@ pub mod kernels {
             let hp_raw: Tile<f32, { [W] }> = part_h.load([prev]);
             let is_first: Tile<bool, { [W] }> = eq_tile(
                 broadcast_scalar(t, shape![W]),
-                broadcast_scalar(0, shape![W]),
+                broadcast_scalar(0_i32, shape![W]),
             );
             let hp = select(is_first, zero, hp_raw);
             let sh = sigmoid_tile_w(ht);
