@@ -1,0 +1,15 @@
+
+NOTICE: Existing SQLite export found: /tmp/m1a-nsys.sqlite
+        It is assumed file was previously exported from: /tmp/m1a-nsys.nsys-rep
+        Consider using --force-export=true if needed.
+
+Processing [/tmp/m1a-nsys.sqlite] with [/opt/nvidia/nsight-systems/2026.5.2/target-linux-sbsa-armv8/reports/cuda_gpu_kern_sum.py]... 
+
+ ** CUDA GPU Kernel Summary (cuda_gpu_kern_sum):
+
+ Time (%)  Total Time (ns)  Instances  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)            Name           
+ --------  ---------------  ---------  --------  --------  --------  --------  -----------  -------------------------
+     96.9       63,098,150     20,513   3,076.0   3,072.0     2,912    30,752        217.2  mlgru_forward_wide_entry 
+      3.1        1,996,090        513   3,891.0   3,872.0     3,840     6,784        135.9  mlgru_backward_wide_entry
+      0.0            9,568         13     736.0     640.0       608     1,888        346.9  full_entry               
+

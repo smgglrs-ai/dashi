@@ -1,0 +1,6 @@
+det-gate: host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: rustc 1.101.0 (4fe83d837 2026-12-22)
+det-gate: gpu-offload arm (dashi #4 rung 3): ON vs OFF bit-identity gate
+
+thread 'main' (51549) panicked at dashi-exp/src/grokking.rs:1306:10:
+mlgru mixer gpu init: "warmup fwd: Transport(\"error: Launch grid required.\")"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
