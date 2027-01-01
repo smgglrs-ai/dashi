@@ -56,8 +56,25 @@ fn main() {
     }
 
     let mut off = GpuOffload::new(&model, seqs).expect("offload init");
-    // one warmup batch_step pays the cutile JIT before the timed loop
+    // TWO warmup batch_steps pay the one-time costs before the timed
+    // loop: the first pays the cutile JIT (eager), the second pays the
+    // graph-capture sweep (step 2 = the one-time record+instantiate of
+    // every window graph; every later step is a pure replay) — printed
+    // separately so the timed loop measures the steady-state step rate
+    // (the graph-class round: comparable to the pre-graph bench).
+    let t_eager = std::time::Instant::now();
     let _ = off.batch_step(&model, &batch, d_loss);
+    let eager_ms = t_eager.elapsed().as_secs_f64() * 1e3;
+    let t_cap = std::time::Instant::now();
+    let _ = off.batch_step(&model, &batch, d_loss);
+    let capture_ms = t_cap.elapsed().as_secs_f64() * 1e3;
+    assert!(
+        off.capture_active(),
+        "graph capture did not engage — the bench would measure the eager path"
+    );
+    println!(
+        "offload-bench: warmup1 (eager+JIT) {eager_ms:.1} ms, warmup2 (capture sweep) {capture_ms:.1} ms (one-time)"
+    );
     let t0 = std::time::Instant::now();
     for _ in 0..steps {
         let _ = off.batch_step(&model, &batch, d_loss);

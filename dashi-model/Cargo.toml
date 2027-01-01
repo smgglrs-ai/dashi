@@ -11,7 +11,10 @@ description = "The first end-to-end model: flat ParamStore + tiny decoder-only L
 # class through dashi-kernels' cutile JIT path. Default-off — the
 # flip-on decision is the owner's (runbook gate 5); the default battery
 # never builds GPU code and needs no cuda-oxide checkout.
-cutile = ["dashi-kernels/cutile", "dep:cutile", "dep:cuda-core"]
+# cuda-async joins the seam for the graph class (dashi #4 lever 1): the
+# fork's CudaGraph::scope capture/replay of the step's capture-safe
+# launch runs (the ~1 ms enqueue-path pool).
+cutile = ["dashi-kernels/cutile", "dep:cutile", "dep:cuda-core", "dep:cuda-async"]
 
 [dependencies]
 dashi-kernel-api.workspace = true
@@ -24,6 +27,7 @@ dashi-train.workspace = true
 # kernel's provenance).
 cutile = { path = "../../../NVLabs/cuda-oxide/cutile-rs/cutile", optional = true }
 cuda-core = { path = "../../../NVLabs/cuda-oxide/cuda-core", optional = true }
+cuda-async = { path = "../../../NVLabs/cuda-oxide/cuda-async", optional = true }
 
 [lints.rust]
 # cfg(kani) gates the staged harnesses (inert under cargo build/test);

@@ -548,6 +548,7 @@ dependencies = [
 name = "dashi-model"
 version = "0.1.0"
 dependencies = [
+ "cuda-async",
  "cuda-core",
  "cutile",
  "dashi-data",

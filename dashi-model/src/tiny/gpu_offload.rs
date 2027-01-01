@@ -31,6 +31,25 @@
 //! scheduling-only, the dependency analysis on #4 is the safety
 //! contract.
 //!
+//! THE GRAPH/CAPTURE CLASS (the re-ranked lever 1): the step's
+//! capture-safe launch runs — every launch whose baked state is
+//! step-invariant (pointers into struct-owned buffers, construction
+//! dims, and runtime scalars that are pure functions of construction
+//! constants; per-step data flows only through memory) — are captured
+//! ONCE into per-window CUDA graphs (step 2, after a step-1 eager
+//! warm-up that pays the cutile JIT) and replayed per step; the ~1 ms
+//! enqueue-path pool (~99 launches × ~10.5 μs of host issue time that
+//! `async_on` does not remove) is the target. The 28 scale-scalar
+//! launches (14 forward accumulates + 14 backward transposes — the
+//! per-step absmean scale arrives as a LAUNCH ARG through the
+//! device→host→arg round trip) are CAPTURE-UNSAFE and stay eager: a
+//! captured arg would replay the capture-step's scale. The design note
+//! on #4 owns the full census. The replay contract is the async
+//! sweep's contract verbatim — struct-owned buffers, single-threaded
+//! issuer, FIFO within each stream, the SAME 21 joins; capture failure
+//! falls back to the eager path permanently (fail-closed, never
+//! retried per step).
+//!
 //! # The bit-identity argument
 //!
 //! **Forward**: every stage of [`crate::tiny::TinyModel`]'s forward is
@@ -75,6 +94,7 @@
 
 use std::sync::Arc;
 
+use cuda_async::cuda_graph::CudaGraph;
 use cuda_core::{Device, PinnedHostBuffer};
 use cutile::api;
 use cutile::prelude::DeviceOp;
@@ -121,6 +141,21 @@ pub struct GpuOffload {
     rung4: CutileRung4,
     seqs: usize,
     tokens: usize,
+    /// the shape constants the captured windows bake (construction-
+    /// invariant; asserted against the model at every step)
+    d: usize,
+    f: usize,
+    v: usize,
+    heads: usize,
+    hd: usize,
+    /// the captured per-window graphs (the graph class): None until the
+    /// step-2 capture sweep; None FOREVER on a capture failure (the
+    /// eager fallback IS the pre-graph path, bit-identical)
+    graphs: Option<Box<OffloadGraphs>>,
+    /// steps taken through this handle — the capture sweep runs once,
+    /// between step 1 (the eager warm-up that pays the cutile JIT) and
+    /// step 2 (the first replay step)
+    steps: usize,
     /// per layer, manifest-ordered [wq, wk, wv, wo, w_gate, w_up, w_down]
     proj: Vec<Vec<ProjSlot>>,
     /// per-layer gain offsets into `gains_dev` — [attn_norm, ffn_norm,
@@ -218,6 +253,59 @@ pub struct GpuOffload {
     dqx_pin: PinnedHostBuffer<f32>,
 }
 
+/// Raw pointers into the handle's own pinned staging buffers, extracted
+/// once per step: the captured windows' D2H destinations and H2D
+/// sources are the same pinned allocations for the handle's life (the
+/// capture closures run under `&self`, which cannot produce the `&mut`
+/// the pin helpers take). The pointers are used only under the step's
+/// single-issuer + join discipline — host fills between joins, the GPU
+/// writing only between a window's enqueue and its join — the async
+/// sweep's contract, unchanged by capture.
+struct PinPtrs {
+    latents: *const f32,
+    scales: *mut f32,
+    x: *const f32,
+    qkv: *mut f32,
+    w_lm: *const f32,
+    lm_dw: *mut f32,
+    logits: *mut f32,
+    ce_target: *const f32,
+    ce_delta: *const f32,
+    ce_loss: *mut f32,
+    dx: *mut f32,
+    dw: *mut f32,
+    dn: *const f32,
+    dgx_ux: *mut f32,
+    dqx: *mut f32,
+}
+
+/// The captured graphs (the graph class, RESTRUCTURED on the measured
+/// platform constants — the nsys decomposition of the v1 window set:
+/// cuGraphLaunch costs 14.07 μs host ≈ 2× a cuLaunchKernel (6.7 μs)
+/// PLUS a ~30 μs GPU-side cost per graph execution, so a window's
+/// capture pays only where its eager enqueue pool is large): the ONE
+/// phase-0 mega-graph (all 14 ternarize chains forked through
+/// event-edge capture — 58 enqueues → 1 cuGraphLaunch) and the head
+/// backward window (8 ops, the measured borderline). Every other
+/// window stays eager `async_on` — its per-window economics are
+/// negative on this platform. Replayed via `graph.launch().async_on`;
+/// the 21 context-sync joins are unchanged.
+struct OffloadGraphs {
+    /// the one per-run baked scalar (CE backward's `d_ce` = 1/B/positions
+    /// — a pure function of construction constants); asserted at every
+    /// replay, a divergence is a panic, never silent wrong numerics
+    d_ce: f32,
+    /// the phase-0 fork/join graph, captured on the main stream with
+    /// the 14 chains attached through event-record/wait nodes (the
+    /// standard cross-stream capture pattern — the fork's event API);
+    /// the events stay alive for the handle's life
+    phase0: CudaGraph<()>,
+    fork_ev: cuda_core::Event,
+    join_evs: Vec<cuda_core::Event>,
+    /// the head-backward window (the borderline arm, measured)
+    hb: CudaGraph<()>,
+}
+
 impl GpuOffload {
     /// Build the offload for `model`'s shape at a batch of `seqs`
     /// sequences. Fails closed (Err) on a non-ternary model, shapes the
@@ -245,6 +333,7 @@ impl GpuOffload {
         }
         let tokens = seqs * SEQ;
         let hd = c.d_model / c.n_heads;
+        let heads = c.n_heads;
         // the attention kernel launches [hd]-wide tiles — the same DSL
         // power-of-two constraint
         if c.d_model % c.n_heads != 0 || !hd.is_power_of_two() {
@@ -341,6 +430,13 @@ impl GpuOffload {
             rung4,
             seqs,
             tokens,
+            d,
+            f,
+            v,
+            heads,
+            hd,
+            graphs: None,
+            steps: 0,
             proj,
             gain_off,
             final_gain_off,
@@ -493,6 +589,512 @@ impl GpuOffload {
         .expect("offload rmsnorm bwd");
     }
 
+    /// The pinned-pointer table for the window bodies (the graph class):
+    /// one extraction per step, used by the eager window calls and the
+    /// capture closures alike.
+    fn pin_ptrs(&mut self) -> PinPtrs {
+        let latents = self.latents_pin.as_ptr();
+        let scales = self.scales_pin.as_mut_ptr();
+        let x = self.x_pin.as_ptr();
+        let qkv = self.qkv_pin.as_mut_ptr();
+        let w_lm = self.w_lm_pin.as_ptr();
+        let lm_dw = self.lm_dw_pin.as_mut_ptr();
+        let logits = self.logits_pin.as_mut_ptr();
+        let ce_target = self.ce_target_pin.as_ptr();
+        let ce_delta = self.ce_delta_pin.as_ptr();
+        let ce_loss = self.ce_loss_pin.as_mut_ptr();
+        let dx = self.dx_pin.as_mut_ptr();
+        let dw = self.dw_pin.as_mut_ptr();
+        let dn = self.dn_pin.as_ptr();
+        let dgx_ux = self.dgx_ux_pin.as_mut_ptr();
+        let dqx = self.dqx_pin.as_mut_ptr();
+        PinPtrs {
+            latents,
+            scales,
+            x,
+            qkv,
+            w_lm,
+            lm_dw,
+            logits,
+            ce_target,
+            ce_delta,
+            ce_loss,
+            dx,
+            dw,
+            dn,
+            dgx_ux,
+            dqx,
+        }
+    }
+
+    /// The capture-safe window bodies — each is the EXACT op sequence of
+    /// the step at that point (the L-B sweep's FIFO order, unchanged),
+    /// factored so the capture closures and the eager fallback issue the
+    /// SAME code. Runtime scalars: construction constants only (the
+    /// census on #4); per-step data flows through memory — the pinned
+    /// buffers (`pins`) or the device-resident tensors.
+
+    /// One phase-0 chain: H2D latent slice → ternarize (P1+P2) → D2H
+    /// scale slot, on the chain's OWN side stream (the absmean overlap).
+    fn win_chain(&self, s: usize, pins: &PinPtrs) {
+        let (l, j) = (s / 7, s % 7);
+        let p = &self.proj[l][j];
+        let len = p.n * p.k;
+        let stream = self.terns[s].stream();
+        let scale_view = slot_view_f32(&self.scales_dev, s, 1);
+        let codes_view = slot_view_i8(&self.codes_dev, p.lat_off, len);
+        let lat_view = Arc::new(slot_view_f32(&self.latents_dev, p.lat_off, len));
+        // SAFETY: the graph-class replay contract = the async sweep's
+        // contract (struct-owned buffers, FIFO, the step's joins).
+        unsafe {
+            cuda_core::memcpy_htod_async::<f32>(
+                lat_view.device_pointer().cu_deviceptr(),
+                pins.latents.wrapping_add(p.lat_off),
+                len,
+                stream,
+            )
+        }
+        .expect("offload H2D latent slice");
+        // SAFETY: same contract.
+        unsafe {
+            self.terns[s].ternarize_wide_async_on(
+                stream,
+                &scale_view,
+                &codes_view,
+                &lat_view,
+                len,
+                W,
+            )
+        }
+        .expect("offload ternarize");
+        // SAFETY: same contract.
+        unsafe {
+            cuda_core::memcpy_dtoh_async::<f32>(
+                pins.scales.wrapping_add(s),
+                scale_view.device_pointer().cu_deviceptr(),
+                1,
+                stream,
+            )
+        }
+        .expect("offload D2H scale slot");
+    }
+
+    /// Forward, per layer: H2D x_in + the attn_norm rmsnorm.
+    fn win_fa(&self, l: usize, pins: &PinPtrs) {
+        h2d_ptr(
+            &self.stream,
+            &self.x_in_dev[l],
+            pins.x,
+            self.tokens * self.d,
+        );
+        self.rms_fwd(
+            &self.normed1_dev[l],
+            &self.x_in_dev[l],
+            self.gain_off[l][0],
+            self.tokens,
+            self.d,
+        );
+    }
+
+    /// Forward, per layer: batched attention + the qkv readback (no
+    /// join — it rides the wo_out join) + the attn_sub rmsnorm.
+    fn win_fb(&self, l: usize, pins: &PinPtrs) {
+        let (tokens, d) = (self.tokens, self.d);
+        // SAFETY: the graph-class replay contract = the async sweep's.
+        unsafe {
+            self.rung4.attention_forward_batched_async_on(
+                &self.attn_raw_dev[l],
+                &Arc::new(slot_view_f32(&self.qkv_dev, 0, tokens * d)),
+                &Arc::new(slot_view_f32(&self.qkv_dev, tokens * d, tokens * d)),
+                &Arc::new(slot_view_f32(&self.qkv_dev, 2 * tokens * d, tokens * d)),
+                self.seqs,
+                SEQ,
+                self.heads,
+                self.hd,
+                d,
+            )
+        }
+        .expect("offload attention fwd");
+        d2h_ptr(&self.stream, pins.qkv, &self.qkv_dev, 3 * tokens * d);
+        self.rms_fwd(
+            &self.n_o_dev[l],
+            &self.attn_raw_dev[l],
+            self.gain_off[l][2],
+            tokens,
+            d,
+        );
+    }
+
+    /// Forward, per layer: H2D x_attn + the ffn_norm rmsnorm.
+    fn win_fc(&self, l: usize, pins: &PinPtrs) {
+        h2d_ptr(
+            &self.stream,
+            &self.x_attn_dev[l],
+            pins.x,
+            self.tokens * self.d,
+        );
+        self.rms_fwd(
+            &self.normed2_dev[l],
+            &self.x_attn_dev[l],
+            self.gain_off[l][1],
+            self.tokens,
+            self.d,
+        );
+    }
+
+    /// Forward, per layer: the silu-glu forward + the ffn_sub rmsnorm.
+    fn win_fd(&self, l: usize) {
+        // SAFETY: the graph-class replay contract = the async sweep's.
+        unsafe {
+            self.rung4.silu_glu_forward_wide_async_on(
+                &self.h_dev[l],
+                &self.gu_dev[l],
+                self.tokens * self.f,
+                W,
+            )
+        }
+        .expect("offload silu-glu fwd");
+        self.rms_fwd(
+            &self.n_d_dev[l],
+            &self.h_dev[l],
+            self.gain_off[l][3],
+            self.tokens,
+            self.f,
+        );
+    }
+
+    /// Head forward: H2D x_final + final rmsnorm + H2D w_lm + lm_head
+    /// GEMV + the logits D2H (the join's read).
+    fn win_hf(&self, pins: &PinPtrs) {
+        h2d_ptr(
+            &self.stream,
+            &self.x_final_dev,
+            pins.x,
+            self.tokens * self.d,
+        );
+        self.rms_fwd(
+            &self.normed_f_dev,
+            &self.x_final_dev,
+            self.final_gain_off,
+            self.tokens,
+            self.d,
+        );
+        h2d_ptr(&self.stream, &self.w_lm_dev, pins.w_lm, self.v * self.d);
+        // SAFETY: the graph-class replay contract = the async sweep's.
+        unsafe {
+            self.rung4.lm_head_forward_wide_async_on(
+                &self.logits_dev,
+                &self.normed_f_dev,
+                &self.w_lm_dev,
+                self.tokens,
+                self.v,
+                self.d,
+                W,
+            )
+        }
+        .expect("offload lm fwd");
+        d2h_ptr(
+            &self.stream,
+            pins.logits,
+            &self.logits_dev,
+            self.tokens * self.v,
+        );
+    }
+
+    /// CE forward: H2D the host-staged target rows + the bitexact CE +
+    /// the per-row loss D2H.
+    fn win_cf(&self, pins: &PinPtrs) {
+        h2d_ptr(
+            &self.stream,
+            &self.ce_target_dev,
+            pins.ce_target,
+            self.tokens,
+        );
+        // SAFETY: the graph-class replay contract = the async sweep's.
+        unsafe {
+            self.rung4.softmax_ce_forward_bitexact_async_on(
+                &self.ce_loss_dev,
+                &self.logits_dev,
+                &self.ce_target_dev,
+                self.tokens,
+                self.v,
+            )
+        }
+        .expect("offload ce fwd");
+        d2h_ptr(&self.stream, pins.ce_loss, &self.ce_loss_dev, self.tokens);
+    }
+
+    /// Head backward: H2D the one-hot delta + CE bwd (the one baked
+    /// per-run scalar `d_ce`, asserted per step by the caller) + lm_head
+    /// dx/dw + the final-norm rmsnorm backward + the three D2H reads the
+    /// head gains loops consume.
+    fn win_hb(&self, d_ce: f32, pins: &PinPtrs) {
+        h2d_ptr(
+            &self.stream,
+            &self.ce_delta_dev,
+            pins.ce_delta,
+            self.tokens * self.v,
+        );
+        // SAFETY: the graph-class replay contract = the async sweep's.
+        unsafe {
+            self.rung4.softmax_ce_backward_bitexact_async_on(
+                &self.d_logits_dev,
+                &self.logits_dev,
+                &self.ce_delta_dev,
+                d_ce,
+                self.tokens,
+                self.v,
+            )
+        }
+        .expect("offload ce bwd");
+        // SAFETY: same contract.
+        unsafe {
+            self.rung4.lm_head_dx_wide_async_on(
+                &self.dn_dev,
+                &self.w_lm_dev,
+                &self.d_logits_dev,
+                self.tokens,
+                self.v,
+                self.d,
+                W,
+            )
+        }
+        .expect("offload lm dx");
+        // SAFETY: same contract.
+        unsafe {
+            self.rung4.lm_head_dw_segmented_wide_async_on(
+                &self.lm_dw_dev,
+                &self.d_logits_dev,
+                &self.normed_f_dev,
+                self.tokens,
+                self.v,
+                self.d,
+                SEQ,
+                W,
+            )
+        }
+        .expect("offload lm dw");
+        self.rms_bwd(
+            &self.x_final_dev,
+            self.final_gain_off,
+            &self.dn_dev,
+            self.tokens,
+            self.d,
+        );
+        d2h_ptr(&self.stream, pins.dx, &self.dx_dev, self.tokens * self.d);
+        d2h_ptr(&self.stream, pins.dw, &self.dw_dev, self.tokens * self.d);
+        d2h_ptr(&self.stream, pins.lm_dw, &self.lm_dw_dev, self.v * self.d);
+    }
+
+    /// Backward, per layer: the down STE + ffn_sub rmsnorm backward +
+    /// the dw D2H + the silu-glu backward (one join covers the fsub
+    /// loop and the dgx readback — the L-B hoist, unchanged).
+    fn win_ba(&self, l: usize, pins: &PinPtrs) {
+        let p_down = &self.proj[l][6];
+        // SAFETY: the graph-class replay contract = the async sweep's.
+        unsafe {
+            self.tern.ste_grad_segmented_wide_async_on(
+                &slot_view_f32(&self.dl_dev, p_down.lat_off, p_down.n * p_down.k),
+                &self.d_resid_dev,
+                &self.n_d_dev[l],
+                self.tokens,
+                p_down.n,
+                p_down.k,
+                SEQ,
+                W,
+            )
+        }
+        .expect("offload down ste");
+        self.rms_bwd(
+            &self.h_dev[l],
+            self.gain_off[l][3],
+            &self.d_nd_dev,
+            self.tokens,
+            self.f,
+        );
+        d2h_ptr(&self.stream, pins.dw, &self.dw_dev, self.tokens * self.f);
+        // SAFETY: same contract.
+        unsafe {
+            self.rung4.silu_glu_backward_wide_async_on(
+                &self.dgu_dev,
+                &self.gu_dev[l],
+                &self.dx_dev,
+                self.tokens * self.f,
+                W,
+            )
+        }
+        .expect("offload silu-glu bwd");
+    }
+
+    /// Backward, per layer: the up STE + the dgx_ux readback.
+    fn win_bb(&self, l: usize, pins: &PinPtrs) {
+        let (tokens, d, f) = (self.tokens, self.d, self.f);
+        let p_up = &self.proj[l][5];
+        // SAFETY: the graph-class replay contract = the async sweep's.
+        unsafe {
+            self.tern.ste_grad_segmented_wide_async_on(
+                &slot_view_f32(&self.dl_dev, p_up.lat_off, p_up.n * p_up.k),
+                &Arc::new(slot_view_f32(&self.dgu_dev, tokens * f, tokens * f)),
+                &self.normed2_dev[l],
+                tokens,
+                p_up.n,
+                p_up.k,
+                SEQ,
+                W,
+            )
+        }
+        .expect("offload gate/up ste");
+        d2h_ptr(&self.stream, pins.dgx_ux, &self.dgx_ux_dev, 2 * tokens * d);
+    }
+
+    /// Backward, per layer: H2D the staged d_normed2 + the ffn_norm
+    /// rmsnorm backward + the dx/dw pair readback (one join).
+    fn win_bc(&self, l: usize, pins: &PinPtrs) {
+        h2d_ptr(&self.stream, &self.dn_dev, pins.dn, self.tokens * self.d);
+        self.rms_bwd(
+            &self.x_attn_dev[l],
+            self.gain_off[l][1],
+            &self.dn_dev,
+            self.tokens,
+            self.d,
+        );
+        d2h_ptr(&self.stream, pins.dx, &self.dx_dev, self.tokens * self.d);
+        d2h_ptr(&self.stream, pins.dw, &self.dw_dev, self.tokens * self.d);
+    }
+
+    /// Backward, per layer: the wo STE + the attn_sub rmsnorm backward
+    /// (the hoisted ffn_norm gains loop runs on the host while this
+    /// replays — the overlap, unchanged).
+    fn win_bd(&self, l: usize) {
+        let p_wo = &self.proj[l][3];
+        // SAFETY: the graph-class replay contract = the async sweep's.
+        unsafe {
+            self.tern.ste_grad_segmented_wide_async_on(
+                &slot_view_f32(&self.dl_dev, p_wo.lat_off, p_wo.n * p_wo.k),
+                &self.d_xattn_dev,
+                &self.n_o_dev[l],
+                self.tokens,
+                p_wo.n,
+                p_wo.k,
+                SEQ,
+                W,
+            )
+        }
+        .expect("offload wo ste");
+        self.rms_bwd(
+            &self.attn_raw_dev[l],
+            self.gain_off[l][2],
+            &self.d_no_dev,
+            self.tokens,
+            self.d,
+        );
+    }
+
+    /// Backward, per layer: the v STE + the dqx readback (the q/k STEs
+    /// stay eager — single-op runs between the capture-unsafe
+    /// transposes).
+    fn win_be(&self, l: usize, pins: &PinPtrs) {
+        let (tokens, d) = (self.tokens, self.d);
+        let p_v = &self.proj[l][2];
+        // SAFETY: the graph-class replay contract = the async sweep's.
+        unsafe {
+            self.tern.ste_grad_segmented_wide_async_on(
+                &slot_view_f32(&self.dl_dev, p_v.lat_off, p_v.n * p_v.k),
+                &Arc::new(slot_view_f32(&self.dqv_dev, 2 * tokens * d, tokens * d)),
+                &self.normed1_dev[l],
+                tokens,
+                p_v.n,
+                p_v.k,
+                SEQ,
+                W,
+            )
+        }
+        .expect("offload qkv ste");
+        d2h_ptr(&self.stream, pins.dqx, &self.dqx_dev, 3 * tokens * d);
+    }
+
+    /// Backward, per layer: H2D the staged d_normed1 + the attn_norm
+    /// rmsnorm backward + the dx/dw pair readback (one join).
+    fn win_bf(&self, l: usize, pins: &PinPtrs) {
+        h2d_ptr(&self.stream, &self.dn_dev, pins.dn, self.tokens * self.d);
+        self.rms_bwd(
+            &self.x_in_dev[l],
+            self.gain_off[l][0],
+            &self.dn_dev,
+            self.tokens,
+            self.d,
+        );
+        d2h_ptr(&self.stream, pins.dx, &self.dx_dev, self.tokens * self.d);
+        d2h_ptr(&self.stream, pins.dw, &self.dw_dev, self.tokens * self.d);
+    }
+
+    /// Replay a captured window graph: async on its own stream, no
+    /// per-graph sync — the step's joins (the 21 context syncs) are
+    /// unchanged and own every completion.
+    fn replay(graph: &CudaGraph<()>, stream: &Arc<cuda_core::Stream>) {
+        // SAFETY: the graph-class contract — struct-owned buffers (the
+        // baked pointers never dangle), single-threaded issuer, FIFO
+        // within the stream, the 21 joins; the caller asserted the
+        // baked scalars' invariants (dashi #4, the design note).
+        unsafe { graph.launch().async_on(stream) }.expect("offload graph replay");
+    }
+
+    /// The one-time capture sweep (step 2's start, after the step-1
+    /// eager warm-up): record the measured-winner graphs — the phase-0
+    /// mega-graph and the hb window — sequentially, with nothing else
+    /// in flight (the step-1 tail drained). Any failure returns None —
+    /// the eager fallback, permanently (fail-closed; the eager path IS
+    /// the pre-graph step, bit-identical).
+    fn capture_graphs(&mut self, d_ce: f32) -> Option<Box<OffloadGraphs>> {
+        let pins = self.pin_ptrs();
+        let this = &*self;
+        let ctx = this.stream.context();
+        let fork_ev = ctx.new_event().ok()?;
+        let join_evs: Vec<cuda_core::Event> = (0..this.terns.len())
+            .map(|_| ctx.new_event().ok())
+            .collect::<Option<Vec<_>>>()?;
+        let n_chains = this.terns.len();
+        // the phase-0 fork/join: the fork event on the main stream, each
+        // chain waits it then records its own join event, the main
+        // stream waits every join — the standard cross-stream capture
+        // pattern; at replay ONE cuGraphLaunch executes the whole
+        // overlapped fan (the chains stay concurrent — the only edges
+        // are fork→chain→join)
+        let phase0 = CudaGraph::scope(&this.stream, |_| {
+            fork_ev.record(&this.stream)?;
+            for s in 0..n_chains {
+                let stream = this.terns[s].stream();
+                stream.wait(&fork_ev)?;
+                this.win_chain(s, &pins);
+                join_evs[s].record(stream)?;
+            }
+            for ev in &join_evs {
+                this.stream.wait(ev)?;
+            }
+            Ok(())
+        })
+        .ok()?;
+        let hb = CudaGraph::scope(&this.stream, |_| {
+            this.win_hb(d_ce, &pins);
+            Ok(())
+        })
+        .ok()?;
+        Some(Box::new(OffloadGraphs {
+            d_ce,
+            phase0,
+            fork_ev,
+            join_evs,
+            hb,
+        }))
+    }
+
+    /// The graph-class state for the battery's anti-vacuity arm: true
+    /// iff the capture sweep succeeded and the replay path is live (a
+    /// gate that never engaged must fail the battery, not pass it).
+    pub fn capture_active(&self) -> bool {
+        self.graphs.is_some()
+    }
+
     /// The batched step: `seqs_tokens` holds `self.seqs` sequences of
     /// `SEQ` tokens each (the grokking harness's draw order). One
     /// forward + backward per the production op sequence, the ternary
@@ -519,6 +1121,35 @@ impl GpuOffload {
         let v = c.vocab;
         let positions = seq - 1;
         let n_params = model.params.param_count();
+        assert_eq!(
+            (d, f, v, heads),
+            (self.d, self.f, self.v, self.heads),
+            "model shape changed after construction"
+        );
+        let d_ce = d_loss / positions as f32;
+
+        // the graph class (dashi #4 lever 1): step 1 runs eager (the
+        // warm-up that pays the cutile JIT); at step 2's start the
+        // capture sweep records every capture-safe window ONCE; steps
+        // 2+ replay. A capture failure degrades to the eager path
+        // permanently — fail-closed, never retried per step.
+        if self.graphs.is_none() && self.steps == 1 {
+            match self.capture_graphs(d_ce) {
+                Some(g) => self.graphs = Some(g),
+                None => eprintln!(
+                    "dashi gpu-offload: graph capture FAILED — eager fallback for the run (recorded, not retried)"
+                ),
+            }
+        }
+        if let Some(g) = self.graphs.as_ref() {
+            assert_eq!(
+                d_ce.to_bits(),
+                g.d_ce.to_bits(),
+                "d_ce changed after capture — the baked CE scalar diverged"
+            );
+        }
+        let pins = self.pin_ptrs();
+        self.steps += 1;
 
         let mut tokens_flat: Vec<u32> = Vec::with_capacity(tokens);
         for s in seqs_tokens {
@@ -546,43 +1177,14 @@ impl GpuOffload {
                     .copy_from_slice(latent);
             }
         }
-        for (l, ps) in self.proj.iter().enumerate() {
-            for (j, p) in ps.iter().enumerate() {
-                let len = p.n * p.k;
-                let s = l * 7 + j;
-                let stream = self.terns[s].stream();
-                let scale_view = slot_view_f32(&self.scales_dev, s, 1);
-                let codes_view = slot_view_i8(&self.codes_dev, p.lat_off, len);
-                let lat_view = Arc::new(slot_view_f32(&self.latents_dev, p.lat_off, len));
-                unsafe {
-                    cuda_core::memcpy_htod_async::<f32>(
-                        lat_view.device_pointer().cu_deviceptr(),
-                        self.latents_pin.as_ptr().add(p.lat_off),
-                        len,
-                        stream,
-                    )
+        match self.graphs.as_ref() {
+            Some(g) => Self::replay(&g.phase0, &self.stream),
+            None => {
+                for l in 0..self.proj.len() {
+                    for s in l * 7..l * 7 + 7 {
+                        self.win_chain(s, &pins);
+                    }
                 }
-                .expect("offload H2D latent slice");
-                unsafe {
-                    self.terns[s].ternarize_wide_async_on(
-                        stream,
-                        &scale_view,
-                        &codes_view,
-                        &lat_view,
-                        len,
-                        W,
-                    )
-                }
-                .expect("offload ternarize");
-                unsafe {
-                    cuda_core::memcpy_dtoh_async::<f32>(
-                        self.scales_pin.as_mut_ptr().add(s),
-                        scale_view.device_pointer().cu_deviceptr(),
-                        1,
-                        stream,
-                    )
-                }
-                .expect("offload D2H scale slot");
             }
         }
 
@@ -640,15 +1242,10 @@ impl GpuOffload {
             // normed1: x → device (resident for the backward's attn_norm
             // site) → ONE rmsnorm launch (resident for the STE)
             self.x_pin.as_mut_slice().copy_from_slice(&x);
-            self.h2d(&self.x_in_dev[l], &self.x_pin);
-            self.rms_fwd(
-                &self.normed1_dev[l],
-                &self.x_in_dev[l],
-                self.gain_off[l][0],
-                tokens,
-                d,
-            );
-            // q/k/v: three launches into the qkv slots
+            self.win_fa(l, &pins);
+            // q/k/v: three launches into the qkv slots (capture-UNSAFE:
+            // the per-step scale arrives as a launch scalar — the census
+            // on #4; stays eager)
             for j in 0..3 {
                 let p = &ps[j];
                 let out_view = slot_view_f32(&self.qkv_dev, j * tokens * d, tokens * d);
@@ -669,43 +1266,12 @@ impl GpuOffload {
                 }
                 .expect("offload qkv fwd");
             }
-            // attention: ONE batched launch over the causal
-            // block-diagonal multi-head batch (the bitexact-exp class —
-            // bit-identical to the production path's companion by the
-            // AB gates; attn_raw device-resident for the backward's
-            // attn_sub site)
-            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-            // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
-            unsafe {
-                self.rung4.attention_forward_batched_async_on(
-                    &self.attn_raw_dev[l],
-                    &Arc::new(slot_view_f32(&self.qkv_dev, 0, tokens * d)),
-                    &Arc::new(slot_view_f32(&self.qkv_dev, tokens * d, tokens * d)),
-                    &Arc::new(slot_view_f32(&self.qkv_dev, 2 * tokens * d, tokens * d)),
-                    self.seqs,
-                    seq,
-                    heads,
-                    hd,
-                    d,
-                )
-            }
-            .expect("offload attention fwd");
-            // the qkv readback ENQUEUED without its own join (the L-B
-            // sweep): the copy is stream-ordered after the accumulates,
-            // and the host copy-out below rides the wo_out join — one
-            // fewer sync per layer, same data
-            d2h_nowait(&self.stream, &mut self.qkv_pin, &self.qkv_dev);
+            // attention + the qkv readback (no join — it rides the
+            // wo_out join) + the attn_sub rmsnorm: the fb window
+            self.win_fb(l, &pins);
 
             // attn sub-norm → n_o → wo → residual (resident n_o for the
             // STE; the rmsnorm launch reads attn_raw device-side)
-            self.rms_fwd(
-                &self.n_o_dev[l],
-                &self.attn_raw_dev[l],
-                self.gain_off[l][2],
-                tokens,
-                d,
-            );
             let p_wo = &ps[3];
             // SAFETY: whole-step dependency analysis (dashi #4): FIFO
             // same-stream order, struct-owned buffers, d2h joins at
@@ -739,14 +1305,7 @@ impl GpuOffload {
             // normed2 → gate/up → silu-glu → sub-norm → down → residual
             // (x_attn device-resident for the backward's ffn_norm site)
             self.x_pin.as_mut_slice().copy_from_slice(&x_attn);
-            self.h2d(&self.x_attn_dev[l], &self.x_pin);
-            self.rms_fwd(
-                &self.normed2_dev[l],
-                &self.x_attn_dev[l],
-                self.gain_off[l][1],
-                tokens,
-                d,
-            );
+            self.win_fc(l, &pins);
             for j in 0..2 {
                 let p = &ps[4 + j];
                 let out_view = slot_view_f32(&self.gu_dev[l], j * tokens * f, tokens * f);
@@ -771,28 +1330,9 @@ impl GpuOffload {
             // device-resident (the backward's glu kernel re-reads it),
             // h written device-side — the gu D2H / CPU silu-glu / h H2D
             // crossings die; the bitexact exp class, identical to the
-            // CPU companion per GL1
-            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-            // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
-            unsafe {
-                self.rung4.silu_glu_forward_wide_async_on(
-                    &self.h_dev[l],
-                    &self.gu_dev[l],
-                    tokens * f,
-                    W,
-                )
-            }
-            .expect("offload silu-glu fwd");
-            // h device-resident for the backward's ffn_sub site → ONE
-            // rmsnorm launch into the n_d STE operand
-            self.rms_fwd(
-                &self.n_d_dev[l],
-                &self.h_dev[l],
-                self.gain_off[l][3],
-                tokens,
-                f,
-            );
+            // CPU companion per GL1 — then h → the ffn_sub rmsnorm into
+            // the n_d STE operand: the fd window
+            self.win_fd(l);
             let p_down = &ps[6];
             // SAFETY: whole-step dependency analysis (dashi #4): FIFO
             // same-stream order, struct-owned buffers, d2h joins at
@@ -833,43 +1373,24 @@ impl GpuOffload {
         // the CE launch, ONE D2H for the target staging; normed_f
         // NEVER crosses — the backward's d_w kernel reads it
         // device-side); x_final device-resident for the backward's
-        // final-norm site
+        // final-norm site. The hf window: [H2D x_final, rms normed_f,
+        // H2D w_lm, lm fwd, D2H logits] — the pin fills hoisted to the
+        // window start (the join above drained both pins' previous
+        // readers; the w_lm fill's ~5 μs against rms normed_f is the
+        // recorded lost micro-overlap)
         self.x_pin.as_mut_slice().copy_from_slice(&x);
-        self.h2d(&self.x_final_dev, &self.x_pin);
-        self.rms_fwd(
-            &self.normed_f_dev,
-            &self.x_final_dev,
-            self.final_gain_off,
-            tokens,
-            d,
-        );
         self.w_lm_pin
             .as_mut_slice()
             .copy_from_slice(model.params.view_at(model.lm_head));
-        self.h2d(&self.w_lm_dev, &self.w_lm_pin);
-        // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-        // same-stream order, struct-owned buffers, d2h joins at every
-        // host-consumption site.
-        unsafe {
-            self.rung4.lm_head_forward_wide_async_on(
-                &self.logits_dev,
-                &self.normed_f_dev,
-                &self.w_lm_dev,
-                tokens,
-                v,
-                d,
-                W,
-            )
-        }
-        .expect("offload lm fwd");
-        d2h_nowait(&self.stream, &mut self.logits_pin, &self.logits_dev);
+        self.win_hf(&pins);
         sync_ctx(&self.stream);
 
         // per-sequence losses: ONE softmax-CE launch over all token rows
         // (the bitexact exp+ln class — the identity seam; the position-3
         // rows compute against a zeroed target row and stay unread),
         // summed per sequence positions-ascending, divided once, summed
-        // sequences ascending — the harness's own forms
+        // sequences ascending — the harness's own forms. The cf window:
+        // [H2D ce_target, CE fwd, D2H ce_loss]
         {
             let tp = self.ce_target_pin.as_mut_slice();
             let lg = self.logits_pin.as_slice();
@@ -879,21 +1400,7 @@ impl GpuOffload {
             }
             tp[tokens - 1] = 0.0;
         }
-        self.h2d(&self.ce_target_dev, &self.ce_target_pin);
-        // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-        // same-stream order, struct-owned buffers, d2h joins at every
-        // host-consumption site.
-        unsafe {
-            self.rung4.softmax_ce_forward_bitexact_async_on(
-                &self.ce_loss_dev,
-                &self.logits_dev,
-                &self.ce_target_dev,
-                tokens,
-                v,
-            )
-        }
-        .expect("offload ce fwd");
-        d2h_nowait(&self.stream, &mut self.ce_loss_pin, &self.ce_loss_dev);
+        self.win_cf(&pins);
         sync_ctx(&self.stream);
         let mut batch_loss_sum = 0.0f32;
         for s in 0..self.seqs {
@@ -910,7 +1417,6 @@ impl GpuOffload {
         let off_lm = model.params.entry(model.lm_head).offset;
         let off_final = model.params.entry(model.final_norm).offset;
         let emb = model.params.entry(model.tok_emb);
-        let d_ce = d_loss / positions as f32;
 
         // head + embedding: per-sequence (the CPU-contributed ranges
         // grouped exactly like the harness's per-seq grads buffers).
@@ -924,7 +1430,10 @@ impl GpuOffload {
         // t bound at positions, so the copy into the disjoint range is
         // bit-equivalent to the s-ascending adds (the STE argument).
         // The final RMSNorm backward runs as ONE launch over all token
-        // rows reading dn_dev device-side.
+        // rows reading dn_dev device-side. The hb window: [H2D
+        // ce_delta, CE bwd, lm dx, lm dw, rms_bwd final, D2H dx, D2H
+        // dw, D2H lm_dw] — d_ce is the one baked per-run scalar
+        // (asserted at every step above).
         let mut d_resid = vec![0.0f32; tokens * d];
         {
             // the CE backward: ONE GPU launch (grid rows·v, the one-hot
@@ -940,65 +1449,13 @@ impl GpuOffload {
                     dp[ti * v + tokens_flat[ti + 1] as usize] = 1.0;
                 }
             }
-            self.h2d(&self.ce_delta_dev, &self.ce_delta_pin);
-            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-            // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
-            unsafe {
-                self.rung4.softmax_ce_backward_bitexact_async_on(
-                    &self.d_logits_dev,
-                    &self.logits_dev,
-                    &self.ce_delta_dev,
-                    d_ce,
-                    tokens,
-                    v,
-                )
+            match self.graphs.as_ref() {
+                Some(g) => Self::replay(&g.hb, &self.stream),
+                None => self.win_hb(d_ce, &pins),
             }
-            .expect("offload ce bwd");
-            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-            // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
-            unsafe {
-                self.rung4.lm_head_dx_wide_async_on(
-                    &self.dn_dev,
-                    &self.w_lm_dev,
-                    &self.d_logits_dev,
-                    tokens,
-                    v,
-                    d,
-                    W,
-                )
-            }
-            .expect("offload lm dx");
-            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-            // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
-            unsafe {
-                self.rung4.lm_head_dw_segmented_wide_async_on(
-                    &self.lm_dw_dev,
-                    &self.d_logits_dev,
-                    &self.normed_f_dev,
-                    tokens,
-                    v,
-                    d,
-                    seq,
-                    W,
-                )
-            }
-            .expect("offload lm dw");
-            self.rms_bwd(
-                &self.x_final_dev,
-                self.final_gain_off,
-                &self.dn_dev,
-                tokens,
-                d,
-            );
             // the three head-backward reads share ONE join (the L-B
             // sweep): the dx/dw row pair and the lm_dw batched read are
             // all consumed by the host loops below
-            d2h_len_nowait(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
-            d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
-            d2h_nowait(&self.stream, &mut self.lm_dw_pin, &self.lm_dw_dev);
             sync_ctx(&self.stream);
             let mut final_scratch = vec![0.0f32; d];
             for s in 0..self.seqs {
@@ -1043,7 +1500,8 @@ impl GpuOffload {
             let p_down = &ps[6];
             // SAFETY: whole-step dependency analysis (dashi #4): FIFO
             // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
+            // every host-consumption site. Capture-UNSAFE: the per-step
+            // scale arrives as a launch scalar (the census on #4).
             unsafe {
                 self.tern.transpose_batched_wide_async_on(
                     &slot_view_f32(&self.d_nd_dev, 0, tokens * f),
@@ -1061,66 +1519,19 @@ impl GpuOffload {
                 )
             }
             .expect("offload down transpose");
-            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-            // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
-            unsafe {
-                self.tern.ste_grad_segmented_wide_async_on(
-                    &slot_view_f32(&self.dl_dev, p_down.lat_off, p_down.n * p_down.k),
-                    &self.d_resid_dev,
-                    &self.n_d_dev[l],
-                    tokens,
-                    p_down.n,
-                    p_down.k,
-                    seq,
-                    W,
-                )
-            }
-            .expect("offload down ste");
-            // ffn_sub backward: ONE launch (h device-resident from the
-            // forward, d_nd straight off the transpose output), then the
-            // per-seq accumulation loop reads the precomputed rows
-            self.rms_bwd(
-                &self.h_dev[l],
-                self.gain_off[l][3],
-                &self.d_nd_dev,
-                tokens,
-                f,
-            );
-            d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * f);
-
-            // silu-glu backward ON GPU (the silu-glu rung): d_h reads
-            // the rms backward's d_x output device-side, g/u are
-            // device-resident from the forward, d_g/d_u written straight
-            // into the dgu slots the gate/up transposes read — the dx
-            // D2H / CPU per-(s,t) glu loop / dgu H2D crossings die;
-            // ELEMENTWISE, so the whole-batch launch is bit-identical
-            // to the companion's per-row form (GL2)
-            //
-            // L-B sweep: the silu-glu backward + the gate/up
-            // transposes/STEs + the dgx readback are ENQUEUED BEFORE
-            // the fsub join — the whole device-side chain below the
-            // ffn_sub rmsnorm is independent of the host's fsub loop
-            // (the loop reads dw_pin, which nothing below touches),
-            // so ONE join covers both
-            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-            // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
-            unsafe {
-                self.rung4.silu_glu_backward_wide_async_on(
-                    &self.dgu_dev,
-                    &self.gu_dev[l],
-                    &self.dx_dev,
-                    tokens * f,
-                    W,
-                )
-            }
-            .expect("offload silu-glu bwd");
+            // the ba window: [STE down, rms ffn_sub bwd, D2H dw, silu-glu
+            // bwd] — the L-B hoist rides it unchanged: the whole
+            // device-side chain below the ffn_sub rmsnorm is
+            // independent of the host's fsub loop (the loop reads
+            // dw_pin, which nothing below touches), so ONE join covers
+            // both
+            self.win_ba(l, &pins);
             for j in 0..2 {
                 let p = &ps[4 + j];
                 // SAFETY: whole-step dependency analysis (dashi #4):
                 // FIFO same-stream order, struct-owned buffers, d2h
-                // joins at every host-consumption site.
+                // joins at every host-consumption site. Capture-UNSAFE
+                // (the transpose: the per-step scale scalar).
                 unsafe {
                     self.tern.transpose_batched_wide_async_on(
                         &slot_view_f32(&self.dgx_ux_dev, j * tokens * d, tokens * d),
@@ -1134,24 +1545,29 @@ impl GpuOffload {
                     )
                 }
                 .expect("offload gate/up transpose");
-                // SAFETY: whole-step dependency analysis (dashi #4):
-                // FIFO same-stream order, struct-owned buffers, d2h
-                // joins at every host-consumption site.
-                unsafe {
-                    self.tern.ste_grad_segmented_wide_async_on(
-                        &slot_view_f32(&self.dl_dev, p.lat_off, p.n * p.k),
-                        &Arc::new(slot_view_f32(&self.dgu_dev, j * tokens * f, tokens * f)),
-                        &self.normed2_dev[l],
-                        tokens,
-                        p.n,
-                        p.k,
-                        seq,
-                        W,
-                    )
+                // the STEs split by the capture boundary: the single-op
+                // gate STE stays eager; the up STE joins the dgx
+                // readback in the bb window (the census on #4)
+                match j {
+                    0 => {
+                        // SAFETY: same contract; single-op run — eager.
+                        unsafe {
+                            self.tern.ste_grad_segmented_wide_async_on(
+                                &slot_view_f32(&self.dl_dev, p.lat_off, p.n * p.k),
+                                &Arc::new(slot_view_f32(&self.dgu_dev, 0, tokens * f)),
+                                &self.normed2_dev[l],
+                                tokens,
+                                p.n,
+                                p.k,
+                                seq,
+                                W,
+                            )
+                        }
+                        .expect("offload gate/up ste");
+                    }
+                    _ => self.win_bb(l, &pins),
                 }
-                .expect("offload gate/up ste");
             }
-            d2h_nowait(&self.stream, &mut self.dgx_ux_pin, &self.dgx_ux_dev);
             sync_ctx(&self.stream);
 
             let mut fsub_scratch = vec![0.0f32; f];
@@ -1173,7 +1589,8 @@ impl GpuOffload {
             // d_normed2 = dg_x + du_x (gate first — the fixed order) staged
             // per row, ffn_norm backward as ONE launch over the
             // device-resident x_attn, then the per-seq accumulation and
-            // residual loops (the harness's own order)
+            // residual loops (the harness's own order). The bc window:
+            // [H2D dn, rms ffn_norm bwd, D2H dx, D2H dw] — one join
             {
                 let dg = self.dgx_ux_pin.as_slice();
                 let dn = self.dn_pin.as_mut_slice();
@@ -1185,16 +1602,7 @@ impl GpuOffload {
                     }
                 }
             }
-            self.h2d(&self.dn_dev, &self.dn_pin);
-            self.rms_bwd(
-                &self.x_attn_dev[l],
-                self.gain_off[l][1],
-                &self.dn_dev,
-                tokens,
-                d,
-            );
-            d2h_len_nowait(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
-            d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            self.win_bc(l, &pins);
             sync_ctx(&self.stream);
             // L-B sweep: the residual (d_x_attn, reads dx_pin) precedes
             // the wo chain's H2D (a true data dependency), but the
@@ -1219,7 +1627,8 @@ impl GpuOffload {
             let p_wo = &ps[3];
             // SAFETY: whole-step dependency analysis (dashi #4): FIFO
             // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
+            // every host-consumption site. Capture-UNSAFE (the per-step
+            // scale scalar).
             unsafe {
                 self.tern.transpose_batched_wide_async_on(
                     &slot_view_f32(&self.d_no_dev, 0, tokens * d),
@@ -1233,32 +1642,11 @@ impl GpuOffload {
                 )
             }
             .expect("offload wo transpose");
-            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
-            // same-stream order, struct-owned buffers, d2h joins at
-            // every host-consumption site.
-            unsafe {
-                self.tern.ste_grad_segmented_wide_async_on(
-                    &slot_view_f32(&self.dl_dev, p_wo.lat_off, p_wo.n * p_wo.k),
-                    &self.d_xattn_dev,
-                    &self.n_o_dev[l],
-                    tokens,
-                    p_wo.n,
-                    p_wo.k,
-                    seq,
-                    W,
-                )
-            }
-            .expect("offload wo ste");
-            // attn_sub backward: ONE launch (attn_raw device-resident from
-            // the forward, d_no straight off the transpose output); the
-            // d_attn_raw rows come back for the CPU attention backward
-            self.rms_bwd(
-                &self.attn_raw_dev[l],
-                self.gain_off[l][2],
-                &self.d_no_dev,
-                tokens,
-                d,
-            );
+            // the bd window: [STE wo, rms attn_sub bwd] — attn_raw
+            // device-resident from the forward, d_no straight off the
+            // transpose output; the d_attn_raw rows come back for the
+            // CPU attention backward at the pair join below
+            self.win_bd(l);
             // the hoisted ffn_norm gains loop (the harness's own
             // per-seq grouping, bit-identical to the interleaved form —
             // per-element op order unchanged by the split)
@@ -1331,7 +1719,8 @@ impl GpuOffload {
                 let p = &ps[j];
                 // SAFETY: whole-step dependency analysis (dashi #4):
                 // FIFO same-stream order, struct-owned buffers, d2h
-                // joins at every host-consumption site.
+                // joins at every host-consumption site. Capture-UNSAFE
+                // (the per-step scale scalar).
                 unsafe {
                     self.tern.transpose_batched_wide_async_on(
                         &slot_view_f32(&self.dqx_dev, j * tokens * d, tokens * d),
@@ -1345,30 +1734,36 @@ impl GpuOffload {
                     )
                 }
                 .expect("offload qkv transpose");
-                // SAFETY: whole-step dependency analysis (dashi #4):
-                // FIFO same-stream order, struct-owned buffers, d2h
-                // joins at every host-consumption site.
-                unsafe {
-                    self.tern.ste_grad_segmented_wide_async_on(
-                        &slot_view_f32(&self.dl_dev, p.lat_off, p.n * p.k),
-                        &Arc::new(slot_view_f32(&self.dqv_dev, j * tokens * d, tokens * d)),
-                        &self.normed1_dev[l],
-                        tokens,
-                        p.n,
-                        p.k,
-                        seq,
-                        W,
-                    )
+                // the STEs split by the capture boundary: the single-op
+                // q/k STEs stay eager; the v STE joins the dqx readback
+                // in the be window (the census on #4)
+                match j {
+                    0 | 1 => {
+                        // SAFETY: same contract; single-op run — eager.
+                        unsafe {
+                            self.tern.ste_grad_segmented_wide_async_on(
+                                &slot_view_f32(&self.dl_dev, p.lat_off, p.n * p.k),
+                                &Arc::new(slot_view_f32(&self.dqv_dev, j * tokens * d, tokens * d)),
+                                &self.normed1_dev[l],
+                                tokens,
+                                p.n,
+                                p.k,
+                                seq,
+                                W,
+                            )
+                        }
+                        .expect("offload qkv ste");
+                    }
+                    _ => self.win_be(l, &pins),
                 }
-                .expect("offload qkv ste");
             }
-            d2h_nowait(&self.stream, &mut self.dqx_pin, &self.dqx_dev);
             sync_ctx(&self.stream);
 
             // d_normed1 = (dq_x + dk_x) + dv_x (q/k/v order — fixed) staged
             // per row, attn_norm backward as ONE launch over the
             // device-resident x_in, then the per-seq accumulation and
-            // residual loops (the harness's own order)
+            // residual loops (the harness's own order). The bf window:
+            // [H2D dn, rms attn_norm bwd, D2H dx, D2H dw] — one join
             {
                 let dq = self.dqx_pin.as_slice();
                 let dn = self.dn_pin.as_mut_slice();
@@ -1381,16 +1776,7 @@ impl GpuOffload {
                     }
                 }
             }
-            self.h2d(&self.dn_dev, &self.dn_pin);
-            self.rms_bwd(
-                &self.x_in_dev[l],
-                self.gain_off[l][0],
-                &self.dn_dev,
-                tokens,
-                d,
-            );
-            d2h_len_nowait(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
-            d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            self.win_bf(l, &pins);
             sync_ctx(&self.stream);
             let mut anorm_scratch = vec![0.0f32; d];
             let mut d_x_in = d_x_attn;
@@ -1483,6 +1869,26 @@ fn h2d(stream: &Arc<cuda_core::Stream>, dev: &Arc<Tensor<f32>>, pin: &PinnedHost
         )
     }
     .expect("offload H2D");
+}
+
+/// Raw-pointer pinned→device copy for the captured window bodies (the
+/// graph class): the pin's address is stable for the handle's life, so
+/// the capture closures and the eager calls share one form.
+fn h2d_ptr(stream: &Arc<cuda_core::Stream>, dev: &Arc<Tensor<f32>>, src: *const f32, len: usize) {
+    unsafe {
+        cuda_core::memcpy_htod_async::<f32>(dev.device_pointer().cu_deviceptr(), src, len, stream)
+    }
+    .expect("offload H2D");
+}
+
+/// Raw-pointer device→pinned copy for the captured window bodies — the
+/// D2H twins of the same discipline (the host consumes the pin only
+/// after the window's join).
+fn d2h_ptr(stream: &Arc<cuda_core::Stream>, dst: *mut f32, dev: &Arc<Tensor<f32>>, len: usize) {
+    unsafe {
+        cuda_core::memcpy_dtoh_async::<f32>(dst, dev.device_pointer().cu_deviceptr(), len, stream)
+    }
+    .expect("offload D2H");
 }
 
 /// Device→pinned async copy, ENQUEUED WITHOUT a join (the whole-step L-B
@@ -1604,5 +2010,76 @@ mod tests {
             ref_grads.len()
         );
         assert_eq!(total_mm, 0, "offload diverged from the production path");
+    }
+
+    /// The graph-class anti-vacuity gate (dashi #4 lever 1): THREE
+    /// steps — eager (the JIT warm-up), capture (the sweep runs between
+    /// steps 1 and 2), replay (steps 2+3) — each step's gradients
+    /// bit-compared against the production per-sequence form, with the
+    /// model UPDATED between steps (AdamW lockstep) so a stale-data or
+    /// baked-arg bug diverges instead of passing vacuously on a frozen
+    /// model. The capture MUST have engaged — an unengaged graph path
+    /// fails the test, never passes it.
+    #[test]
+    fn offload_graph_capture_three_steps_match_production() {
+        use dashi_kernel_api::Optimizer;
+
+        let c = crate::tiny::TinyConfig {
+            vocab: 17,
+            d_model: 32,
+            n_heads: 4,
+            n_layers: 2,
+            d_ff: 64,
+            max_seq: 8,
+            seed: 0x5EED_0F,
+            ternary: true,
+        };
+        let mut prod = TinyModel::new(c.clone());
+        let mut off_m = TinyModel::new(c);
+        let seqs = 16usize;
+        let d_loss = 1.0 / seqs as f32;
+        let mut rng = dashi_data::SplitMix64::new(0xBADC_0DE);
+        let batch: Vec<Vec<u32>> = (0..seqs)
+            .map(|_| (0..SEQ).map(|_| (rng.uniform(0.0, 17.0)) as u32).collect())
+            .collect();
+
+        let mut off = GpuOffload::new(&off_m, seqs).expect("offload init");
+        let n = prod.params.param_count();
+        let mut opt_prod = dashi_opt::AdamW::new(n, 1e-3, 0.9, 0.999, 1e-8, 0.0);
+        let mut opt_off = dashi_opt::AdamW::new(n, 1e-3, 0.9, 0.999, 1e-8, 0.0);
+
+        for step in 0..3 {
+            // the production per-sequence form
+            let mut ref_grads = vec![0.0f32; n];
+            for s in 0..seqs {
+                let (_, grads) = prod.loss_and_backward(&batch[s], d_loss);
+                for (acc, g) in ref_grads.iter_mut().zip(&grads) {
+                    *acc += *g;
+                }
+            }
+
+            let (_, off_grads) = off.batch_step(&off_m, &batch, d_loss);
+            let mut mm = 0usize;
+            for (r, o) in ref_grads.iter().zip(&off_grads) {
+                if r.to_bits() != o.to_bits() {
+                    mm += 1;
+                }
+            }
+            assert_eq!(
+                mm, 0,
+                "step {step}: offload diverged from production ({mm} elements)"
+            );
+
+            // the lockstep update — the arms share the (compared,
+            // identical) gradients, so both models stay bit-identical
+            opt_prod.step(prod.params.data_mut(), &ref_grads).unwrap();
+            opt_off.step(off_m.params.data_mut(), &off_grads).unwrap();
+        }
+
+        assert!(
+            off.capture_active(),
+            "graph capture never engaged — the replay path ran vacuously"
+        );
+        println!("offload graph-capture: engaged after 3 steps, all gradients bit-identical");
     }
 }
