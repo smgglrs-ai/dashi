@@ -1,0 +1,9 @@
+[start] p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=200 eval_every=1000 ckpt_every=100 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tinymlm resume_every=100
+[host] host: fdupont-thinkpadx1carbongen13.rmtfr.csb x86_64 | glibc: ldd (GNU libc) 2.44 | rustc: rustc 1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)
+[eval      0] train_loss=4.631209 train_acc=0.0110 val_loss=4.638121 val_acc=0.0100 (+11.4s)
+[checkpoint    100] results/grok-tinymlm-m2-anchor-store/run-2416795373/step-100.dshk
+[resume-ckpt    100] results/grok-tinymlm-m2-anchor-store/run-2416795373/resume-100.dshk
+[checkpoint    200] results/grok-tinymlm-m2-anchor-store/run-2416795373/step-200.dshk
+[resume-ckpt    200] results/grok-tinymlm-m2-anchor-store/run-2416795373/resume-200.dshk
+[eval    200] train_loss=4.576293 train_acc=0.0120 val_loss=4.595797 val_acc=0.0093 (+52.3s)
+[done] wall 0h01m03s
