@@ -427,6 +427,7 @@ fn main() {
         }
         let hstep = 1e-6f64;
         let mut fd_ok = true;
+        let mut fd_fail_sample = String::new();
         for (which, src) in [(0usize, &af), (1, &ac), (2, &ag)] {
             for idx in 0..n {
                 let mut p = src.clone();
@@ -446,8 +447,19 @@ fn main() {
                 };
                 if (fd - an).abs() > 1e-6 * (1.0 + an.abs()) {
                     fd_ok = false;
+                    if fd_fail_sample.len() < 400 {
+                        let t = idx / d;
+                        let e = idx % d;
+                        fd_fail_sample.push_str(&format!(
+                            "  which={which} idx={idx} (t={t},e={e}) fd={fd:.9e} an={an:.9e} diff={:.3e} Jp={jp:.6} Jm={jm:.6}\n",
+                            (fd - an).abs(),
+                        ));
+                    }
                 }
             }
+        }
+        if !fd_fail_sample.is_empty() {
+            println!("MG4 fd failures (sample):\n{fd_fail_sample}");
         }
         // the f32 band: the companion AND the GPU kernel vs the f64
         let f32s = |v: &[f64]| -> Vec<f32> { v.iter().map(|&x| x as f32).collect() };
