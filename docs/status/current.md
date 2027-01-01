@@ -1,5 +1,109 @@
 # dashi status — current
 
+Last updated: 2027-01-01 (dashi #4 **THE TWO SPIKES + THE
+DRIVER-INDEPENDENCE GATE — the owner's CVE-patching ruling lands as a
+product contract, both re-ranked levers at the 11.53 ms/step tip are
+MEASURED, spike A LANDS (11.49 → 11.07 ms/step), spike B CLOSES as a
+measured negative with the mechanism attributed, and the driver gate is
+GREEN. THE DRIVER-INDEPENDENCE GATE (the round's headline): the GB10's
+81-package CVE upgrade (dnf transaction 30, 15:17) was USERSPACE-ONLY
+for the running compute stack — driver 620.70.10, kernel
+6.12.0-264.24.1, tileiras sha 275f65dc…, runtime glibc 2.39 ALL
+UNCHANGED pre/post (a NEW kernel 264.29.1 + its NVIDIA kmod are
+INSTALLED but NOT BOOTED — grub's saved_entry pins the old kernel; the
+driver-boundary test crosses at the owner's boot flip, ARMED) — and the
+post-upgrade battery at the tip reproduced the STANDING RECORD EXACTLY
+through a from-scratch staging + rebuild: host-class
+`0x4558c3d239152736`, G5–G16 every fingerprint IDENTICAL, det-gate
+ON≡OFF smoke `0x490866d13f1afa5b` + arm `0x5c76e1720e7e1cd8` cpu==gpu
+EXACT, the wedge canary clean. THE MECHANISM INVENTORY
+(`results/driver-independence/`): the numerics path is
+AOT-equivalent-by-construction — toolkit-compiled cubins (tileiras, its
+sha256 in every cubin cache key) loaded as SASS with NO PTX JIT surface
+(the driver-rejection fallback recompiles via tileiras, never a driver
+JIT) and NO driver-provided math (the bitexact transcendental classes
+are in-kernel polynomials); launch/sync/CTA scheduling is proven
+bit-invisible. The ruling codifies in AGENTS.md ("Reproducibility
+across driver upgrades"): the fingerprints must reproduce across driver
+versions; AOT kernels stay the rule where construction allows; the
+re-verification is the standing procedure per upgrade AND per boot into
+a newly installed kernel/kmod — a red gate is a P1 finding root-caused
+against the tileiras sha (toolkit drift) vs the driver version
+(execution drift).
+
+**SPIKE A — the fwd-accumulate worker-warp override: POSITIVE, LANDS
+(`7a4dc0a` on main).** The plateau round's recorded exception (the
+fork's ww1 default won 54–69% on every [W]-lane kernel but regressed
+the fwd accumulate's extract form +14%) is reclaimed: the per-kernel
+override rides the launch-site `TileKernel::compile_options` (the
+fork's LIVE per-kernel surface — the entry-level DSL hints are INERT
+under `CompileOptions::default`, which overrides them at
+`_function.rs:558`), `Some(4)` = tileiras's own packing for this
+kernel, on both launch twins (the probe gates the overridden cubin; the
+offload's 14 fwd launches/step carry it). The gates through the
+override: det-gate smoke+arm EXACT (`0x490866d13f1afa5b` /
+`0x5c76e1720e7e1cd8`), probe G5/G6/G14 IDENTICAL — the
+CTA-structure-is-scheduling argument verified at the per-kernel level.
+**The numbers: baseline 11.453/11.450/11.580 → Some(4)
+11.169/11.009/11.041 (mean 11.49 → 11.07, −0.42 ms/step, −3.7%); Some(2)
+11.054/11.029/11.054 — statistically indistinguishable, recorded as the
+sweep's edge; Some(4) lands as the fully-gated value.** The 25.6× tip
+class moves to ~26.6× vs the CPU form.
+
+**SPIKE B — the GPU attention backward: bit-exact PROVEN, recovery
+NEGATIVE at this form; CLOSED with the mechanism attributed; the code
+preserved on `dashi4-spike-b` (the owner's full-round call, now
+informed).** The matched-companion grammar works end-to-end: two new
+entries (`attention_backward_dq_batched` per (seq, head, query row) +
+`attention_backward_dkv_batched` per (seq, head, key column), the
+companion's op sequences verbatim — the row-softmax recompute, the
+dp/rowdot/ds chains, the i-ascending cross-row accumulation, the
+once-at-the-end scale) gate at ZERO delta vs the FD-gated companion at
+every shape × draw, fault injection TRIPPED, **G17
+`0x4bd5f3794e97b9eb`**, and the det-gate ON≡OFF through the LIVE
+offload wiring reproduces both standing checksums EXACTLY. THE HONEST
+DEBUG RECORD: the first build FAILED the det-gate while AB6 was green —
+the kernels were bit-exact, the WIRING fed stale inputs (one shared
+qkv_dev, overwritten per forward layer, handed layer 0's reverse-order
+backward layer 1's qkv; the CPU form had kept per-layer host copies);
+the fix is per-layer qkv buffers (`2638649`), and the end-to-end gate
+caught what the kernel-level gate could not. **The recovery: NEGATIVE —
+11.800/11.818/11.822 vs the 11.45 baseline (+0.36 ms/step). The nsys
+attribution: the dkv kernel costs 485 μs/launch (0.97 ms/step — the
+no-stash O(seq) row-recompute at the [1]-load serial-chain grammar),
+the dq 186 μs (0.37 ms/step); the pair's ~1.34 ms exec vs the ~0.55 ms
+CPU window it replaces. The stash-form projection (~0.57 ms/step)
+BREAKS EVEN against the window — the attention-backward pool at this
+shape is at its floor without a GRAMMAR redesign (the [W]-lane
+attention class, a bigger design round than the lever's value).** The
+spike's exit criterion is met: the SPIKE answered whether the full
+round is worth its new-fingerprint surface — it is NOT, at this shape
+and this grammar; the flip-the-sign paths (the stash variant, the qkv
+readback elimination, the [W]-lane rewrite) are recorded with their
+projections for the owner.
+
+THE RE-RANKED LEVERS AT THE ~11.07 TIP (post-A): (1) the CE backward
+form (0.53 ms/step at 534 μs/launch — the worst per-launch kernel, the
+[1]-grid recompute form; the next dashi-side candidate); (2) the
+residual host windows (the qkv readback ~0.1–0.2 ms + the per-seq
+gains/residual loops) — sub-0.3-ms returns, diminishing; (3) the
+graph/capture class stays CLOSED (the platform-cost argument unchanged);
+the attention-backward pool is NOW RECORDED CLOSED at this grammar. The
+step's honest remaining structure at the tip: ~10.3 GPU exec + ~0.4
+memcpys + ~0.35 host-exposed windows + the enqueue path ~1.0 (only
+capture removes it — closed) ≈ 11.07.
+
+Receipts `results/spikes-rung/` (the full battery + bench + nsys logs);
+`results/driver-independence/` (the pre/post captures + the
+inventory); the round's board record: smgglrs-ai/dashi#4 (the round
+close comment). Validated on gx10-a772 at the org-pinned 1.101.0, the
+commit gate green on every commit; the a772 staging drains at close;
+d33b untouched; kill-by-PID discipline held (one self-match pgrep
+incident, recorded); leases released at close. The full record:
+smgglrs-ai/dashi#4.)
+
+# dashi status — current
+
 Last updated: 2027-01-01 (dashi #4 **THE GRAPH/CAPTURE CLASS — THE RE-RANKED
 LEVER 1 EXECUTED AND CLOSED AS A MEASURED NEGATIVE on the GB10 platform at
 the tiny-ternary step shape: the fork's `CudaGraph::scope` capture/replay of
