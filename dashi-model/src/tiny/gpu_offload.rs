@@ -12,7 +12,11 @@
 //! tokens): the seven ternary projections per layer — forward
 //! accumulate, transpose adjoint, STE weight gradient — plus the absmean
 //! quantization run as the rung-2 GPU kernels (codes quantized ONCE per
-//! step: the 64× re-quantization kill), and the rmsnorm family
+//! step: the 64× re-quantization kill, the 14 data-independent chains
+//! OVERLAPPED on per-projection side streams and joined by the
+//! scale-read context sync — the absmean's grid=1 serial bodies
+//! overlap instead of stream-serializing; scheduling-only, verified
+//! bit-invisible by the det-gate), and the rmsnorm family
 //! (forward + backward, every stage) as the rung-4 GPU kernels —
 //! bit-identical to the production CPU rmsnorm (G11: sqrt/divf at
 //! explicit NearestEven+no-FTZ = IEEE), so this class preserves the
@@ -100,6 +104,14 @@ struct ProjSlot {
 pub struct GpuOffload {
     stream: Arc<cuda_core::Stream>,
     tern: CutileTernary,
+    /// Per-chain ternary dispatchers (the absmean overlap round): index
+    /// `l·7 + j` — one dispatcher (stream holder) per quantize chain, so
+    /// phase 0's 14 data-independent ternarizes launch on their OWN
+    /// streams and the grid=1 P1 bodies overlap instead of
+    /// stream-serializing. The kernel launch sites and the
+    /// content-addressed JIT cache are shared across dispatchers — no
+    /// new cubins, no fingerprint surface.
+    terns: Vec<CutileTernary>,
     rung4: CutileRung4,
     seqs: usize,
     tokens: usize,
@@ -235,6 +247,16 @@ impl GpuOffload {
         let tern = CutileTernary::from_stream(stream.clone());
         let rung4 = CutileRung4::from_stream(stream.clone());
 
+        // the per-chain dispatcher pool (the absmean overlap): one
+        // stream per quantize chain, created up front so phase 0 is
+        // alloc-free per step
+        let n_chains = c.n_layers * 7;
+        let mut terns = Vec::with_capacity(n_chains);
+        for _ in 0..n_chains {
+            let s = ctx.new_stream().map_err(|e| format!("side stream: {e}"))?;
+            terns.push(CutileTernary::from_stream(s));
+        }
+
         // the rmsnorm gains table: per layer [attn_norm, ffn_norm,
         // attn_sub, ffn_sub] then the final norm — one device buffer,
         // one H2D per step
@@ -284,9 +306,10 @@ impl GpuOffload {
                 .sync_on(&stream)
                 .map_err(|e| format!("dev codes: {e}"))?,
         );
-        Ok(GpuOffload {
+        let off = GpuOffload {
             stream: stream_field,
             tern,
+            terns,
             rung4,
             seqs,
             tokens,
@@ -352,7 +375,16 @@ impl GpuOffload {
             dqv_pin: mk_pin(3 * tokens * d)?,
             dqx_dev: mk_dev(3 * tokens * d)?,
             dqx_pin: mk_pin(3 * tokens * d)?,
-        })
+        };
+        // every construction zeroing is main-stream stream-ordered and
+        // never host-synced; the side streams' first-step H2D must not
+        // race it (the one cross-stream edge the overlap introduces —
+        // removed here, so every later launch order is provable)
+        stream
+            .context()
+            .synchronize()
+            .map_err(|e| format!("ctor sync: {e}"))?;
+        Ok(off)
     }
 
     fn h2d(&self, dev: &Arc<Tensor<f32>>, pin: &PinnedHostBuffer<f32>) {
@@ -424,11 +456,18 @@ impl GpuOffload {
             tokens_flat.extend_from_slice(s);
         }
 
-        // ---- phase 0: quantize ONCE per step (the 64× kill) -----------
-        // latents → pinned → device, then 2 ternarize launches per
-        // projection writing the scale slot + codes slot, then ONE
-        // batched 56·layers-byte scale read — the step's only sync
-        // before the launch scalars exist.
+        // ---- phase 0: quantize ONCE per step (the 64× kill), OVERLAPPED
+        // (the absmean overlap round): the 14 chains (l, j) are
+        // data-independent — disjoint latent/scale/codes slots, no
+        // atomics, no cross-launch reads (the dependency analysis on
+        // #4) — so each runs on its OWN side stream: H2D of the latent
+        // slice → P1 → P2 → D2H of the 1-element scale slot. The
+        // grid=1 P1 bodies (one warp, the serial-chain-is-the-spec
+        // class) overlap instead of stream-serializing; the gains
+        // upload rides the main stream concurrently (disjoint bytes),
+        // and the context sync below — the host scale read the
+        // forward's launch scalars need — is the single join (the
+        // step's sync count before the scalars is unchanged at 1).
         for (l, ps) in self.proj.iter().enumerate() {
             let idxs = model.layers[l].idxs();
             for (j, p) in ps.iter().enumerate() {
@@ -436,23 +475,42 @@ impl GpuOffload {
                 self.latents_pin.as_mut_slice()[p.lat_off..p.lat_off + latent.len()].copy_from_slice(latent);
             }
         }
-        self.h2d(&self.latents_dev, &self.latents_pin);
         for (l, ps) in self.proj.iter().enumerate() {
             for (j, p) in ps.iter().enumerate() {
                 let len = p.n * p.k;
-                let scale_view = slot_view_f32(&self.scales_dev, l * 7 + j, 1);
+                let s = l * 7 + j;
+                let stream = self.terns[s].stream();
+                let scale_view = slot_view_f32(&self.scales_dev, s, 1);
                 let codes_view = slot_view_i8(&self.codes_dev, p.lat_off, len);
                 let lat_view = Arc::new(slot_view_f32(&self.latents_dev, p.lat_off, len));
-                self.tern
+                unsafe {
+                    cuda_core::memcpy_htod_async::<f32>(
+                        lat_view.device_pointer().cu_deviceptr(),
+                        self.latents_pin.as_ptr().add(p.lat_off),
+                        len,
+                        stream,
+                    )
+                }
+                .expect("offload H2D latent slice");
+                self.terns[s]
                     .ternarize_wide_into(&scale_view, &codes_view, &lat_view, len, W)
                     .expect("offload ternarize");
+                unsafe {
+                    cuda_core::memcpy_dtoh_async::<f32>(
+                        self.scales_pin.as_mut_ptr().add(s),
+                        scale_view.device_pointer().cu_deviceptr(),
+                        1,
+                        stream,
+                    )
+                }
+                .expect("offload D2H scale slot");
             }
         }
-        d2h(&self.stream, &mut self.scales_pin, &self.scales_dev);
-        let scales: Vec<f32> = self.scales_pin.as_slice().to_vec();
 
         // the rmsnorm gains: fixed within the step, ONE upload for every
-        // stage's launch (the optimizer updates params between steps)
+        // stage's launch (the optimizer updates params between steps) —
+        // issued while the side streams still run (the host fill and
+        // the main-stream copy overlap the quantize chains)
         {
             let g = self.gains_pin.as_mut_slice();
             for l in 0..c.n_layers {
@@ -469,6 +527,13 @@ impl GpuOffload {
             g[fb..fb + d].copy_from_slice(model.params.view_at(model.final_norm));
             self.h2d(&self.gains_dev, &self.gains_pin);
         }
+
+        // the join: after the context-wide sync every chain's scale
+        // slot is host-visible and every stream is drained — the
+        // main-stream forward launches that read codes/scales are
+        // naturally ordered
+        self.stream.context().synchronize().expect("offload sync");
+        let scales: Vec<f32> = self.scales_pin.as_slice().to_vec();
 
         // ---- forward: stage-synchronized over the flat batch ----------
         let mut x = vec![0.0f32; tokens * d];
