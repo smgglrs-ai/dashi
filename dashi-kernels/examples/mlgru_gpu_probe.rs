@@ -435,9 +435,9 @@ fn main() {
                 p[idx] += hstep;
                 m[idx] -= hstep;
                 let (jp, jm) = match which {
-                    0 => (j(&p, &ac, &ag), j(&af, &ac, &ag)),
-                    1 => (j(&af, &p, &ag), j(&af, &ac, &ag)),
-                    _ => (j(&af, &ac, &p), j(&af, &ac, &ag)),
+                    0 => (j(&p, &ac, &ag), j(&m, &ac, &ag)),
+                    1 => (j(&af, &p, &ag), j(&af, &m, &ag)),
+                    _ => (j(&af, &ac, &p), j(&af, &ac, &m)),
                 };
                 let fd = (jp - jm) / (2.0 * hstep);
                 let an = match which {
