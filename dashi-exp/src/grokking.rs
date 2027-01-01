@@ -960,14 +960,27 @@ fn detgate_loop(
 /// parameter checksums; returns the overall verdict.
 #[cfg(feature = "cutile")]
 pub fn det_gate_gpu(cfg: &GrokConfig) -> bool {
+    match cfg.model {
+        ModelKind::TinyTernary => det_gate_gpu_ternary(cfg),
+        ModelKind::TinyMLM => det_gate_gpu_mlm(cfg),
+        _ => {
+            println!(
+                "det-gate --gpu-offload requires --model tiny-ternary or --model tinymlm (the offload classes)"
+            );
+            false
+        }
+    }
+}
+
+/// The rung-3 det-gate, the ternary arm (dashi #4): the original
+/// three-arm ON≡OFF gate, unchanged — see [`det_gate_gpu`] for the
+/// dispatch.
+#[cfg(feature = "cutile")]
+fn det_gate_gpu_ternary(cfg: &GrokConfig) -> bool {
     use dashi_data::fingerprint::fnv1a64;
     use dashi_model::tiny::gpu_offload::GpuOffload;
     use std::time::Instant;
 
-    assert!(
-        cfg.model == ModelKind::TinyTernary,
-        "det-gate --gpu-offload requires --model tiny-ternary (the offload is the ternary class)"
-    );
     let data = GrokData::new(cfg);
     assert!(
         data.train_pairs.len() >= cfg.batch,
@@ -1148,6 +1161,275 @@ pub fn det_gate_gpu(cfg: &GrokConfig) -> bool {
         );
     } else {
         println!("det-gate-gpu: FAIL");
+    }
+    ok
+}
+
+/// The M1a det-gate driver, tinymlm arm (the TinyMLM bridge's opening
+/// spike, dashi #4): [`run_loop`]'s scaffolding verbatim (eval schedule,
+/// batch draw, `dp_step`, the mean-loss form) over the PRODUCTION
+/// per-sequence `loss_and_backward` loop — the mixer-GPU state (when
+/// initialized before the call) is picked up by the tinymlm dispatcher,
+/// so this ONE driver serves both arms: not-initialized = the cutile CPU
+/// companion (the bitexact identity's own CPU form), initialized = the
+/// G20-gated t-scan kernels on the GPU.
+#[cfg(feature = "cutile")]
+fn detgate_loop_tinymlm(
+    cfg: &GrokConfig,
+    data: &GrokData,
+    model: &mut TinyMLM,
+    opt: &mut AdamW,
+) -> (RunResult, Vec<f32>, dashi_opt::AdamWState) {
+    use dashi_model::lm::Lm;
+    let n_params = model.param_count();
+    let mut combine = LocalCombine;
+    let mut grad_acc = vec![0.0f32; n_params];
+    let train_sample = subsample(&data.train_pairs, cfg.eval_train_pairs);
+    let val_sample = subsample(&data.val_pairs, cfg.eval_val_pairs);
+
+    let mut records = Vec::new();
+    let mut step_losses = Vec::with_capacity(cfg.steps);
+    for step in 0..=cfg.steps as u64 {
+        if step as usize % cfg.eval_every == 0 || step as usize == cfg.steps {
+            let (tl, ta) = eval_subset(&*model, &train_sample, cfg.p);
+            let (vl, va) = eval_subset(&*model, &val_sample, cfg.p);
+            records.push(EvalRecord {
+                step: step as usize,
+                train_loss: tl,
+                train_acc: ta,
+                val_loss: vl,
+                val_acc: va,
+            });
+        }
+        if step as usize == cfg.steps {
+            break;
+        }
+        let batch = data.train_batch(step as usize);
+        let d_loss = 1.0 / cfg.batch as f32;
+        // the production per-sequence form, verbatim
+        let mut acc = 0.0f32;
+        for &(a, b) in &batch {
+            let tokens = encode(a, b, cfg.p);
+            let (loss, grads) = model.loss_and_backward(&tokens, d_loss);
+            acc += loss;
+            for (g_acc, g) in grad_acc.iter_mut().zip(&grads) {
+                *g_acc += *g;
+            }
+        }
+        {
+            let mut params = model.params_data_mut();
+            dp_step(&mut params, &mut grad_acc, &mut combine, opt).expect("dp_step failed");
+        }
+        for g in grad_acc.iter_mut() {
+            *g = 0.0;
+        }
+        step_losses.push(acc / cfg.batch as f32);
+    }
+    let verdict = analyze(&records);
+    let params = model.params_data().to_vec();
+    let opt_state = opt.state();
+    (
+        RunResult {
+            records,
+            step_losses,
+            verdict,
+        },
+        params,
+        opt_state,
+    )
+}
+
+/// The M1a det-gate (the TinyMLM bridge): the mixer-offload switch's
+/// ON≡OFF bit-identity gate — M1a's OWN checksum pair (the tiny-ternary
+/// pair does not cover the mixer). Three arms, fail closed:
+/// - **A** — the production `run` entry (the reference path);
+/// - **B** — the driver with the mixer state UNINITIALIZED: the cutile
+///   CPU companion (the bitexact identity's own CPU arm); must equal A
+///   bit-for-bit (proves the driver IS the production path);
+/// - **C** — the driver with the G20-gated t-scan kernels ON (init pays
+///   the JIT before the timed arm); must equal B bit-for-bit (the
+///   switch under test).
+///
+/// Both gate arms run the SAME bitexact identity (the attn_fwd rule);
+/// feature-off/libm is a different identity, not a gate arm. Prints the
+/// per-arm timing (the mixer-window recovery verdict's end-to-end form)
+/// and the checksum pair; returns the overall verdict.
+#[cfg(feature = "cutile")]
+fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
+    use dashi_data::fingerprint::fnv1a64;
+    use std::time::Instant;
+
+    let data = GrokData::new(cfg);
+    assert!(
+        data.train_pairs.len() >= cfg.batch,
+        "train split {} smaller than batch {}",
+        data.train_pairs.len(),
+        cfg.batch
+    );
+
+    let checksum = |params: &[f32]| -> u64 {
+        let mut bytes = Vec::with_capacity(params.len() * 4);
+        for p in params {
+            bytes.extend_from_slice(&p.to_bits().to_le_bytes());
+        }
+        fnv1a64(&bytes)
+    };
+
+    // arm A: the production entry
+    let a = run(cfg, &mut None);
+
+    // arm B: the driver, mixer state NOT initialized (the CPU companion)
+    let mut model_b = TinyMLM::new(cfg.tinymlm_config());
+    let mut opt_b = AdamW::with_schedule(
+        model_b.param_count(),
+        cfg.lr_schedule(),
+        cfg.beta1,
+        cfg.beta2,
+        cfg.eps,
+        cfg.weight_decay,
+    );
+    let t0 = Instant::now();
+    let (b, params_b, opt_state_b) = detgate_loop_tinymlm(cfg, &data, &mut model_b, &mut opt_b);
+    let cpu_secs = t0.elapsed().as_secs_f64();
+
+    // arm C: the driver, the t-scan kernels ON
+    let mut model_c = TinyMLM::new(cfg.tinymlm_config());
+    let mut opt_c = AdamW::with_schedule(
+        model_c.param_count(),
+        cfg.lr_schedule(),
+        cfg.beta1,
+        cfg.beta2,
+        cfg.eps,
+        cfg.weight_decay,
+    );
+    dashi_model::tinymlm_gpu::init(SEQ_LEN, cfg.d_model, cfg.n_layers)
+        .expect("mlgru mixer gpu init");
+    assert!(
+        dashi_model::tinymlm_gpu::is_ready(),
+        "anti-vacuity: the mixer GPU state must be live before arm C"
+    );
+    let t0 = Instant::now();
+    let (c, params_c, opt_state_c) = detgate_loop_tinymlm(cfg, &data, &mut model_c, &mut opt_c);
+    let gpu_secs = t0.elapsed().as_secs_f64();
+
+    let mut ok = true;
+    // B == A: the driver is the production path (losses + records)
+    if b.step_losses.len() != a.step_losses.len() || b.records.len() != a.records.len() {
+        ok = false;
+        println!("det-gate-gpu-mlm: driver-vs-production length mismatch");
+    }
+    for (i, (x, y)) in b.step_losses.iter().zip(&a.step_losses).enumerate() {
+        if x.to_bits() != y.to_bits() {
+            println!("det-gate-gpu-mlm: driver-vs-production step loss {i} diverged: {x} vs {y}");
+            ok = false;
+            break;
+        }
+    }
+    for (x, y) in b.records.iter().zip(&a.records) {
+        let same = x.step == y.step
+            && x.train_loss.to_bits() == y.train_loss.to_bits()
+            && x.train_acc.to_bits() == y.train_acc.to_bits()
+            && x.val_loss.to_bits() == y.val_loss.to_bits()
+            && x.val_acc.to_bits() == y.val_acc.to_bits();
+        if !same {
+            println!(
+                "det-gate-gpu-mlm: driver-vs-production eval record diverged at step {}",
+                x.step
+            );
+            ok = false;
+            break;
+        }
+    }
+
+    // C == B: the mixer switch (losses + records + weights + opt state)
+    if c.step_losses.len() != b.step_losses.len() {
+        ok = false;
+        println!("det-gate-gpu-mlm: offload-vs-cpu length mismatch");
+    }
+    let mut first_loss_div = None;
+    for (i, (x, y)) in c.step_losses.iter().zip(&b.step_losses).enumerate() {
+        if x.to_bits() != y.to_bits() {
+            first_loss_div = Some((i, *x, *y));
+            ok = false;
+            break;
+        }
+    }
+    if let Some((i, x, y)) = first_loss_div {
+        println!("det-gate-gpu-mlm: offload-vs-cpu step loss {i} diverged: {x} vs {y}");
+    }
+    let mut rec_div = false;
+    for (x, y) in c.records.iter().zip(&b.records) {
+        let same = x.step == y.step
+            && x.train_loss.to_bits() == y.train_loss.to_bits()
+            && x.train_acc.to_bits() == y.train_acc.to_bits()
+            && x.val_loss.to_bits() == y.val_loss.to_bits()
+            && x.val_acc.to_bits() == y.val_acc.to_bits();
+        if !same {
+            rec_div = true;
+            println!(
+                "det-gate-gpu-mlm: offload-vs-cpu eval record diverged at step {}",
+                x.step
+            );
+            break;
+        }
+    }
+    if rec_div {
+        ok = false;
+    }
+    let mut param_mm = 0usize;
+    for (x, y) in params_c.iter().zip(&params_b) {
+        if x.to_bits() != y.to_bits() {
+            param_mm += 1;
+        }
+    }
+    if param_mm != 0 {
+        ok = false;
+        println!(
+            "det-gate-gpu-mlm: final weights diverged at {param_mm}/{} elements",
+            params_b.len()
+        );
+    }
+    let opt_same = opt_state_c.step_count == opt_state_b.step_count
+        && opt_state_c.m.len() == opt_state_b.m.len()
+        && opt_state_c
+            .m
+            .iter()
+            .zip(&opt_state_b.m)
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+        && opt_state_c
+            .v
+            .iter()
+            .zip(&opt_state_b.v)
+            .all(|(x, y)| x.to_bits() == y.to_bits());
+    if !opt_same {
+        ok = false;
+        println!("det-gate-gpu-mlm: optimizer state diverged");
+    }
+
+    let cks = [checksum(&params_b), checksum(&params_c)];
+    println!(
+        "det-gate-gpu-mlm: {} steps, {} seqs/step ({} tokens); cpu={:.1} ms/step, gpu-mixer={:.1} ms/step ({:.2}x)",
+        cfg.steps,
+        cfg.batch,
+        cfg.batch * 4,
+        cpu_secs * 1e3 / cfg.steps.max(1) as f64,
+        gpu_secs * 1e3 / cfg.steps.max(1) as f64,
+        cpu_secs / gpu_secs.max(1e-9),
+    );
+    println!(
+        "det-gate-gpu-mlm: param checksums cpu=0x{:016x} gpu=0x{:016x} (identical: {})",
+        cks[0],
+        cks[1],
+        cks[0] == cks[1],
+    );
+    if ok {
+        println!(
+            "det-gate-gpu-mlm: PASS — {} step losses + {} eval records + weights + optimizer moments BIT-IDENTICAL on vs off",
+            c.step_losses.len(),
+            c.records.len(),
+        );
+    } else {
+        println!("det-gate-gpu-mlm: FAIL");
     }
     ok
 }
