@@ -1,0 +1,51 @@
+== nsys per-kernel sum (200-step profile of offload_bench, per-step = /201) ==
+
+NOTICE: Existing SQLite export found: /home/fdupont/dashi-absmean-rung/overlap-decomp.sqlite
+        It is assumed file was previously exported from: /home/fdupont/dashi-absmean-rung/overlap-decomp.nsys-rep
+        Consider using --force-export=true if needed.
+
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+34.0,738702152,2814,262509.6,120255.0,117471,520382,165469.3,ternary_accumulate_batched_wide_entry
+32.9,715230687,2814,254168.7,114176.0,100832,552062,164895.0,ternary_absmean_wide_entry
+9.7,209934178,2814,74603.5,36255.0,35200,220799,45062.5,ternary_transpose_batched_wide_entry
+7.6,164251376,2814,58369.4,37408.0,36832,163263,24361.5,ternary_ste_grad_segmented_wide_entry
+4.9,107423494,201,534445.2,533822.0,529598,557405,3138.2,softmax_ce_backward_bitexact_entry
+4.1,89300564,2814,31734.4,14496.0,12511,94559,20710.7,ternary_codes_entry
+2.7,59543554,1809,32915.2,19296.0,19071,124160,24384.3,rmsnorm_backward_entry
+1.1,23413888,201,116487.0,116064.0,115072,131999,2025.3,lm_head_forward_wide_entry
+1.1,23207522,1809,12828.9,6720.0,6592,140863,11473.1,rmsnorm_forward_entry
+1.0,21624225,402,53791.6,52271.0,49599,108256,6233.0,attention_forward_batched_entry
+0.3,6264393,201,31166.1,30496.0,30207,52864,2931.0,lm_head_dw_segmented_wide_entry
+0.3,5740102,201,28557.7,27840.0,27328,69824,3925.3,lm_head_dx_wide_entry
+0.1,2768914,201,13775.7,13376.0,13248,31104,2094.3,softmax_ce_forward_bitexact_entry
+0.1,2064794,402,5136.3,4704.0,4448,34336,2756.9,silu_glu_backward_wide_entry
+0.1,1922908,402,4783.4,4352.0,4128,45920,2923.3,silu_glu_forward_wide_entry
+0.0,92576,46,2012.5,1408.0,672,6624,1368.3,full_entry
+
+
+== P1 overlap attribution (sqlite interval analysis) ==
+P1 instances: 2814 (14/step)
+steady-state per-step P1 exec-SUM: 3.556 ms
+steady-state per-step P1 wall-SPAN (union): 1.412 ms
+overlap factor: 2.52x
+
+== workspace cutile battery ==
+     Running unittests src/lib.rs (target/release/build/dashi-exp/72dc6f4225b19c47/out/dashi_exp-72dc6f4225b19c47)
+test result: ok. 70 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+     Running unittests src/main.rs (target/release/build/dashi-exp/aafbc3c8aecaf563/out/dashi_exp-aafbc3c8aecaf563)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/branch_demo.rs (target/release/build/dashi-exp/799692ebd70cd635/out/branch_demo-799692ebd70cd635)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+     Running tests/fossil_load.rs (target/release/build/dashi-exp/f1b9eb73a69afbc0/out/fossil_load-f1b9eb73a69afbc0)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/release/build/dashi-kernels/594aa37a4da9a60e/out/dashi_kernels-594aa37a4da9a60e)
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (target/release/build/dashi-model/76c5af3846fe7c96/out/dashi_model-76c5af3846fe7c96)
+test result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.04s
+     Running unittests src/bin/resume-child.rs (target/release/build/dashi-model/5a50050a70fa560d/out/resume_child-5a50050a70fa560d)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/resume_gate.rs (target/release/build/dashi-model/a03a6c8837c6bed1/out/resume_gate-a03a6c8837c6bed1)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

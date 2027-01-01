@@ -166,7 +166,16 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     BIT-IDENTICAL to the production CPU path, det-gated
                     ON-vs-OFF at smoke AND the arm shape, with the
                     standing checksums through the rmsnorm wiring,
-                    293 → ~32 ms/step = 9.2× end-to-end) + the rung-4 POC
+                    293 → ~32 ms/step = 9.2× end-to-end; the absmean
+                    overlap round, 2027-01-01: phase-0's 14
+                    data-independent ternarize chains run on
+                    per-projection side streams through
+                    ternarize_wide_async_on — DeviceOp::sync_on
+                    EXECUTES-AND-BLOCKS per launch (streams alone
+                    measured inert, the recorded negative), async_on
+                    just enqueues; scheduling-only, bit-invisible
+                    (both gen-2 checksums exact through it), the step
+                    15.49 → 12.43 ms/step) + the rung-4 POC
                     bitexact_exp (exp as a fixed-order f32 polynomial
                     shared verbatim by CPU and GPU — bit-exact at zero
                     mismatches, 1.4e-5 relative seam vs libm; the

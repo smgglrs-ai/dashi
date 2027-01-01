@@ -1,5 +1,47 @@
 # dashi status — current
 
+Last updated: 2027-01-01 (dashi #4 **THE ABSMEAN OVERLAP — the
+re-ranked lever 1 landed: phase-0's 14 data-independent quantize
+chains OVERLAPPED on per-projection side streams and the offloaded
+step 15.49 -> 12.43 ms/step (-3.06 ms, -19.8%, 23.3x vs the CPU
+form)** with every bit-exactness gate held EXACT (G5-G16 identical,
+both gen-2 det-gate checksums `0x490866d13f1afa5b`/`0x5c76e1720e7e1cd8`
+cpu==gpu, the gen-2 resume-tail byte-gate FULL MATCH through the
+overlap). The round's load-bearing FINDING: `DeviceOp::sync_on`
+EXECUTES-AND-BLOCKS ("block until the GPU finishes") — the first
+attempt (streams alone) measured 15.53-15.69 == baseline, a recorded
+negative; the fix is the trait's `async_on` escape hatch (enqueue
+without synchronizing, the caller owning completion/lifetime/ordering
+— the phase-0 design note's dependency analysis IS that contract:
+per-slot stream affinity, struct-owned buffers, the single context
+sync that joins before the scales are read). dashi-side only (the
+fork stays at `v2027.01-ww1`): `ternarize_wide_async_on` in
+dashi-kernels (the blocking variant stays for the probe battery) +
+the offload's phase-0 restructure (per-chain H2D slice -> P1 -> P2 ->
+per-slot scale D2H on 14 side streams, the gains upload riding the
+main stream, ONE sync — the count unchanged; a construction-terminal
+context sync removes the one cross-stream edge the overlap introduces
+vs the never-host-synced buffer zeroing). THE MECHANISM MEASURED
+(nsys/sqlite interval analysis): the P1 exec-SUM is UNCHANGED at
+3.556 ms/step (same kernels, same work) while its WALL-SPAN collapses
+to 1.412 ms — **2.52x overlap**; every other kernel's per-step exec
+is unchanged (fwd 3.674, transpose 1.044, STE 0.817, codes 0.444,
+CE-bwd 0.534; GPU exec total ~10.8 == the plateau's 10.89 class) —
+the win is pure scheduling. Commits `c3f97c2` (the design + the
+stream restructure) + `5d53d87` (the async fix); receipts
+results/absmean-rung/; workspace batteries 209/0 cutile (a772:
+71+65+73) + 242/0 feature-off (laptop); validated on gx10-a772 at the
+org-pinned 1.101.0, crate-hash-verified staged trees. The re-ranked
+follow-ons at 12.43 ms/step: (1) the fwd accumulate's +14% regression
+(the per-kernel worker-warp override, ~0.4 ms); (2) the step's
+launch-and-block structure — every non-phase-0 launch still
+`sync_on`s (the ~100/step host-block round trips; the whole-step
+`async_on`/graph sweep folds the remaining ~1.5-2 ms of gap/sync);
+(3) the CE backward form (0.53 ms at 533 us/launch, unchanged); (4)
+the fork-side deep-IR questions (unchanged). The full record:
+smgglrs-ai/dashi#4 issuecomment-8277361280 (the design note, before
+the code) + the round close.)
+
 Last updated: 2027-01-01 (dashi #4 **THE TOOLCHAIN DEPENDENCY ROUND —
 the cutile/cuda-oxide boundary: the ~19.4 ms/step offloaded plateau
 DECOMPOSED (nsys/ncu/SASS: 14.66 ms GPU exec of which the ternary

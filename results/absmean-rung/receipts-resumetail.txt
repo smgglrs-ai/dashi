@@ -1,0 +1,20 @@
+== resume-tail byte-gate (gen-2 anchor, resume-1000->2000 through the overlap) ==
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=2000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=500
+wall: 0h01m36s (10.3 steps/s)
+memorization step: none (train acc never reached 99%)
+generalization step: none (val acc never reached 90%)
+final @ step 2000: train_loss=0.156522 train_acc=0.9800 val_loss=4.173938 val_acc=0.4023
+GROKKING SIGNATURE: NOT observed
+
+== compare vs the anchor shas (results/siluglu-tip-anchor-shas.txt) ==
+MATCH  resume-1500.dshk
+MATCH  resume-2000.dshk
+MATCH  step-1500.dshk
+MATCH  step-2000.dshk
+MATCH  chronology.dshl
+MATCH  CSV data rows (byte-identical)
+header diff (the known toolchain provenance class):
+3c3
+< # host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+---
+> # host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: rustc 1.101.0 (4fe83d837 2026-12-22)
