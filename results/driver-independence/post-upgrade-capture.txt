@@ -1,0 +1,51 @@
+== dashi driver-independence gate: the POST-UPGRADE capture (gx10-a772) ==
+captured: 2027-01-01 15:26-15:30 CET, live over ssh, node UP 1 min (the
+upgrade's reboot ~15:25 CET; dnf transaction 30 "upgrade --refresh",
+81 packages altered, started 15:17)
+
+=== platform (post-upgrade, RUNNING) ===
+driver:          620.70.10 — UNCHANGED vs pre-upgrade (nvidia-smi)
+gpu:             NVIDIA GB10, compute cap 12.1 (sm_121)
+kernel:          6.12.0-264.24.1.el10_3.aarch64+64k — UNCHANGED (running)
+os:              RHEL 10.3
+toolkit:         /usr/local/cuda-13.5 (libcudart 13.5.76) — untouched
+tileiras:        sha256 275f65dc234202dc68d874ae29a014edfee1185a562a9d8ce4b745e95b69fa64 — UNCHANGED
+glibc (runtime): 2.39 — UNCHANGED (only glibc-DEVEL moved .el10_3.2 → .3)
+nvidia-driver:   620.70.10-1.el10 — UNCHANGED (the container TOOLKIT
+                 moved 1.20.2 → 1.20.3 — irrelevant to bare-metal compute)
+
+=== the boundary's honest scope (the natural experiment's actual class) ===
+INSTALLED but NOT BOOTED: kernel-64k 6.12.0-264.29.1 (vs running 264.24.1)
++ its matching kmod-nvidia-open-620.70.10-6.12.0-264.29.1. grub's
+saved_entry PINS 264.24.1 (checked: saved_entry=…-6.12.0-264.24.1…,
+boot_success=0) — the node will NOT auto-boot the new kernel; the
+driver/kmod boundary crosses ONLY when the owner flips the boot entry.
+
+So THIS upgrade class is USERSPACE-ONLY for the running compute stack:
+same driver binary, same kernel, same tileiras, same runtime glibc. The
+battery re-run below verifies the standing fingerprints reproduce
+through: (a) the reboot itself, (b) the 81-package userspace churn
+(nss, podman, container toolkits, rpm…), (c) a from-scratch staging +
+rebuild. Green = the CVE patch is free for this class — and the
+BOOT-BOUNDARY test (264.29.1 + its kmod) remains ARMED, pending the
+owner's boot flip, per the standing procedure (the AGENTS.md clause this
+round lands): a driver/kernel-boot fingerprint re-verification before
+new measurements count, per upgrade/boot.
+
+=== the gate (post-upgrade battery at the unchanged tree) ===
+tree:           dashi spike branch (main class d76e740 + the spike
+                patches — the gate's baseline arms run at MAIN's tree,
+                the spike arms on top), fork 9ecaa52e5 = v2027.01-ww1
+                + hooks, rustc 1.101.0 (org pin)
+procedure:      fresh bundle staging, cutile build, ternary_gpu_probe
+                (G1..G6, G12..G15 + AB arms) + siluglu_gpu_probe (G16,
+                own process — the a772 wedge class) + det-gate smoke +
+                arm. Every fingerprint == the pre-upgrade capture's
+                column → VERIFIED for this upgrade class; any shift →
+                the P1 finding, root-caused (the tileiras sha + driver
+                version + kernel version are all UNCHANGED, so a shift
+                would be a staging/build drift or a genuine
+                userspace-boundary finding — either way fail-closed,
+                the spikes blocked until resolved).
+
+— the #4 spikes + driver-gate agent, post-upgrade capture 2027-01-01 15:31 CET
