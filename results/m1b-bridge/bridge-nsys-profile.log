@@ -1,0 +1,11 @@
+det-gate: host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: rustc 1.101.0 (4fe83d837 2026-12-22)
+det-gate: gpu-offload arm (dashi #4 rung 3): ON vs OFF bit-identity gate
+det-gate-gpu-mlm: 4 steps, 64 seqs/step (256 tokens); cpu=8349.8 ms/step, gpu-batched=8452.9 ms/step (0.99x)
+det-gate-gpu-mlm: batched mixer window 0.443 ms/step (16 batched launches = steps x layers x 2, CPU companion window 1.301 ms/step at this shape)
+det-gate-gpu-mlm: param checksums cpu=0x3028a496b2fb80ec gpu=0x3028a496b2fb80ec (identical: true)
+det-gate-gpu-mlm: PASS — 4 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+Collecting data...
+Generating '/tmp/nsys-fdupont/nsys-report-a609.qdstrm'
+[1/1] [0%                          ] m1b-nsys.nsys-rep[1/1] [0%                          ] m1b-nsys.nsys-rep[1/1] [1%                          ] m1b-nsys.nsys-rep[1/1] [2%                          ] m1b-nsys.nsys-rep[1/1] [5%                          ] m1b-nsys.nsys-rep[1/1] [6%                          ] m1b-nsys.nsys-rep[1/1] [7%                          ] m1b-nsys.nsys-rep[1/1] [8%                          ] m1b-nsys.nsys-rep[1/1] [9%                          ] m1b-nsys.nsys-rep[1/1] [10%                         ] m1b-nsys.nsys-rep[1/1] [11%                         ] m1b-nsys.nsys-rep[1/1] [12%                         ] m1b-nsys.nsys-rep[1/1] [13%                         ] m1b-nsys.nsys-rep[1/1] [14%                         ] m1b-nsys.nsys-rep[1/1] [=15%                        ] m1b-nsys.nsys-rep[1/1] [=16%                        ] m1b-nsys.nsys-rep[1/1] [=17%                        ] m1b-nsys.nsys-rep[1/1] [==18%                       ] m1b-nsys.nsys-rep[1/1] [==19%                       ] m1b-nsys.nsys-rep[1/1] [==20%                       ] m1b-nsys.nsys-rep[1/1] [========42%                 ] m1b-nsys.nsys-rep[1/1] [=======================93%  ] m1b-nsys.nsys-rep[1/1] [=======================96%  ] m1b-nsys.nsys-rep[1/1] [========================98% ] m1b-nsys.nsys-rep[1/1] [========================100%] m1b-nsys.nsys-rep[1/1] [========================100%] m1b-nsys.nsys-rep
+Generated:
+	/tmp/m1b-nsys.nsys-rep

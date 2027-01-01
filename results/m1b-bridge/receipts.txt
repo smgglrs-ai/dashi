@@ -1,0 +1,90 @@
+dashi #4 M1b class 1 — the batched step-level mixer bridge: receipts
+=====================================================================
+Host: gx10-a772.local (aarch64, GB10, sm_121), driver 620.70.10, kernel 6.12.0-264.24.1 RUNNING
+(same platform as the M1a record — every fingerprint reproduced at the tip BEFORE any edit).
+Toolchain: rustc 1.101.0 (4fe83d837 2026-12-22), CUDA 13.5, cuda-oxide fork 9ecaa52e5, branch
+dashi4-m1b-bridge off main @ 279ca64. Binaries --release --features cutile; benches X925-pinned
+(taskset -c 5-9,15-19). Recipe: p=97 train_frac=0.4 B=64 d_model=128 n_heads=4 n_layers=2
+d_ff=512 lr=0.001 wd=0.01 model=tinymlm eval_every=1000 ckpt/resume_every=100 (the M1a manifest).
+
+BASELINE (main @ 279ca64, before any edit — baseline-*.log):
+- MG battery: MG1-MG6 ALL PASS (52 PASS / 0 FAIL, MG3 fault injection TRIPPED as designed),
+  G20 = 0x26606e4682d92640 EXACT; ternary + siluglu probes green (platform health).
+- 8-step det-gate: PASS, cpu=gpu=0xb8d5145adc928b84 EXACT (the tripwire; the committed M1a
+  detgate-8steps.log is a stale panic transcript — the checksum appears only in M1a receipts.txt,
+  so this baseline run re-established it at the tip).
+
+THE BRIDGE (one mixer launch per layer per step, seqs=64):
+- tinymlm_gpu.rs: init(t_len, d, n_layers, seqs) grows the global with the per-layer BATCHED
+  device slots (a_f/a_c/a_g/h at [seqs*n] seq-major, the kernel's own flat layout) + batched
+  pinned staging + batched scratch; warmup pays the JIT for BOTH forms (per-seq = the eval path,
+  batched = the training step); the anti-vacuity counter (batched_launches) + the window
+  accumulator (batched_window_secs) reset at init end; forward_mixer_batched/backward_mixer_batched
+  carry the M1a host-slot contract (GPU arm: h device-resident, the host flat UNREAD by the bwd;
+  fallback arm: per-seq companions on the flat slices — both phases consult the same liveness
+  condition so the arms always agree).
+- tinymlm.rs: batch_loss_and_backward — the loop interchange (per-seq x per-layer -> per-layer
+  x per-seq), every per-seq op chain VERBATIM on the seq-major flat slices (the flat IS the
+  kernel staging source: one pin copy per tensor per phase), QuantW hoisted once per layer
+  (data-independent; kills the 64x per-layer re-quantization, ~44 ms/step of CPU at this shape),
+  ONE join per mixer phase.
+- grokking.rs: detgate_loop_tinymlm(batched) — the Some(offload) transplant; arms A/B verbatim;
+  arm C asserts batched_launches == steps x layers x 2 (the VACUOUS-PASS tripwire) and prints
+  the measured mixer window.
+
+THE FIRST GATE RUN WAS RED (the tripwire did its job) — recorded honestly:
+- Step loss 3 diverged 4.239576 vs 4.2395754 (1 ulp), weights diverged at 248233/553600,
+  checksum gpu=0xd46ee2e0af7aed92 vs cpu=0xb8d5145adc928b84 (arm B intact); anti-vacuity
+  counter 32/32 (the batched path ran — the bug was IN it, not a silent fallback).
+- ROOT CAUSE (the new composition gate localized it in one run): the CROSS-SEQ GRADIENT FOLD
+  was interleaved ((seq, position) adds straight into the batch accumulator) — a DIFFERENT
+  reduction tree than the OFF arm's two-level fold (per-seq loss_and_backward completes the
+  seq's gradient vector; the caller folds grad_acc += grads_s per seq). (G_0 + G_1) is not
+  ((g_{0,0}+g_{0,1}+g_{0,2}) + g_{1,0}) + ... in f32. The tell: tok_emb's grads MATCHED (the
+  one site whose fold completed per-seq sums first — embedding_backward zero-then-scatter in a
+  per-seq scratch) while every interleaved site diverged.
+- FIX: per-seq gradient slabs — each seq's site accumulations complete in their own slab
+  (bit-identical by construction to the per-seq loss_and_backward gradient vector), then the
+  slabs fold sequences ascending exactly like the OFF arm caller's loop. Gated by the new
+  batched_composition_bit_matches_per_seq_fold test (d=32 AND d=128 shapes, CPU fallback —
+  the composition tier of the battery; green in default AND cutile builds).
+
+THE GATES (all at the changed tip):
+- 8-step det-gate: PASS — cpu=gpu=0xb8d5145adc928b84 (M1a's own checksum EXACT); anti-vacuity
+  32/32 batched launches; window 0.342 ms/step.
+- 64-step det-gate x3 (bench reps): PASS every time — cpu=gpu=0x1715b46384822e24 EXACT;
+  anti-vacuity 256/256; end-to-end cpu=799.6/800.4/799.9 vs gpu-batched=740.2/740.1/742.2
+  ms/step (1.08x); batched mixer window 0.332/0.332/0.352 ms/step.
+- 4-step nsys run: PASS, cpu=gpu=0x3028a496b2fb80ec (matches the M1a 4-step record EXACTLY).
+- MG battery re-run: 52 PASS / 0 FAIL, G20 = 0x26606e4682d92640 EXACT, MG6 0 mismatches,
+  BENCH-a 1.301 / BENCH-b 0.030 / BENCH-c 13.709 ms/window (the M1a class unchanged).
+- cargo test -p dashi-model: 70 passed cutile / 68 passed default (0 failed both).
+
+THE MEASURED STEP DECOMPOSITION (the projection vs the measured — honest):
+- mixer window: CPU companion 1.301 ms/step (BENCH-a) -> M1a per-seq wiring 13.4-13.8 ms/step
+  (BENCH-c, the recorded negative) -> M1b batched bridge 0.33-0.35 ms/step MEASURED IN-STEP
+  (the window accumulator). vs the CPU companion: 3.9x recovery; vs the M1a wiring form: ~40x.
+- THE PROJECTION (~0.08 ms/step, ~16x) DID NOT HOLD at this form: the projection counted
+  2 batched transfers/step; the landed bridge does 8 H2D + 8 D2H + 4 launches + 4 joins per
+  step AND ~1 MB/step of pinned-staging host copies — the staging memcpy is the new floor
+  (BENCH-b's pure launch+sync wall is still 0.030 ms). The API floor (88% of the per-seq cost)
+  IS gone; the next lever is the staging (compose into the pins) and the crossing count
+  (pack a_f/a_c/a_g) — both wiring-class, both M1b-class-2 candidates with the input side.
+- end-to-end: 799.6 -> 740.2 ms/step (1.08x) — the mixer window (~1 ms saved) PLUS the QuantW
+  per-layer hoist (~44 ms/step of dead re-quantization, the same kill the ternary bridge made).
+- nsys API deltas vs the M1a baseline (4-step det-gate, same harness): cuLaunchKernel
+  21039 -> 20046 (-993: the train-step mixer launches 1024 -> 16), cuMemcpyHtoDAsync
+  62052 -> 60040 (-2012), cuMemcpyDtoHAsync 22048 -> 20032 (-2016 = the exact predicted
+  train-step collapse), cuStreamSynchronize 21038 -> 20044 (-994). The ~20k remaining calls
+  are the EVAL path (per-seq by design, bit-identical either way).
+- nsys kernel deltas: mlgru_forward_wide 20513 -> 20010 instances (20000 eval per-seq + 8
+  batched train + 2 warmup), mlgru_backward_wide 513 -> 10 (8 batched train + 2 warmup);
+  batched bwd exec ~6.6 us/launch (the 64-seq scan) vs 3.89 us at seqs=1 — the scan cost is
+  still not the floor.
+
+Verdict: the M1a-batched MLGRU kernel form is IN the tinymlm training step — ONE mixer launch
+per layer per step at seqs=64 — bit-invisible through every gate (both M1a tripwire checksums +
+the 4-step nsys checksum reproduce EXACTLY), anti-vacuity-proven (the counter == steps x layers
+x 2, asserted in the gate), and the measured window is 0.33-0.35 ms/step (3.9x the CPU companion,
+~40x the M1a per-seq form, honestly below the ~16x projection — the staging floor, recorded
+as the next lever). BLOCKERS: none.

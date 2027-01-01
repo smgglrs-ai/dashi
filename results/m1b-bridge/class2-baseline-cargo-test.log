@@ -1,0 +1,7 @@
+# M1b class 2 baseline: cargo test --release --features cutile -p dashi-model @ 2e919eb
+# (the class-1 tip, before any class-2 edit; 2027-01-01 ~19:45 CET)
+running 70 tests
+test result: ok. 70 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.19s
+resume_gate: 4 passed; 0 failed (fresh-process resume bit-identity, both models)
+doc-tests: 0
+# Matches the class-1 receipt (70 passed cutile / 68 default).

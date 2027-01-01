@@ -22,17 +22,48 @@ fn main() {
             analyze_csv(&path);
         }
         Some("run") => {
+            // The M1b round's explicit ON-arm driver (dashi #4, behind
+            // `cutile`): `--gpu-offload` routes a tinymlm run's
+            // training step through the batched GPU composition (the
+            // mixer bridge + the input side). Without the feature the
+            // flag is unknown to parse_flags and errors — fail closed,
+            // never a silent CPU run.
+            #[cfg(feature = "cutile")]
+            let gpu_flag = args[2..].iter().any(|f| f == "--gpu-offload");
+            #[cfg(feature = "cutile")]
+            let run_flags: Vec<String> = args[2..]
+                .iter()
+                .filter(|f| !(gpu_flag && *f == "--gpu-offload"))
+                .cloned()
+                .collect();
+            #[cfg(feature = "cutile")]
+            let flags: &[String] = &run_flags;
+            #[cfg(not(feature = "cutile"))]
+            let flags: &[String] = &args[2..];
             let mut cfg = GrokConfig::default();
             let mut stem = PathBuf::from("results/grok-pilot");
             let mut resume: Option<PathBuf> = None;
             let mut parent_manifest: Option<PathBuf> = None;
             parse_flags(
-                &args[2..],
+                flags,
                 &mut cfg,
                 &mut stem,
                 &mut resume,
                 &mut parent_manifest,
             );
+            #[cfg(feature = "cutile")]
+            if gpu_flag {
+                if cfg.model != grokking::ModelKind::TinyMLM
+                    && cfg.model != grokking::ModelKind::TinyTernary
+                {
+                    eprintln!(
+                        "--gpu-offload requires --model tinymlm (the M1b batched arm) or --model \
+                         tiny-ternary (the production offload)"
+                    );
+                    std::process::exit(2);
+                }
+                cfg.gpu_offload = grokking::OffloadMode::MlmBatched;
+            }
             match resume {
                 None => run_pilot(&cfg, &stem),
                 Some(rp) => {

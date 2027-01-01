@@ -314,7 +314,16 @@ dashi-model/        the models: flat ParamStore (one
                     channel mixer, QAT latent weights quantized per-forward
                     with codes cached into the backward —
                     arXiv:2406.02528, docs/content/docs/science/
-                    matmul-free.md) + the Lm trait (lm.rs) both models
+                    matmul-free.md) + the M1b bridge (dashi #4, behind
+                    `cutile`): tinymlm_gpu.rs batch_step — the batched
+                    step-level mixer (ONE launch per layer per step at
+                    seqs=B, the per-seq×per-layer loop interchanged to
+                    per-layer phases), the input side + the FFN's
+                    identity-neutral sites on the landed rmsnorm/
+                    ternary classes (the silu site + the CE head stay
+                    CPU — the recorded next decisions); the det-gate
+                    tripwire pair M1a-exact + the M1a-equal anchor
+                    (results/m1b-bridge/) + the Lm trait (lm.rs) both models
                     implement so the experiment harness is model-agnostic
                     + the train_step/
                     train loop over dp_step + the experiment-capture layer

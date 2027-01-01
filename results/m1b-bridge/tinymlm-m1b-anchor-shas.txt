@@ -1,0 +1,18 @@
+# The M1b resume-tail anchor (the gen-2 pattern; dashi #4, 2027-01-01)
+# Recording host class: gx10-a772 (aarch64, cutile build, X925-pinned).
+# Identity: the M1b ON arm (the batched mixer bridge + the input side +
+# the FFN stretch — ONE launch per site per layer per step), driven by
+# the run path's explicit --gpu-offload (OffloadMode::MlmBatched, fail
+# closed, anti-vacuity asserted: 8800 input + 6800 ffn + 800 mixer
+# launches = steps x layers x 41).
+# fresh 0->200 vs resumed 100->200 (resume-100.dshk + parent manifest):
+#   chronology.dshl BYTE-IDENTICAL; step-200.dshk MATCH; resume-200.dshk MATCH.
+# BIT-INVARIANCE THROUGH THE WHOLE ROUND: all three shas EQUAL the M1a
+# anchor (the companion arm) — the det-gate's ON≡OFF bit-identity at
+# 8/64/4(nsys) steps extended to 200 steps + the resume machinery.
+chronology.dshl f8e6208b8dd02199b4734fb684470f8fb5ffae95ae706f49d3da1cae1e41864f
+step-200.dshk   c5d4c42fbc8096b0cef5f3ea7b84feb6bf185746f8438bb033d363a4193ea916
+resume-200.dshk 94bd185cf2576555dbf2f3a819071e7d959a8cc60db1088c8d05247dc8869ca7
+# (the stores live git-ignored at results/grok-tinymlm-m1b-*-store/ on
+#  the recording host — regenerable by replay from the seeds in the
+#  committed manifests.)

@@ -1,5 +1,51 @@
 # dashi status — current
 
+Last updated: 2027-01-01 night (dashi #4 **M1b — THE TINYMLM BRIDGE'S
+SECOND RUNG LANDED: THE BATCHED STEP-LEVEL MIXER BRIDGE + THE INPUT
+SIDE + THE IDENTITY-NEUTRAL FFN STRETCH, ALL GATES GREEN, THE ANCHOR
+EQUALS M1a'S**. The class records: issuecomment-8288070435 (class 1) +
+issuecomment-8289740392 (class 2 + the close); the receipts:
+`results/m1b-bridge/`; branch `dashi4-m1b-bridge` @ 2a5c485, pushed
+NOT merged (the owner's flip; M1a's branch WAS merged as 279ca64 =
+this round's base). THE BRIDGE (class 1): `tinymlm_gpu.rs` grew the
+TinyMLM batch_step (the detgate_loop transplant) — the per-seq ×
+per-layer loop interchanged to per-layer phases, ONE mixer launch per
+layer per step at seqs=64 (256 → 4 launches/step), the QuantW hoist
+(~44 ms/step of re-quant dead); the mixer window 1.301 → 0.33–0.35 ms
+(**3.9× measured vs the ~16× projection — the projection undercounted
+the pinned-staging memcpy, the new floor; BENCH-b's pure form is still
+0.030 ms — the staging/packing lever recorded**); end-to-end 800.9 →
+738.8–742.2 ms/step. THE INPUT SIDE (class 2): the per-t rmsnorm/
+ternary-accumulate loops onto the landed zero-delta classes (G11
+bit-identical, G5–G7 exact-product), batched across the 256 token-rows,
+fwd AND bwd — −44.3 ms/step (694.3–697.2 total). THE FFN STRETCH
+(identity-neutral only, as bounded): the n2 rmsnorm + the 3 projections
+batched — −152.5 ms/step more; **the silu site stayed CPU in BOTH arms
+(the seam — a declared identity increment if ever taken)**. TOTAL:
+**800.9 → 540.5–542.0 ms/step (1.48×); the 200-step anchor run 91 s →
+49 s (~1.85× run-path throughput)**. THE GATES: the det-gate tripwire
+pair M1a-EXACT at every tip (8-step 0xb8d5145adc928b84, 64-step
+0x1715b46384822e24 ×3, 4-step-under-nsys 0x3028a496b2fb80ec), the
+anti-vacuity counters asserted in the gate AND the run path (41
+launches/layer/step: 2 mixer + 22 input + 17 FFN); the gates caught
+TWO real first-run bugs (the cross-seq gradient fold order — 1 ulp at
+step 3; the n2 slice shadow — 15,520/22,32 grads diverging), both
+root-caused via the composition probes, both fixed — the fail-closed
+discipline's receipts; the probe battery unchanged (MG 52/0, G20
+0x26606e4682d92640 exact; ternary 203/0; siluglu 39/0 — no new kernel
+surfaces, no G21 needed); the FD proptests green; **THE ANCHOR: fresh
+0→200 vs resumed 100→200, both ON arm — chronology.dshl
+BYTE-IDENTICAL, step-200/resume-200 MATCH, all three shas EQUAL
+M1a's (f8e6208b…/c5d4c42f…/94bd185c…) — bit-invariance through the
+whole round at 200 steps + the resume machinery**; the feature-off
+laptop battery green at the tip (242/0). NEXT-DECISION (the owner's):
+(1) M2 — the export at the anchor (the groom's scope: the GGUF tinymlm
+arm; the anchor exists + the throughput question answered — unblocked);
+(2) the M1c candidates: the CE head/embedding/lm_head offload (the
+biggest remaining CPU share) + the silu-glu seam swap (both arms to
+the companions, a NEW pair + a NEW anchor, M1a/M1b's the predecessors);
+(3) the staging/packing lever (0.33 → ~0.08 ms/window).
+
 Last updated: 2027-01-01 evening (dashi #4 **M1a — THE TINYMLM BRIDGE'S
 OPENING SPIKE: THE MLGRU T-SCAN KERNELS ARE BIT-EXACT, THE RECOVERY
 VERDICT IS MEASURED BOTH WAYS, AND THE ANCHOR IS LAID**. The groom's
