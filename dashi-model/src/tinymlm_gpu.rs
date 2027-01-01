@@ -165,8 +165,11 @@ pub struct MlgruGpu {
     // killed the shared bop/bd_op/bd_a_* scratch and their pins: `op`
     // is per-layer persistent in the slots, `d_op` hands off
     // device-resident from the output-bwd phase's packed output, and
-    // `d_a_*` land in the input-bwd phase's `da3` staging flat directly.
+    // `d_a_*` land in dedicated rank-2 device slots directly.
     bslots: Vec<BatchSlots>,
+    bd_a_f: Arc<Tensor<f32>>,
+    bd_a_c: Arc<Tensor<f32>>,
+    bd_a_g: Arc<Tensor<f32>>,
     bpin_a3: PinnedHostBuffer<f32>,
     bpin_d_op: PinnedHostBuffer<f32>,
     // the M1b class-2 input side: the kernel handles (SAME stream),
@@ -181,7 +184,6 @@ pub struct MlgruGpu {
     dy2: Arc<Tensor<f32>>,
     d_no: Arc<Tensor<f32>>,
     o_out: Arc<Tensor<f32>>,
-    da3: Arc<Tensor<f32>>,
     nfg: Arc<Tensor<f32>>,
     fcg_out: Arc<Tensor<f32>>,
     d_n1: Arc<Tensor<f32>>,
@@ -401,7 +403,9 @@ pub fn init(
     let dy2_buf = mk_dev(&[2 * bm])?;
     let d_no_buf = mk_dev(&[bm])?;
     let o_out_buf = mk_dev(&[2 * bm + dd])?;
-    let da3_buf = mk_dev(&[3 * bm])?;
+    let bdaf_buf = mk_dev(&[bn, 1])?;
+    let bdac_buf = mk_dev(&[bn, 1])?;
+    let bdag_buf = mk_dev(&[bn, 1])?;
     let nfg_buf = mk_dev(&[3 * bm])?;
     let fcg_out_buf = mk_dev(&[6 * bm + 3 * dd])?;
     let d_n1_buf = mk_dev(&[bm])?;
@@ -514,6 +518,9 @@ pub fn init(
         pin_d_a_c,
         pin_d_a_g,
         bslots,
+        bd_a_f: bdaf_buf,
+        bd_a_c: bdac_buf,
+        bd_a_g: bdag_buf,
         bpin_a3,
         bpin_d_op,
         rung4,
@@ -524,7 +531,6 @@ pub fn init(
         dy2: dy2_buf,
         d_no: d_no_buf,
         o_out: o_out_buf,
-        da3: da3_buf,
         nfg: nfg_buf,
         fcg_out: fcg_out_buf,
         d_n1: d_n1_buf,
@@ -655,8 +661,8 @@ pub fn init(
         // The M1c packed form: ONE packed H2D into bslots[0].a3, the
         // launch reading its slot views; the bwd reads the o_out
         // d_op view (the output-bwd phase's own packed output — the
-        // device-resident handoff) and writes the da3 views (the
-        // input-bwd phase's staging flat — pre-populated, never staged
+        // device-resident handoff) and writes the bd_a_* slots (the
+        // input-bwd phase's own operands — pre-populated, never staged
         // from host in the GPU arm).
         gpu.bpin_a3.as_mut_slice().fill(0.0);
         gpu.bpin_d_op.as_mut_slice().fill(0.0);
@@ -668,9 +674,9 @@ pub fn init(
         let af_v = Arc::new(slot_view_f32(&gpu.bslots[0].a3, 0, bn));
         let ac_v = Arc::new(slot_view_f32(&gpu.bslots[0].a3, bn, bn));
         let ag_v = Arc::new(slot_view_f32(&gpu.bslots[0].a3, 2 * bn, bn));
-        let daf_v = Arc::new(slot_view_f32(&gpu.da3, 0, bn));
-        let dac_v = Arc::new(slot_view_f32(&gpu.da3, bn, bn));
-        let dag_v = Arc::new(slot_view_f32(&gpu.da3, 2 * bn, bn));
+        let daf_v = Arc::clone(&gpu.bd_a_f);
+        let dac_v = Arc::clone(&gpu.bd_a_c);
+        let dag_v = Arc::clone(&gpu.bd_a_g);
         unsafe {
             gpu.kern
                 .forward_async_on(
@@ -1320,10 +1326,10 @@ fn batched_bwd_fallback(
 /// phase's own packed output device-resident (the `o_out` slot view;
 /// the same stream's FIFO order guarantees it postdates that phase's
 /// join), the `a_*` read the forward's packed slot views, and the
-/// `d_a_*` outputs land in the input-bwd phase's `da3` staging flat
-/// directly (its slot views — the phase never stages from host in the
-/// GPU arm; the host `d_a_*` flats stay ZERO, the fallback path's own
-/// inputs).
+/// `d_a_*` outputs land in dedicated rank-2 device slots directly (the
+/// kernel's own scatter-target form; the input-bwd phase reads their
+/// rank-1 views — never staged from host in the GPU arm; the host
+/// `d_a_*` flats stay ZERO, the fallback path's own inputs).
 #[allow(clippy::too_many_arguments)]
 pub fn backward_mixer_batched(
     layer: usize,
@@ -1351,9 +1357,9 @@ pub fn backward_mixer_batched(
         return;
     }
     // enqueue: ONE bwd launch, zero crossings, the phase's single join
-    // (the da3 the launch writes is consumed by the input-bwd phase's
-    // own launches — stream-ordered; the join holds the pin-reuse
-    // discipline for the phases that follow)
+    // (the bd_a_* the launch writes are consumed by the input-bwd
+    // phase's own launches — stream-ordered; the join holds the
+    // pin-reuse discipline for the phases that follow)
     let t0 = Instant::now();
     let bn = seqs * t_len * d;
     let stream = gpu.stream.clone();
@@ -1362,9 +1368,9 @@ pub fn backward_mixer_batched(
     let ac_v = Arc::new(slot_view_f32(&slots.a3, bn, bn));
     let ag_v = Arc::new(slot_view_f32(&slots.a3, 2 * bn, bn));
     let d_op_v = Arc::new(slot_view_f32(&gpu.o_out, 0, bn));
-    let daf_v = Arc::new(slot_view_f32(&gpu.da3, 0, bn));
-    let dac_v = Arc::new(slot_view_f32(&gpu.da3, bn, bn));
-    let dag_v = Arc::new(slot_view_f32(&gpu.da3, 2 * bn, bn));
+    let daf_v = Arc::clone(&gpu.bd_a_f);
+    let dac_v = Arc::clone(&gpu.bd_a_c);
+    let dag_v = Arc::clone(&gpu.bd_a_g);
     unsafe {
         gpu.kern
             .backward_async_on(
@@ -1783,8 +1789,8 @@ pub fn backward_output_batched(
 
 /// The mixer's input-side backward (the M1b class-2 form): the f/c/g
 /// transposes, STEs and gain rmsnorm backwards (9 launches) reading
-/// the mixer backward's DEVICE-RESIDENT `d_a_f/c/g` (the `da3` flat's
-/// slot views — the M1c packing: NO staging, the same stream's FIFO
+/// the mixer backward's DEVICE-RESIDENT `d_a_f/c/g` (the dedicated
+/// slots' rank-1 views — the M1c packing: NO staging, the same stream's FIFO
 /// order guarantees the writes postdate the mixer backward's join)
 /// and drained by ONE packed D2H + the join; then the host `d_n1`
 /// assembly (the OFF arm's own `(d_f + d_c) + d_g` order), ONE
@@ -1824,14 +1830,14 @@ pub fn backward_input_batched(
     let bm = rows * d;
     let dd = d * d;
     // NO staging: the mixer backward wrote `d_a_f/c/g` straight into
-    // the `da3` flat device-resident (the M1c packing — the phase
-    // reads its slot views; the same stream's FIFO order guarantees
+    // the dedicated rank-2 device slots (the M1c packing — the phase
+    // reads their rank-1 views; the same stream's FIFO order guarantees
     // the writes postdate the mixer backward launch, which joined)
     let stream = gpu.stream.clone();
     let sl = &gpu.islots[layer];
-    let daf = Arc::new(slot_view_f32(&gpu.da3, 0, bm));
-    let dac = Arc::new(slot_view_f32(&gpu.da3, bm, bm));
-    let dag = Arc::new(slot_view_f32(&gpu.da3, 2 * bm, bm));
+    let daf = Arc::new(slot_view_f32(&gpu.bd_a_f, 0, bm));
+    let dac = Arc::new(slot_view_f32(&gpu.bd_a_c, 0, bm));
+    let dag = Arc::new(slot_view_f32(&gpu.bd_a_g, 0, bm));
     let cf = Arc::new(slot_view_i8(&sl.codes, 0, dd));
     let cc = Arc::new(slot_view_i8(&sl.codes, dd, dd));
     let cg = Arc::new(slot_view_i8(&sl.codes, 2 * dd, dd));
