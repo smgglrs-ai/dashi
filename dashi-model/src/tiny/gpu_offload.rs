@@ -22,6 +22,14 @@
 //! explicit NearestEven+no-FTZ = IEEE), so this class preserves the
 //! ON≡OFF invariant bit-for-bit. The remaining stages run the SAME CPU
 //! kernels the production per-sequence path calls, over the flat batch.
+//! THE WHOLE-STEP ASYNC SWEEP (the L-B round): every post-phase-0
+//! launch is enqueued WITHOUT blocking (`*_async_on` — `sync_on`
+//! executes-and-blocks per launch, the absmean round's finding), the
+//! host blocking only at the ~2/layer host-consumption joins (the d2h
+//! reads the residual/accumulation loops consume — 21 context syncs per
+//! step, down from 31); same stream, same FIFO order, same kernels —
+//! scheduling-only, the dependency analysis on #4 is the safety
+//! contract.
 //!
 //! # The bit-identity argument
 //!
@@ -429,9 +437,12 @@ impl GpuOffload {
         h2d(&self.stream, dev, pin);
     }
 
-    /// One rmsnorm forward launch: `out` rows × `width` over the
-    /// device-resident `x`, the gain at `gain_off` (the G11-gated
-    /// kernel — bit-identical to the production CPU rmsnorm).
+    /// One rmsnorm forward launch, ENQUEUED ASYNC (the whole-step L-B
+    /// sweep): `out` rows × `width` over the device-resident `x`, the
+    /// gain at `gain_off` (the G11-gated kernel — bit-identical to the
+    /// production CPU rmsnorm). Same-stream FIFO order + struct-owned
+    /// buffers + the d2h joins = the `async_on` contract (dashi #4, the
+    /// sweep's design note).
     fn rms_fwd(
         &self,
         out: &Arc<Tensor<f32>>,
@@ -441,14 +452,20 @@ impl GpuOffload {
         width: usize,
     ) {
         let w = Arc::new(slot_view_f32(&self.gains_dev, gain_off, width));
-        self.rung4
-            .rmsnorm_forward_into(out, x, &w, rows, width, EPS)
-            .expect("offload rmsnorm fwd");
+        // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+        // same-stream order, struct-owned buffers, d2h joins at every
+        // host-consumption site.
+        unsafe {
+            self.rung4
+                .rmsnorm_forward_async_on(out, x, &w, rows, width, EPS)
+        }
+        .expect("offload rmsnorm fwd");
     }
 
     /// One rmsnorm backward launch into the shared row buffers
-    /// (`dx_dev`/`dw_dev`); the caller D2Hs and consumes them before the
-    /// next site's launch.
+    /// (`dx_dev`/`dw_dev`), ENQUEUED ASYNC (the whole-step L-B sweep);
+    /// the caller D2Hs and consumes them before the next site's launch.
+    /// Same contract as [`Self::rms_fwd`].
     fn rms_bwd(
         &self,
         x: &Arc<Tensor<f32>>,
@@ -458,9 +475,22 @@ impl GpuOffload {
         width: usize,
     ) {
         let w = Arc::new(slot_view_f32(&self.gains_dev, gain_off, width));
-        self.rung4
-            .rmsnorm_backward_into(&self.dx_dev, &self.dw_dev, x, &w, d_out, rows, width, EPS)
-            .expect("offload rmsnorm bwd");
+        // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+        // same-stream order, struct-owned buffers, d2h joins at every
+        // host-consumption site.
+        unsafe {
+            self.rung4.rmsnorm_backward_async_on(
+                &self.dx_dev,
+                &self.dw_dev,
+                x,
+                &w,
+                d_out,
+                rows,
+                width,
+                EPS,
+            )
+        }
+        .expect("offload rmsnorm bwd");
     }
 
     /// The batched step: `seqs_tokens` holds `self.seqs` sequences of
@@ -622,8 +652,11 @@ impl GpuOffload {
             for j in 0..3 {
                 let p = &ps[j];
                 let out_view = slot_view_f32(&self.qkv_dev, j * tokens * d, tokens * d);
-                self.tern
-                    .accumulate_batched_wide_into(
+                // SAFETY: whole-step dependency analysis (dashi #4):
+                // FIFO same-stream order, struct-owned buffers, d2h
+                // joins at every host-consumption site.
+                unsafe {
+                    self.tern.accumulate_batched_wide_async_on(
                         &out_view,
                         &self.normed1_dev[l],
                         &Arc::new(slot_view_i8(&self.codes_dev, p.lat_off, p.n * p.k)),
@@ -633,15 +666,19 @@ impl GpuOffload {
                         p.k,
                         W,
                     )
-                    .expect("offload qkv fwd");
+                }
+                .expect("offload qkv fwd");
             }
             // attention: ONE batched launch over the causal
             // block-diagonal multi-head batch (the bitexact-exp class —
             // bit-identical to the production path's companion by the
             // AB gates; attn_raw device-resident for the backward's
             // attn_sub site)
-            self.rung4
-                .attention_forward_batched_into(
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.rung4.attention_forward_batched_async_on(
                     &self.attn_raw_dev[l],
                     &Arc::new(slot_view_f32(&self.qkv_dev, 0, tokens * d)),
                     &Arc::new(slot_view_f32(&self.qkv_dev, tokens * d, tokens * d)),
@@ -652,11 +689,13 @@ impl GpuOffload {
                     hd,
                     d,
                 )
-                .expect("offload attention fwd");
-            d2h(&self.stream, &mut self.qkv_pin, &self.qkv_dev);
-            let q = self.qkv_pin.as_slice()[0..tokens * d].to_vec();
-            let k = self.qkv_pin.as_slice()[tokens * d..2 * tokens * d].to_vec();
-            let v_ = self.qkv_pin.as_slice()[2 * tokens * d..3 * tokens * d].to_vec();
+            }
+            .expect("offload attention fwd");
+            // the qkv readback ENQUEUED without its own join (the L-B
+            // sweep): the copy is stream-ordered after the accumulates,
+            // and the host copy-out below rides the wo_out join — one
+            // fewer sync per layer, same data
+            d2h_nowait(&self.stream, &mut self.qkv_pin, &self.qkv_dev);
 
             // attn sub-norm → n_o → wo → residual (resident n_o for the
             // STE; the rmsnorm launch reads attn_raw device-side)
@@ -668,8 +707,11 @@ impl GpuOffload {
                 d,
             );
             let p_wo = &ps[3];
-            self.tern
-                .accumulate_batched_wide_into(
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.tern.accumulate_batched_wide_async_on(
                     &slot_view_f32(&self.wo_out_dev, 0, tokens * d),
                     &self.n_o_dev[l],
                     &Arc::new(slot_view_i8(&self.codes_dev, p_wo.lat_off, p_wo.n * p_wo.k)),
@@ -679,8 +721,13 @@ impl GpuOffload {
                     p_wo.k,
                     W,
                 )
-                .expect("offload wo fwd");
-            d2h(&self.stream, &mut self.wo_out_pin, &self.wo_out_dev);
+            }
+            .expect("offload wo fwd");
+            d2h_nowait(&self.stream, &mut self.wo_out_pin, &self.wo_out_dev);
+            sync_ctx(&self.stream);
+            let q = self.qkv_pin.as_slice()[0..tokens * d].to_vec();
+            let k = self.qkv_pin.as_slice()[tokens * d..2 * tokens * d].to_vec();
+            let v_ = self.qkv_pin.as_slice()[2 * tokens * d..3 * tokens * d].to_vec();
             let mut x_attn = x.clone();
             for ti in 0..tokens {
                 for e in 0..d {
@@ -703,8 +750,11 @@ impl GpuOffload {
             for j in 0..2 {
                 let p = &ps[4 + j];
                 let out_view = slot_view_f32(&self.gu_dev[l], j * tokens * f, tokens * f);
-                self.tern
-                    .accumulate_batched_wide_into(
+                // SAFETY: whole-step dependency analysis (dashi #4):
+                // FIFO same-stream order, struct-owned buffers, d2h
+                // joins at every host-consumption site.
+                unsafe {
+                    self.tern.accumulate_batched_wide_async_on(
                         &out_view,
                         &self.normed2_dev[l],
                         &Arc::new(slot_view_i8(&self.codes_dev, p.lat_off, p.n * p.k)),
@@ -714,16 +764,26 @@ impl GpuOffload {
                         p.k,
                         W,
                     )
-                    .expect("offload gate/up fwd");
+                }
+                .expect("offload gate/up fwd");
             }
             // silu-glu ON GPU (the silu-glu rung): gu stays
             // device-resident (the backward's glu kernel re-reads it),
             // h written device-side — the gu D2H / CPU silu-glu / h H2D
             // crossings die; the bitexact exp class, identical to the
             // CPU companion per GL1
-            self.rung4
-                .silu_glu_forward_wide_into(&self.h_dev[l], &self.gu_dev[l], tokens * f, W)
-                .expect("offload silu-glu fwd");
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.rung4.silu_glu_forward_wide_async_on(
+                    &self.h_dev[l],
+                    &self.gu_dev[l],
+                    tokens * f,
+                    W,
+                )
+            }
+            .expect("offload silu-glu fwd");
             // h device-resident for the backward's ffn_sub site → ONE
             // rmsnorm launch into the n_d STE operand
             self.rms_fwd(
@@ -734,8 +794,11 @@ impl GpuOffload {
                 f,
             );
             let p_down = &ps[6];
-            self.tern
-                .accumulate_batched_wide_into(
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.tern.accumulate_batched_wide_async_on(
                     &slot_view_f32(&self.down_out_dev, 0, tokens * d),
                     &self.n_d_dev[l],
                     &Arc::new(slot_view_i8(
@@ -749,8 +812,10 @@ impl GpuOffload {
                     p_down.k,
                     W,
                 )
-                .expect("offload down fwd");
-            d2h(&self.stream, &mut self.down_out_pin, &self.down_out_dev);
+            }
+            .expect("offload down fwd");
+            d2h_nowait(&self.stream, &mut self.down_out_pin, &self.down_out_dev);
+            sync_ctx(&self.stream);
             let mut x_out = x_attn.clone();
             for ti in 0..tokens {
                 for e in 0..d {
@@ -782,8 +847,11 @@ impl GpuOffload {
             .as_mut_slice()
             .copy_from_slice(model.params.view_at(model.lm_head));
         self.h2d(&self.w_lm_dev, &self.w_lm_pin);
-        self.rung4
-            .lm_head_forward_wide_into(
+        // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+        // same-stream order, struct-owned buffers, d2h joins at every
+        // host-consumption site.
+        unsafe {
+            self.rung4.lm_head_forward_wide_async_on(
                 &self.logits_dev,
                 &self.normed_f_dev,
                 &self.w_lm_dev,
@@ -792,8 +860,10 @@ impl GpuOffload {
                 d,
                 W,
             )
-            .expect("offload lm fwd");
-        d2h(&self.stream, &mut self.logits_pin, &self.logits_dev);
+        }
+        .expect("offload lm fwd");
+        d2h_nowait(&self.stream, &mut self.logits_pin, &self.logits_dev);
+        sync_ctx(&self.stream);
 
         // per-sequence losses: ONE softmax-CE launch over all token rows
         // (the bitexact exp+ln class — the identity seam; the position-3
@@ -810,16 +880,21 @@ impl GpuOffload {
             tp[tokens - 1] = 0.0;
         }
         self.h2d(&self.ce_target_dev, &self.ce_target_pin);
-        self.rung4
-            .softmax_ce_forward_bitexact_into(
+        // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+        // same-stream order, struct-owned buffers, d2h joins at every
+        // host-consumption site.
+        unsafe {
+            self.rung4.softmax_ce_forward_bitexact_async_on(
                 &self.ce_loss_dev,
                 &self.logits_dev,
                 &self.ce_target_dev,
                 tokens,
                 v,
             )
-            .expect("offload ce fwd");
-        d2h(&self.stream, &mut self.ce_loss_pin, &self.ce_loss_dev);
+        }
+        .expect("offload ce fwd");
+        d2h_nowait(&self.stream, &mut self.ce_loss_pin, &self.ce_loss_dev);
+        sync_ctx(&self.stream);
         let mut batch_loss_sum = 0.0f32;
         for s in 0..self.seqs {
             let mut total = 0.0f32;
@@ -866,8 +941,11 @@ impl GpuOffload {
                 }
             }
             self.h2d(&self.ce_delta_dev, &self.ce_delta_pin);
-            self.rung4
-                .softmax_ce_backward_bitexact_into(
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.rung4.softmax_ce_backward_bitexact_async_on(
                     &self.d_logits_dev,
                     &self.logits_dev,
                     &self.ce_delta_dev,
@@ -875,9 +953,13 @@ impl GpuOffload {
                     tokens,
                     v,
                 )
-                .expect("offload ce bwd");
-            self.rung4
-                .lm_head_dx_wide_into(
+            }
+            .expect("offload ce bwd");
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.rung4.lm_head_dx_wide_async_on(
                     &self.dn_dev,
                     &self.w_lm_dev,
                     &self.d_logits_dev,
@@ -886,9 +968,13 @@ impl GpuOffload {
                     d,
                     W,
                 )
-                .expect("offload lm dx");
-            self.rung4
-                .lm_head_dw_segmented_wide_into(
+            }
+            .expect("offload lm dx");
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.rung4.lm_head_dw_segmented_wide_async_on(
                     &self.lm_dw_dev,
                     &self.d_logits_dev,
                     &self.normed_f_dev,
@@ -898,7 +984,8 @@ impl GpuOffload {
                     seq,
                     W,
                 )
-                .expect("offload lm dw");
+            }
+            .expect("offload lm dw");
             self.rms_bwd(
                 &self.x_final_dev,
                 self.final_gain_off,
@@ -906,8 +993,13 @@ impl GpuOffload {
                 tokens,
                 d,
             );
-            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
-            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            // the three head-backward reads share ONE join (the L-B
+            // sweep): the dx/dw row pair and the lm_dw batched read are
+            // all consumed by the host loops below
+            d2h_len_nowait(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
+            d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            d2h_nowait(&self.stream, &mut self.lm_dw_pin, &self.lm_dw_dev);
+            sync_ctx(&self.stream);
             let mut final_scratch = vec![0.0f32; d];
             for s in 0..self.seqs {
                 for e in final_scratch.iter_mut() {
@@ -928,7 +1020,6 @@ impl GpuOffload {
             // the lm_head d_w: ONE batched read, copied into the
             // (disjoint) range — the kernel already computed the
             // harness's exact accumulation chain from 0
-            d2h(&self.stream, &mut self.lm_dw_pin, &self.lm_dw_dev);
             grads[off_lm..off_lm + v * d].copy_from_slice(&self.lm_dw_pin.as_slice()[..v * d]);
         }
 
@@ -950,8 +1041,11 @@ impl GpuOffload {
             self.d_resid_pin.as_mut_slice().copy_from_slice(&d_resid);
             self.h2d(&self.d_resid_dev, &self.d_resid_pin);
             let p_down = &ps[6];
-            self.tern
-                .transpose_batched_wide_into(
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.tern.transpose_batched_wide_async_on(
                     &slot_view_f32(&self.d_nd_dev, 0, tokens * f),
                     &self.d_resid_dev,
                     &Arc::new(slot_view_i8(
@@ -965,9 +1059,13 @@ impl GpuOffload {
                     p_down.k,
                     W,
                 )
-                .expect("offload down transpose");
-            self.tern
-                .ste_grad_segmented_wide_into(
+            }
+            .expect("offload down transpose");
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.tern.ste_grad_segmented_wide_async_on(
                     &slot_view_f32(&self.dl_dev, p_down.lat_off, p_down.n * p_down.k),
                     &self.d_resid_dev,
                     &self.n_d_dev[l],
@@ -977,7 +1075,8 @@ impl GpuOffload {
                     seq,
                     W,
                 )
-                .expect("offload down ste");
+            }
+            .expect("offload down ste");
             // ffn_sub backward: ONE launch (h device-resident from the
             // forward, d_nd straight off the transpose output), then the
             // per-seq accumulation loop reads the precomputed rows
@@ -988,7 +1087,7 @@ impl GpuOffload {
                 tokens,
                 f,
             );
-            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * f);
+            d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * f);
 
             // silu-glu backward ON GPU (the silu-glu rung): d_h reads
             // the rms backward's d_x output device-side, g/u are
@@ -997,15 +1096,63 @@ impl GpuOffload {
             // D2H / CPU per-(s,t) glu loop / dgu H2D crossings die;
             // ELEMENTWISE, so the whole-batch launch is bit-identical
             // to the companion's per-row form (GL2)
-            self.rung4
-                .silu_glu_backward_wide_into(
+            //
+            // L-B sweep: the silu-glu backward + the gate/up
+            // transposes/STEs + the dgx readback are ENQUEUED BEFORE
+            // the fsub join — the whole device-side chain below the
+            // ffn_sub rmsnorm is independent of the host's fsub loop
+            // (the loop reads dw_pin, which nothing below touches),
+            // so ONE join covers both
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.rung4.silu_glu_backward_wide_async_on(
                     &self.dgu_dev,
                     &self.gu_dev[l],
                     &self.dx_dev,
                     tokens * f,
                     W,
                 )
-                .expect("offload silu-glu bwd");
+            }
+            .expect("offload silu-glu bwd");
+            for j in 0..2 {
+                let p = &ps[4 + j];
+                // SAFETY: whole-step dependency analysis (dashi #4):
+                // FIFO same-stream order, struct-owned buffers, d2h
+                // joins at every host-consumption site.
+                unsafe {
+                    self.tern.transpose_batched_wide_async_on(
+                        &slot_view_f32(&self.dgx_ux_dev, j * tokens * d, tokens * d),
+                        &Arc::new(slot_view_f32(&self.dgu_dev, j * tokens * f, tokens * f)),
+                        &Arc::new(slot_view_i8(&self.codes_dev, p.lat_off, p.n * p.k)),
+                        scales[l * 7 + 4 + j],
+                        tokens,
+                        p.n,
+                        p.k,
+                        W,
+                    )
+                }
+                .expect("offload gate/up transpose");
+                // SAFETY: whole-step dependency analysis (dashi #4):
+                // FIFO same-stream order, struct-owned buffers, d2h
+                // joins at every host-consumption site.
+                unsafe {
+                    self.tern.ste_grad_segmented_wide_async_on(
+                        &slot_view_f32(&self.dl_dev, p.lat_off, p.n * p.k),
+                        &Arc::new(slot_view_f32(&self.dgu_dev, j * tokens * f, tokens * f)),
+                        &self.normed2_dev[l],
+                        tokens,
+                        p.n,
+                        p.k,
+                        seq,
+                        W,
+                    )
+                }
+                .expect("offload gate/up ste");
+            }
+            d2h_nowait(&self.stream, &mut self.dgx_ux_pin, &self.dgx_ux_dev);
+            sync_ctx(&self.stream);
 
             let mut fsub_scratch = vec![0.0f32; f];
             for s in 0..self.seqs {
@@ -1022,34 +1169,6 @@ impl GpuOffload {
                     grads[off_ffn_sub + e] += fsub_scratch[e];
                 }
             }
-            for j in 0..2 {
-                let p = &ps[4 + j];
-                self.tern
-                    .transpose_batched_wide_into(
-                        &slot_view_f32(&self.dgx_ux_dev, j * tokens * d, tokens * d),
-                        &Arc::new(slot_view_f32(&self.dgu_dev, j * tokens * f, tokens * f)),
-                        &Arc::new(slot_view_i8(&self.codes_dev, p.lat_off, p.n * p.k)),
-                        scales[l * 7 + 4 + j],
-                        tokens,
-                        p.n,
-                        p.k,
-                        W,
-                    )
-                    .expect("offload gate/up transpose");
-                self.tern
-                    .ste_grad_segmented_wide_into(
-                        &slot_view_f32(&self.dl_dev, p.lat_off, p.n * p.k),
-                        &Arc::new(slot_view_f32(&self.dgu_dev, j * tokens * f, tokens * f)),
-                        &self.normed2_dev[l],
-                        tokens,
-                        p.n,
-                        p.k,
-                        seq,
-                        W,
-                    )
-                    .expect("offload gate/up ste");
-            }
-            d2h(&self.stream, &mut self.dgx_ux_pin, &self.dgx_ux_dev);
 
             // d_normed2 = dg_x + du_x (gate first — the fixed order) staged
             // per row, ffn_norm backward as ONE launch over the
@@ -1074,26 +1193,21 @@ impl GpuOffload {
                 tokens,
                 d,
             );
-            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
-            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
-            let mut fnorm_scratch = vec![0.0f32; d];
+            d2h_len_nowait(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
+            d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            sync_ctx(&self.stream);
+            // L-B sweep: the residual (d_x_attn, reads dx_pin) precedes
+            // the wo chain's H2D (a true data dependency), but the
+            // gains loop below reads only dw_pin — it is hoisted below
+            // the wo-chain launches so its host time overlaps the GPU
+            // chain. The attn_sub pair memcpys that REWRITE dx/dw_pin
+            // are enqueued only after the gains loop — the pin-rewrite
+            // discipline (the dependency analysis on #4).
             let mut d_x_attn = d_resid.clone();
-            for s in 0..self.seqs {
-                for e in fnorm_scratch.iter_mut() {
-                    *e = 0.0;
-                }
-                for t in 0..seq {
-                    let ti = s * seq + t;
-                    for e in 0..d {
-                        fnorm_scratch[e] += self.dw_pin.as_slice()[ti * d + e];
-                    }
-                    for e in 0..d {
-                        d_x_attn[ti * d + e] =
-                            d_x_attn[ti * d + e] + self.dx_pin.as_slice()[ti * d + e];
-                    }
-                }
+            for ti in 0..tokens {
                 for e in 0..d {
-                    grads[off_ffn_norm + e] += fnorm_scratch[e];
+                    d_x_attn[ti * d + e] =
+                        d_x_attn[ti * d + e] + self.dx_pin.as_slice()[ti * d + e];
                 }
             }
 
@@ -1103,8 +1217,11 @@ impl GpuOffload {
             self.d_xattn_pin.as_mut_slice().copy_from_slice(&d_x_attn);
             self.h2d(&self.d_xattn_dev, &self.d_xattn_pin);
             let p_wo = &ps[3];
-            self.tern
-                .transpose_batched_wide_into(
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.tern.transpose_batched_wide_async_on(
                     &slot_view_f32(&self.d_no_dev, 0, tokens * d),
                     &self.d_xattn_dev,
                     &Arc::new(slot_view_i8(&self.codes_dev, p_wo.lat_off, p_wo.n * p_wo.k)),
@@ -1114,9 +1231,13 @@ impl GpuOffload {
                     p_wo.k,
                     W,
                 )
-                .expect("offload wo transpose");
-            self.tern
-                .ste_grad_segmented_wide_into(
+            }
+            .expect("offload wo transpose");
+            // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+            // same-stream order, struct-owned buffers, d2h joins at
+            // every host-consumption site.
+            unsafe {
+                self.tern.ste_grad_segmented_wide_async_on(
                     &slot_view_f32(&self.dl_dev, p_wo.lat_off, p_wo.n * p_wo.k),
                     &self.d_xattn_dev,
                     &self.n_o_dev[l],
@@ -1126,7 +1247,8 @@ impl GpuOffload {
                     seq,
                     W,
                 )
-                .expect("offload wo ste");
+            }
+            .expect("offload wo ste");
             // attn_sub backward: ONE launch (attn_raw device-resident from
             // the forward, d_no straight off the transpose output); the
             // d_attn_raw rows come back for the CPU attention backward
@@ -1137,8 +1259,27 @@ impl GpuOffload {
                 tokens,
                 d,
             );
-            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
-            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            // the hoisted ffn_norm gains loop (the harness's own
+            // per-seq grouping, bit-identical to the interleaved form —
+            // per-element op order unchanged by the split)
+            let mut fnorm_scratch = vec![0.0f32; d];
+            for s in 0..self.seqs {
+                for e in fnorm_scratch.iter_mut() {
+                    *e = 0.0;
+                }
+                for t in 0..seq {
+                    let ti = s * seq + t;
+                    for e in 0..d {
+                        fnorm_scratch[e] += self.dw_pin.as_slice()[ti * d + e];
+                    }
+                }
+                for e in 0..d {
+                    grads[off_ffn_norm + e] += fnorm_scratch[e];
+                }
+            }
+            d2h_len_nowait(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
+            d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            sync_ctx(&self.stream);
 
             let mut d_attn_raw = vec![0.0f32; tokens * d];
             let mut asub_scratch = vec![0.0f32; d];
@@ -1188,8 +1329,11 @@ impl GpuOffload {
             self.h2d(&self.dqv_dev, &self.dqv_pin);
             for j in 0..3 {
                 let p = &ps[j];
-                self.tern
-                    .transpose_batched_wide_into(
+                // SAFETY: whole-step dependency analysis (dashi #4):
+                // FIFO same-stream order, struct-owned buffers, d2h
+                // joins at every host-consumption site.
+                unsafe {
+                    self.tern.transpose_batched_wide_async_on(
                         &slot_view_f32(&self.dqx_dev, j * tokens * d, tokens * d),
                         &Arc::new(slot_view_f32(&self.dqv_dev, j * tokens * d, tokens * d)),
                         &Arc::new(slot_view_i8(&self.codes_dev, p.lat_off, p.n * p.k)),
@@ -1199,9 +1343,13 @@ impl GpuOffload {
                         p.k,
                         W,
                     )
-                    .expect("offload qkv transpose");
-                self.tern
-                    .ste_grad_segmented_wide_into(
+                }
+                .expect("offload qkv transpose");
+                // SAFETY: whole-step dependency analysis (dashi #4):
+                // FIFO same-stream order, struct-owned buffers, d2h
+                // joins at every host-consumption site.
+                unsafe {
+                    self.tern.ste_grad_segmented_wide_async_on(
                         &slot_view_f32(&self.dl_dev, p.lat_off, p.n * p.k),
                         &Arc::new(slot_view_f32(&self.dqv_dev, j * tokens * d, tokens * d)),
                         &self.normed1_dev[l],
@@ -1211,9 +1359,11 @@ impl GpuOffload {
                         seq,
                         W,
                     )
-                    .expect("offload qkv ste");
+                }
+                .expect("offload qkv ste");
             }
-            d2h(&self.stream, &mut self.dqx_pin, &self.dqx_dev);
+            d2h_nowait(&self.stream, &mut self.dqx_pin, &self.dqx_dev);
+            sync_ctx(&self.stream);
 
             // d_normed1 = (dq_x + dk_x) + dv_x (q/k/v order — fixed) staged
             // per row, attn_norm backward as ONE launch over the
@@ -1239,8 +1389,9 @@ impl GpuOffload {
                 tokens,
                 d,
             );
-            d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
-            d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            d2h_len_nowait(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
+            d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
+            sync_ctx(&self.stream);
             let mut anorm_scratch = vec![0.0f32; d];
             let mut d_x_in = d_x_attn;
             for s in 0..self.seqs {
@@ -1287,8 +1438,11 @@ impl GpuOffload {
 
         // ---- STE outputs: ONE batched read, copied into the (disjoint)
         // latent ranges — the segmented kernel already computed the
-        // harness's exact accumulation chain from 0
-        d2h(&self.stream, &mut self.dl_pin, &self.dl_dev);
+        // harness's exact accumulation chain from 0. This final join is
+        // also the step's drain: the next step's phase-0 pin rewrites
+        // ride on it (the dependency analysis on #4).
+        d2h_nowait(&self.stream, &mut self.dl_pin, &self.dl_dev);
+        sync_ctx(&self.stream);
         for ps in &self.proj {
             for p in ps {
                 let len = p.n * p.k;
@@ -1331,9 +1485,15 @@ fn h2d(stream: &Arc<cuda_core::Stream>, dev: &Arc<Tensor<f32>>, pin: &PinnedHost
     .expect("offload H2D");
 }
 
-/// Device→pinned async copy + context sync (the consuming stage reads
-/// the pinned buffer after the sync).
-fn d2h(stream: &Arc<cuda_core::Stream>, pin: &mut PinnedHostBuffer<f32>, dev: &Arc<Tensor<f32>>) {
+/// Device→pinned async copy, ENQUEUED WITHOUT a join (the whole-step L-B
+/// sweep): the consuming host code syncs once — several reads may share
+/// one join, and one join may serve several staged consumers (the
+/// dependency analysis on #4 owns each site's placement).
+fn d2h_nowait(
+    stream: &Arc<cuda_core::Stream>,
+    pin: &mut PinnedHostBuffer<f32>,
+    dev: &Arc<Tensor<f32>>,
+) {
     unsafe {
         cuda_core::memcpy_dtoh_async::<f32>(
             pin.as_mut_ptr(),
@@ -1343,13 +1503,12 @@ fn d2h(stream: &Arc<cuda_core::Stream>, pin: &mut PinnedHostBuffer<f32>, dev: &A
         )
     }
     .expect("offload D2H");
-    stream.context().synchronize().expect("offload sync");
 }
 
-/// Length-aware device→pinned copy + sync — the shared rmsnorm row
-/// buffers are sized for the widest site; each site copies exactly its
-/// rows·width elements.
-fn d2h_len(
+/// Length-aware device→pinned copy, ENQUEUED WITHOUT a join — the shared
+/// rmsnorm row buffers are sized for the widest site; each site copies
+/// exactly its rows·width elements.
+fn d2h_len_nowait(
     stream: &Arc<cuda_core::Stream>,
     pin: &mut PinnedHostBuffer<f32>,
     dev: &Arc<Tensor<f32>>,
@@ -1364,6 +1523,12 @@ fn d2h_len(
         )
     }
     .expect("offload D2H");
+}
+
+/// The one join primitive (the whole-step L-B sweep): a context-wide
+/// sync — every stream is drained, every enqueued memcpy complete, every
+/// pinned buffer stable for host reads until the next enqueue.
+fn sync_ctx(stream: &Arc<cuda_core::Stream>) {
     stream.context().synchronize().expect("offload sync");
 }
 
