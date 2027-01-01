@@ -1362,9 +1362,9 @@ pub fn backward_mixer_batched(
     let ac_v = Arc::new(slot_view_f32(&slots.a3, bn, bn));
     let ag_v = Arc::new(slot_view_f32(&slots.a3, 2 * bn, bn));
     let d_op_v = Arc::new(slot_view_f32(&gpu.o_out, 0, bn));
-    let daf_v = slot_view_f32(&gpu.da3, 0, bn);
-    let dac_v = slot_view_f32(&gpu.da3, bn, bn);
-    let dag_v = slot_view_f32(&gpu.da3, 2 * bn, bn);
+    let daf_v = Arc::new(slot_view_f32(&gpu.da3, 0, bn));
+    let dac_v = Arc::new(slot_view_f32(&gpu.da3, bn, bn));
+    let dag_v = Arc::new(slot_view_f32(&gpu.da3, 2 * bn, bn));
     unsafe {
         gpu.kern
             .backward_async_on(
@@ -1568,7 +1568,13 @@ pub fn forward_input_batched(
     // forward's ONE packed H2D reads exactly this; the per-tensor pin
     // copies die) while the host flats stay written (the fallback
     // contract unchanged)
-    let pa = gpu.ipin_a.as_slice();
+    // SAFETY: the input phase's single join completed above — both
+    // pins are host-owned, not aliased by any in-flight transfer; the
+    // reads go through a raw pointer because the two pin borrows alias
+    // the same guard (the landed ffn-gateup pattern)
+    let pa_ptr = gpu.ipin_a.as_ptr();
+    let pa_len = gpu.ipin_a.len();
+    let pa = unsafe { std::slice::from_raw_parts(pa_ptr, pa_len) };
     let pa3 = gpu.bpin_a3.as_mut_slice();
     for r in 0..rows {
         let base = r * d;
