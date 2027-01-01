@@ -1,0 +1,30 @@
+[15:52:39] === SPIKE B: checkout + build spike-b-only ===
+    Finished `release` profile [optimized] target(s) in 16.39s
+    Finished `release` profile [optimized] target(s) in 9.52s
+    Finished `release` profile [optimized] target(s) in 3.97s
+78002de dashi #4 spike B: the offload measurement arm — the GPU backward replaces the CPU window
+[15:53:09] --- probe battery with AB6 + G17 (the zero-delta feasibility gate) ---
+G6 rung-2 gpu-output fingerprint: 0x1805be4fc7050f2c
+G5 gpu-output fingerprint: 0x9d8951b27a8bfb8e
+G14 attention-batched gpu-output fingerprint: 0x50c7f3e5329674b4
+AB6a+6b attention-bwd-batched seqs=16 h=4 hd=32 draw=realistic: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=16 h=4 hd=32 draw=stress: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=1 h=4 hd=32 draw=realistic: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=1 h=4 hd=32 draw=stress: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=4 h=2 hd=8 draw=realistic: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=4 h=2 hd=8 draw=stress: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6c attention-bwd-batched fault injection: TRIPPED (PASS)
+AB6 attention-bwd-batched verdict: PASS
+G17 attention-bwd-batched gpu-output fingerprint: 0x4bd5f3794e97b9eb
+== verdict: 0 failure(s) ==
+[15:55:49] --- det-gate smoke through the GPU backward ---
+det-gate-gpu: param checksums cpu=0x490866d13f1afa5b gpu=0x653c8d7f352e7a4c (identical: false)
+det-gate-gpu: FAIL
+[15:56:28] --- det-gate arm through the GPU backward ---
+det-gate-gpu: param checksums cpu=0x5c76e1720e7e1cd8 gpu=0x8f539f0d6d941658 (identical: false)
+det-gate-gpu: FAIL
+[15:59:15] --- bench x3 (the recovery measurement) ---
+offload-bench: gpu offloaded batch_step: 11.721 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 11.798 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 11.802 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+[16:02:19] === STAGE 3 DONE ===

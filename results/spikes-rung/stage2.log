@@ -1,0 +1,33 @@
+[15:44:23] === SPIKE A: checkout + build spike-a-only ===
+    Finished `release` profile [optimized] target(s) in 14.97s
+    Finished `release` profile [optimized] target(s) in 8.28s
+    Finished `release` profile [optimized] target(s) in 3.93s
+7a4dc0a dashi #4 spike A: the fwd-accumulate's per-kernel worker-warp override (the plateau round's +14% exception)
+[15:44:51] --- wedge canary (the stage-1 typo fixed: siluglu_wedge_probe) ---
+bwd D2H 2...
+GL2 result: mismatches=0+0
+wedge-probe sweep COMPLETE
+[15:44:52] --- det-gate smoke through the override ---
+det-gate-gpu: param checksums cpu=0x490866d13f1afa5b gpu=0x490866d13f1afa5b (identical: true)
+det-gate-gpu: PASS — 100 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+[15:45:14] --- det-gate arm through the override ---
+det-gate-gpu: param checksums cpu=0x5c76e1720e7e1cd8 gpu=0x5c76e1720e7e1cd8 (identical: true)
+det-gate-gpu: PASS — 40 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+[15:47:23] --- probe battery through the override (G5 tripwire) ---
+G6 rung-2 gpu-output fingerprint: 0x1805be4fc7050f2c
+G5 gpu-output fingerprint: 0x9d8951b27a8bfb8e
+G14 attention-batched gpu-output fingerprint: 0x50c7f3e5329674b4
+== verdict: 0 failure(s) ==
+[15:49:03] --- bench x3 @ Some(4) ---
+offload-bench: gpu offloaded batch_step: 11.169 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 11.009 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 11.041 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+[15:50:13] === SPIKE A variant: Some(2) ===
+543:const FWD_ACCUMULATE_WORKER_WARPS: i32 = 2;
+    Finished `release` profile [optimized] target(s) in 15.00s
+    Finished `release` profile [optimized] target(s) in 8.23s
+[15:50:36] --- bench x3 @ Some(2) ---
+offload-bench: gpu offloaded batch_step: 11.054 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 11.029 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 11.054 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+[15:51:45] === STAGE 2 DONE ===

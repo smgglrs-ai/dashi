@@ -1,0 +1,29 @@
+[16:15:13] --- nsys profile: spikeb-fixed ---
+offload-bench: cpu per-sequence form: 291.914 ms/step (10 steps, d=128 f=512 b=64)
+offload-bench: gpu offloaded batch_step: 11.980 ms/step (60 steps, d=128 f=512 b=64, 256-token batch)
+Generated:
+ Time (%)  Total Time (ns)  Instances  Avg (ns)   Med (ns)   Min (ns)  Max (ns)  StdDev (ns)                  Name                 
+ --------  ---------------  ---------  ---------  ---------  --------  --------  -----------  -------------------------------------
+     29.8      222,757,607        854  260,840.3  119,840.0   114,688   526,974    164,867.2  ternary_accumulate_batched_wide_entry
+      7.9       59,213,171        122  485,353.9  478,990.0   447,391   593,342     28,915.2  attention_backward_dkv_batched_entry 
+      3.0       22,662,233        122  185,756.0  182,751.5   169,152   248,127     13,317.1  attention_backward_dq_batched_entry  
+ Time (%)  Total Time (ns)  Num Calls   Avg (ns)     Med (ns)    Min (ns)   Max (ns)   StdDev (ns)           Name        
+ --------  ---------------  ---------  -----------  -----------  --------  ----------  ------------  --------------------
+     13.1       98,202,614      6,330     15,513.8      4,656.0     4,032  45,617,333     600,497.9  cuLaunchKernel      
+      1.5       10,906,172      2,684      4,063.4      3,984.0     3,056      27,488       1,338.3  cuMemcpyDtoHAsync_v2
+      1.0        7,819,064      1,891      4,134.9      3,904.0     3,312      28,928       1,006.7  cuMemcpyHtoDAsync_v2
+[16:16:22] --- switch to main ---
+    Finished `release` profile [optimized] target(s) in 8.40s
+[16:16:31] --- nsys profile: main-baseline ---
+offload-bench: cpu per-sequence form: 290.624 ms/step (10 steps, d=128 f=512 b=64)
+offload-bench: gpu offloaded batch_step: 11.694 ms/step (60 steps, d=128 f=512 b=64, 256-token batch)
+Generated:
+ Time (%)  Total Time (ns)  Instances  Avg (ns)   Med (ns)   Min (ns)  Max (ns)  StdDev (ns)                  Name                 
+ --------  ---------------  ---------  ---------  ---------  --------  --------  -----------  -------------------------------------
+     33.8      222,328,601        854  260,337.9  119,519.5   115,007   521,630    164,901.4  ternary_accumulate_batched_wide_entry
+ Time (%)  Total Time (ns)  Num Calls   Avg (ns)     Med (ns)    Min (ns)   Max (ns)   StdDev (ns)           Name        
+ --------  ---------------  ---------  -----------  -----------  --------  ----------  ------------  --------------------
+      6.4       39,925,807      6,085      6,561.3      4,784.0     3,952   6,127,003      83,869.7  cuLaunchKernel      
+      1.8       11,046,990      2,684      4,115.9      4,016.0     3,104      27,647       1,235.5  cuMemcpyDtoHAsync_v2
+      1.3        8,425,586      2,013      4,185.6      3,952.0     3,232      29,552       1,017.3  cuMemcpyHtoDAsync_v2
+[16:17:01] === STAGE 4 DONE ===

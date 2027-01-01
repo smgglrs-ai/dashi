@@ -1,0 +1,30 @@
+[16:05:23] === SPIKE B: checkout + build spike-b-only ===
+    Finished `release` profile [optimized] target(s) in 0.09s
+    Finished `release` profile [optimized] target(s) in 4.93s
+    Finished `release` profile [optimized] target(s) in 3.94s
+2638649 dashi #4 spike B fix: PER-LAYER qkv device buffers — the reverse-order backward needs every layer's q/k/v
+[16:05:32] --- probe battery with AB6 + G17 (the zero-delta feasibility gate) ---
+G6 rung-2 gpu-output fingerprint: 0x1805be4fc7050f2c
+G5 gpu-output fingerprint: 0x9d8951b27a8bfb8e
+G14 attention-batched gpu-output fingerprint: 0x50c7f3e5329674b4
+AB6a+6b attention-bwd-batched seqs=16 h=4 hd=32 draw=realistic: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=16 h=4 hd=32 draw=stress: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=1 h=4 hd=32 draw=realistic: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=1 h=4 hd=32 draw=stress: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=4 h=2 hd=8 draw=realistic: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=4 h=2 hd=8 draw=stress: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6c attention-bwd-batched fault injection: TRIPPED (PASS)
+AB6 attention-bwd-batched verdict: PASS
+G17 attention-bwd-batched gpu-output fingerprint: 0x4bd5f3794e97b9eb
+== verdict: 0 failure(s) ==
+[16:08:08] --- det-gate smoke through the GPU backward ---
+det-gate-gpu: param checksums cpu=0x490866d13f1afa5b gpu=0x490866d13f1afa5b (identical: true)
+det-gate-gpu: PASS — 100 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+[16:08:46] --- det-gate arm through the GPU backward ---
+det-gate-gpu: param checksums cpu=0x5c76e1720e7e1cd8 gpu=0x5c76e1720e7e1cd8 (identical: true)
+det-gate-gpu: PASS — 40 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+[16:11:34] --- bench x3 (the recovery measurement) ---
+offload-bench: gpu offloaded batch_step: 11.800 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 11.818 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 11.822 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+[16:14:39] === STAGE 3 DONE ===
