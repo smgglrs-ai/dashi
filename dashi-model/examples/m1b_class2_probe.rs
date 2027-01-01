@@ -129,8 +129,13 @@ fn main() {
     compare("cpu-fallback tier", loss_f, &grads_f);
 
     // tier 2: the GPU arm (init pays the JIT; anti-vacuity via the counters)
-    match dashi_model::tinymlm_gpu::init(t_len, model.config().d_model, model.config().n_layers, b)
-    {
+    match dashi_model::tinymlm_gpu::init(
+        t_len,
+        model.config().d_model,
+        model.config().d_ff,
+        model.config().n_layers,
+        b,
+    ) {
         Ok(()) => {
             println!(
                 "gpu init OK (input_launches so far: {})",
@@ -138,10 +143,13 @@ fn main() {
             );
             let (loss_g, grads_g) = dashi_model::tinymlm_gpu::batch_step(&model, &seqs, d_loss);
             println!(
-                "  anti-vacuity: input {} (exp 1x{}x22={}), mixer {} (exp {})",
+                "  anti-vacuity: input {} (exp 1x{}x22={}), ffn {} (exp 1x{}x17={}), mixer {} (exp {})",
                 dashi_model::tinymlm_gpu::input_launches(),
                 model.config().n_layers,
                 model.config().n_layers * 22,
+                dashi_model::tinymlm_gpu::ffn_launches(),
+                model.config().n_layers,
+                model.config().n_layers * 17,
                 dashi_model::tinymlm_gpu::batched_launches(),
                 model.config().n_layers * 2
             );

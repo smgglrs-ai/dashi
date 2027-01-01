@@ -1,0 +1,113 @@
+dashi #4 M1b class 2 + the FFN stretch — the mixer's input side offloaded: receipts
+==============================================================================
+Host: gx10-a772.local (aarch64, GB10, sm_121), driver 620.70.10, kernel 6.12.0-264.24.1
+RUNNING (the M1a/M1b-class-1 platform, unchanged). Toolchain: rustc 1.101.0
+(4fe83d837 2026-12-22), CUDA 13.5, cuda-oxide fork 9ecaa52e5, branch
+dashi4-m1b-bridge. Binaries --release --features cutile; benches X925-pinned
+(taskset -c 5-9,15-19). Recipe: the M1a manifest (p=97 B=64 d_model=128
+n_layers=2 d_ff=512 lr=0.001 wd=0.01 model=tinymlm).
+
+BASELINE (the class-1 tip 2e919eb, before any class-2 edit):
+- 8-step det-gate: PASS, cpu=gpu=0xb8d5145adc928b84 EXACT; anti-vacuity 32/32
+  mixer launches; window 0.336 ms/step.
+- 64-step det-gate: PASS, cpu=gpu=0x1715b46384822e24 EXACT; anti-vacuity
+  256/256; cpu=799.8 vs gpu-batched=738.8 ms/step (the class-1 measured form).
+- cargo test -p dashi-model: 70 passed cutile / 68 default, 0 failed both.
+
+CLASS 2 (the input side: attn_norm + the 3 gain-rmsnorms + the 3 ternary
+accumulates + biases + gain_o/w_o/residual, fwd AND bwd — ONE launch per site
+per layer per step, batched across the 64 seqs on the landed zero-delta
+classes: G11 rmsnorm bit-identical to the production CPU form, G5–G7 ternary
+exact-product, the SEGMENTED STE = the harness's own two-level tree):
+- tinymlm_gpu.rs: the InputSlots (per-layer device-resident x_in/n1/nf/nc/ng/
+  no + gains + codes, persisting fwd->bwd within the step), the packed phase
+  scratch/pins (one packed crossing per phase), the 4 dispatchers
+  (forward_input/forward_output/backward_output/backward_input), the warmup
+  paying 6 new cubins, the INPUT_LAUNCHES counter (22/layer/step asserted).
+- tinymlm.rs: the batched phases call the dispatchers with the per-seq CPU
+  loops as the fallback (verbatim); the GPU arms' gradient folds
+  (fold_dw_rows: per-seq t-ascending sums folded s-ascending = the OFF arm's
+  own slab+harness tree) gated by a NEW unit test + the det-gate.
+- grokking.rs/main.rs: the run path grows --gpu-offload (OffloadMode::MlmBatched,
+  fail closed) — the anchor's explicit ON-arm driver; Auto keeps the companion
+  arm for tinymlm (the production flip stays the owner's call).
+
+THE RED FIRST COMPOSITION RUN (recorded honestly — the probe localized it
+in one run):
+- The composition test failed at BOTH tiers with IDENTICAL grads (tier-vs-tier
+  0 mismatches): the loss MATCHED while 15520/22432 grads diverged with
+  garbage magnitudes (max rel 1e6). The per-site probe (m1b_class2_probe, its
+  own process) showed the STE sites matching + every rmsnorm-bwd site
+  diverging -> the cache fed the backward garbage.
+- ROOT CAUSE: the fwd split edit DROPPED the `let n2 = &mut n2[s*m..]`
+  per-seq shadow — every seq's n2 rmsnorm wrote rows [0..4) of the flat, so
+  the forward was SELF-CONSISTENT (the loss matched: the gate/up rmsnorms read
+  the same wrong slices the n2 rmsnorm had just written) while the CACHE held
+  zeros for seqs>0 — the backward's gain sites read it at [s*m + t*d] and
+  diverged. A one-line edit mistake; the hoists themselves were proven
+  value-neutral by the same probe (unhoisting them changed nothing).
+- FIXED: the shadow restored; both tiers bit-exact at small AND science
+  shapes (0/22432, 0/553600); the probe stays as the class's localization
+  scalpel (a cutile example, required-features gated).
+
+THE CLASS-2 GATES (all at the class-2 tip a7f4992 + f982246):
+- 8-step det-gate: PASS — cpu=gpu=0xb8d5145adc928b84 (M1a's own EXACT);
+  anti-vacuity 32/32 mixer + 352/352 input-side launches.
+- 64-step det-gate x3: PASS every time — cpu=gpu=0x1715b46384822e24 EXACT;
+  anti-vacuity 256/256 + 2816/2816; end-to-end cpu=798.3/798.9/800.5 vs
+  gpu=694.5/697.2/694.3 ms/step (1.15x); input-side window 2.44-2.51 ms/step.
+- 4-step nsys run: PASS — cpu=gpu=0x3028a496b2fb80ec (the M1a 4-step record
+  EXACT, through the profiler).
+- The probe batteries: MG 52 PASS / 0 FAIL (G20 0x26606e4682d92640 EXACT,
+  MG6 0 mismatches), ternary 203/0, siluglu 39/0 — no new kernel surfaces.
+- cargo test -p dashi-model: 71 passed cutile / 68 default, 0 failed both
+  (the +1 is the fold-tree test).
+- cargo test --workspace: green both feature sets.
+
+THE STRETCH (the FFN's identity-neutral sites, landed as its own commits):
+- forward_ffn_pre_glu_batched (n2 + gate/up rmsnorms + accumulates, 5
+  launches), forward_ffn_post_glu_batched (nd rmsnorm + down accumulate +
+  the residual, 2), backward_ffn_down_batched (the down transpose/STE +
+  the f-wide gain rmsnorm-bwd, 3), backward_ffn_gateup_batched (the gate/up
+  transposes/STEs/rmsnorm-bwds + the d_n2 assembly + the ffn_norm bwd, 7) —
+  17/layer/step, all-or-nothing per layer (ffn_side_ready pre-decided; the
+  interleaved fallback cannot be split). The silu-glu site stays CPU in BOTH
+  arms (the exp identity seam — the bitexact-companion swap is the recorded
+  next-decision, NOT this round); its fwd/bwd run per-seq verbatim between
+  the phases. Every kernel form is a production-gated instantiation (the
+  tiny-ternary offload's own D=512 rmsnorm + K=512 wide forms) — no G21.
+- init grows d_ff (5 more warmup cubins; the callers pass cfg.d_ff).
+- 8-step det-gate: PASS — 0xb8d5145adc928b84 EXACT; anti-vacuity 352/352 +
+  272/272 ffn + 32/32 mixer.
+- 64-step det-gate x3: PASS — 0x1715b46384822e24 EXACT; end-to-end
+  cpu=798.8 vs gpu=542.0/540.5/541.5 ms/step (1.47-1.48x); ffn window 5.21 ms/step.
+- 4-step nsys: PASS — 0x3028a496b2fb80ec EXACT.
+- The probe: both tiers 0/553600 at the science shape; anti-vacuity 44/34/4.
+- cargo test -p dashi-model: 71/0 cutile, 68/0 default.
+
+THE MEASURED STEP DECOMPOSITION (the honest numbers, 64-step gates):
+| form                          | end-to-end ms/step | windows ms/step       |
+|-------------------------------|--------------------|-----------------------|
+| CPU companion (the OFF arm)   | 798.3-800.5        | -                     |
+| class-1 bridge (2e919eb)      | 738.8              | mixer 0.33            |
+| + class 2 (the input side)    | 694.5-697.2        | + input-side 2.45     |
+| + stretch (the FFN sites)     | 542.0              | + ffn 5.21            |
+- class 2 reclaimed 41.8-44.5 ms/step of CPU input-side work for a 2.45
+  ms/step GPU-phase window; the stretch reclaimed 152.5 ms/step more for a
+  5.21 ms/step window (the seam's crossings included). Total: 738.8 -> 542.0
+  ms/step (196.8 ms/step, 27% off the class-1 ON arm, 1.47x vs the CPU arm).
+- The GPU-phase windows total 7.9 ms/step (mixer 0.24 + input 2.45 + ffn
+  5.21): staging + crossings + launches + joins. The nsys decomposition
+  (4-step): +207 input-side train launches at class 2, +136 ffn train
+  launches at the stretch (4 steps x 2 layers x 17), the eval path's ~20k
+  per-seq calls unchanged.
+- What remains on CPU: the CE head (softmax_ce + lm_head + the final norm +
+  the embedding), the silu-glu seam, the optimizer step, and the per-seq
+  EVAL path (by design).
+
+Verdict: the mixer's input side + the FFN's identity-neutral sites are IN
+the batched training step — ONE launch per site per layer per step,
+bit-invisible through every gate (both M1a tripwire checksums + the 4-step
+nsys checksum reproduce EXACTLY at every tip), anti-vacuity-proven (the
+counters == steps x layers x sites, asserted in the gate AND the run path),
+and the step is measured 738.8 -> 542.0 ms/step (1.47x). BLOCKERS: none.

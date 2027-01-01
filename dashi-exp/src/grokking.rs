@@ -637,7 +637,7 @@ fn mlm_batched_arm(cfg: &GrokConfig) -> bool {
     if cfg.gpu_offload != OffloadMode::MlmBatched || cfg.model != ModelKind::TinyMLM {
         return false;
     }
-    match dashi_model::tinymlm_gpu::init(SEQ_LEN, cfg.d_model, cfg.n_layers, cfg.batch) {
+    match dashi_model::tinymlm_gpu::init(SEQ_LEN, cfg.d_model, cfg.d_ff, cfg.n_layers, cfg.batch) {
         Ok(()) => {
             println!(
                 "run: tinymlm batched GPU arm ACTIVE (dashi #4 M1b: one launch per site per \
@@ -935,19 +935,23 @@ fn run_loop(
     if mlm_batched {
         let steps_run = cfg.steps - start_step as usize;
         let exp_input = steps_run * cfg.n_layers * 22;
+        let exp_ffn = steps_run * cfg.n_layers * 17;
         let exp_mixer = steps_run * cfg.n_layers * 2;
         let got_input = dashi_model::tinymlm_gpu::input_launches();
+        let got_ffn = dashi_model::tinymlm_gpu::ffn_launches();
         let got_mixer = dashi_model::tinymlm_gpu::batched_launches();
         assert!(
-            got_input == exp_input && got_mixer == exp_mixer,
-            "anti-vacuity: input-side {got_input} != {exp_input} or mixer {got_mixer} != \
-             {exp_mixer} (steps x layers x sites) — the ON arm fell back"
+            got_input == exp_input && got_ffn == exp_ffn && got_mixer == exp_mixer,
+            "anti-vacuity: input-side {got_input} != {exp_input} or ffn {got_ffn} != \
+             {exp_ffn} or mixer {got_mixer} != {exp_mixer} (steps x layers x sites) — \
+             the ON arm fell back"
         );
         println!(
-            "run: tinymlm batched arm anti-vacuity OK — {got_input} input-side + {got_mixer} \
-             mixer launches (steps x layers x 24); input window {:.3} ms/step, mixer window \
-             {:.3} ms/step",
+            "run: tinymlm batched arm anti-vacuity OK — {got_input} input-side + {got_ffn} \
+             ffn + {got_mixer} mixer launches (steps x layers x 41); input window {:.3} \
+             ms/step, ffn window {:.3} ms/step, mixer window {:.3} ms/step",
             dashi_model::tinymlm_gpu::input_window_secs() * 1e3 / steps_run.max(1) as f64,
+            dashi_model::tinymlm_gpu::ffn_window_secs() * 1e3 / steps_run.max(1) as f64,
             dashi_model::tinymlm_gpu::batched_window_secs() * 1e3 / steps_run.max(1) as f64,
         );
     }
@@ -1431,7 +1435,7 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         cfg.eps,
         cfg.weight_decay,
     );
-    dashi_model::tinymlm_gpu::init(SEQ_LEN, cfg.d_model, cfg.n_layers, cfg.batch)
+    dashi_model::tinymlm_gpu::init(SEQ_LEN, cfg.d_model, cfg.d_ff, cfg.n_layers, cfg.batch)
         .expect("mlgru mixer gpu init");
     assert!(
         dashi_model::tinymlm_gpu::is_ready(),
@@ -1453,13 +1457,15 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         "anti-vacuity: batched launches {batched_launches} != expected \
          {expected_launches} (steps x layers x 2) — the ON arm fell back"
     );
-    // anti-vacuity, part 3 (the M1b class-2 extension): the input side
-    // must have ACTUALLY run — exactly 22 launches per layer per step
-    // (9 fwd: attn_norm rmsnorm + 3 gain rmsnorms + 3 accumulates +
-    // gain_o rmsnorm + w_o accumulate; 13 bwd: the o transpose/STE/
-    // rmsnorm-bwd + the f/c/g transposes/STEs/rmsnorm-bwds + the
-    // attn_norm rmsnorm-bwd). A green gate whose ON arm silently fell
-    // back to the per-seq loops is a VACUOUS PASS = a red gate.
+    // anti-vacuity, part 3 (the M1b class-2 + stretch extension): the
+    // input side must have ACTUALLY run — exactly 22 launches per
+    // layer per step (9 fwd: attn_norm rmsnorm + 3 gain rmsnorms + 3
+    // accumulates + gain_o rmsnorm + w_o accumulate; 13 bwd: the o
+    // transpose/STE/rmsnorm-bwd + the f/c/g transposes/STEs/
+    // rmsnorm-bwds + the attn_norm rmsnorm-bwd) — and the FFN stretch
+    // 17 more (7 fwd + 10 bwd, the silu-glu seam CPU and never
+    // counted). A green gate whose ON arm silently fell back to the
+    // per-seq loops is a VACUOUS PASS = a red gate.
     let expected_input = cfg.steps * cfg.n_layers * 22;
     let input_launches = dashi_model::tinymlm_gpu::input_launches();
     assert!(
@@ -1467,8 +1473,16 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         "anti-vacuity: input-side launches {input_launches} != expected \
          {expected_input} (steps x layers x 22) — the ON arm fell back"
     );
+    let expected_ffn = cfg.steps * cfg.n_layers * 17;
+    let ffn_launches = dashi_model::tinymlm_gpu::ffn_launches();
+    assert!(
+        ffn_launches > 0 && ffn_launches == expected_ffn,
+        "anti-vacuity: FFN launches {ffn_launches} != expected \
+         {expected_ffn} (steps x layers x 17) — the ON arm fell back"
+    );
     let mixer_window_secs = dashi_model::tinymlm_gpu::batched_window_secs();
     let input_window_secs = dashi_model::tinymlm_gpu::input_window_secs();
+    let ffn_window_secs = dashi_model::tinymlm_gpu::ffn_window_secs();
 
     let mut ok = true;
     // B == A: the driver is the production path (losses + records)
@@ -1583,6 +1597,11 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         "det-gate-gpu-mlm: input-side window {:.3} ms/step ({} input-side launches = steps x layers x 22)",
         input_window_secs * 1e3 / cfg.steps.max(1) as f64,
         input_launches,
+    );
+    println!(
+        "det-gate-gpu-mlm: ffn window {:.3} ms/step ({} ffn launches = steps x layers x 17; the silu-glu seam CPU, not counted)",
+        ffn_window_secs * 1e3 / cfg.steps.max(1) as f64,
+        ffn_launches,
     );
     println!(
         "det-gate-gpu-mlm: param checksums cpu=0x{:016x} gpu=0x{:016x} (identical: {})",

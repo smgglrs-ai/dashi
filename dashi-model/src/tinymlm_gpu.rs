@@ -109,11 +109,33 @@ struct InputSlots {
     codes: Arc<Tensor<i8>>,
 }
 
+/// The M1b stretch's FFN state (the identity-neutral sites around the
+/// CPU silu-glu seam): the forward's device-resident intermediates the
+/// backward re-read (the STE x-operands `ngate/nup/nd`, the
+/// rmsnorm-backward x-operands `x_attn/n2/p`), the FFN's gains
+/// (`ffn_norm`, `gain_gate`, `gain_up` at `[3·d]` then `gain_down` at
+/// `[3·d..3·d+f]`) and the three code sets (`[3·d·f]` i8 row-major).
+/// The silu-glu site itself stays CPU (a declared identity SEAM — the
+/// bitexact-companion swap is the recorded next-decision, not this
+/// round); the crossings around it are the seam's own cost.
+struct FfnSlots {
+    x_attn: Arc<Tensor<f32>>,
+    n2: Arc<Tensor<f32>>,
+    ngate: Arc<Tensor<f32>>,
+    nup: Arc<Tensor<f32>>,
+    p: Arc<Tensor<f32>>,
+    nd: Arc<Tensor<f32>>,
+    gains: Arc<Tensor<f32>>,
+    codes: Arc<Tensor<i8>>,
+}
+
 pub struct MlgruGpu {
     stream: Arc<Stream>,
     kern: CutileMlgru,
     t_len: usize,
     d: usize,
+    /// The FFN width (the stretch's own shape pin).
+    d_ff: usize,
     /// The batched state's own batch size (the init-validated form).
     seqs: usize,
     slots: Vec<LayerSlots>,
@@ -175,6 +197,28 @@ pub struct MlgruGpu {
     ipin_fcg: PinnedHostBuffer<f32>,
     ipin_dn1: PinnedHostBuffer<f32>,
     ipin_attn: PinnedHostBuffer<f32>,
+    // the M1b stretch (the FFN's identity-neutral sites around the
+    // CPU silu-glu seam): per-layer slots + the phases' scratch + pins
+    fslots: Vec<FfnSlots>,
+    gu_out: Arc<Tensor<f32>>,
+    down_out: Arc<Tensor<f32>>,
+    ffn_dy: Arc<Tensor<f32>>,
+    ffn_dn_out: Arc<Tensor<f32>>,
+    ffn_dgu: Arc<Tensor<f32>>,
+    ffn_gateup_out: Arc<Tensor<f32>>,
+    ffn_dn2: Arc<Tensor<f32>>,
+    ffn_sub_out: Arc<Tensor<f32>>,
+    fpin_x: PinnedHostBuffer<f32>,
+    fpin_gains: PinnedHostBuffer<f32>,
+    fpin_codes: PinnedHostBuffer<i8>,
+    fpin_gu: PinnedHostBuffer<f32>,
+    fpin_down: PinnedHostBuffer<f32>,
+    fpin_dy: PinnedHostBuffer<f32>,
+    fpin_dnout: PinnedHostBuffer<f32>,
+    fpin_dgu: PinnedHostBuffer<f32>,
+    fpin_gateup: PinnedHostBuffer<f32>,
+    fpin_dn2: PinnedHostBuffer<f32>,
+    fpin_sub: PinnedHostBuffer<f32>,
 }
 
 static GPU: OnceLock<Mutex<MlgruGpu>> = OnceLock::new();
@@ -209,14 +253,36 @@ static INPUT_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
 /// phase). Reset at init alongside the counter.
 static INPUT_WINDOW_NANOS: AtomicU64 = AtomicU64::new(0);
 
+/// The FFN stretch's batched-launch counter (the anti-vacuity
+/// tripwire): 17 per layer per step — 7 in the forward (the pre-glu
+/// n2/gate/up rmsnorms + accumulates, the post-glu nd rmsnorm + down
+/// accumulate), 10 in the backward (the down transpose/STE/rmsnorm-bwd,
+/// the gate/up transposes/STEs/rmsnorm-bwds, the ffn_norm rmsnorm-bwd).
+/// The silu-glu site itself stays CPU (the declared seam) and never
+/// counts. Reset at init (after the warmup pays the JIT).
+static FFN_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+
+/// The accumulated FFN-phase wall time in nanoseconds (the stretch's
+/// window: staging + crossings + launches + the joins, per phase — the
+/// CPU silu-glu seam between the phases is NOT in this window).
+static FFN_WINDOW_NANOS: AtomicU64 = AtomicU64::new(0);
+
 /// Initialize the mixer's GPU state (idempotent). Pays the cutile JIT
-/// for BOTH launched forms — the per-seq (seqs=1, the eval path) and
-/// the batched (seqs, the training step) — with warmup launches so
-/// timed arms see the steady state (the det-gate's warmup
-/// discipline). Fails closed on any CUDA error — the caller decides
-/// whether that is fatal (the det-gate: yes) or a
-/// fall-back-to-CPU condition.
-pub fn init(t_len: usize, d: usize, n_layers: usize, seqs: usize) -> Result<(), String> {
+/// for EVERY launched form — the per-seq (seqs=1, the eval path) and
+/// the batched (seqs, the training step) mixer forms, plus the
+/// input-side and FFN kernel families (rmsnorm fwd/bwd at d AND f, the
+/// wide accumulate/transpose/STE at k=d AND k=f, the segmented STE at
+/// seq=t_len) — with warmup launches so timed arms see the steady
+/// state (the det-gate's warmup discipline). Fails closed on any CUDA
+/// error — the caller decides whether that is fatal (the det-gate:
+/// yes) or a fall-back-to-CPU condition.
+pub fn init(
+    t_len: usize,
+    d: usize,
+    d_ff: usize,
+    n_layers: usize,
+    seqs: usize,
+) -> Result<(), String> {
     if GPU.get().is_some() {
         return Ok(());
     }
@@ -228,9 +294,17 @@ pub fn init(t_len: usize, d: usize, n_layers: usize, seqs: usize) -> Result<(), 
     let kern = CutileMlgru::from_stream(stream.clone());
     let n = t_len * d;
     let bn = seqs * n;
-    if t_len == 0 || d == 0 || n_layers == 0 || seqs == 0 || d % W_LANE != 0 {
+    if t_len == 0
+        || d == 0
+        || d_ff == 0
+        || n_layers == 0
+        || seqs == 0
+        || d % W_LANE != 0
+        || d % W_IN != 0
+        || d_ff % W_IN != 0
+    {
         return Err(format!(
-            "bad mixer shape t_len={t_len} d={d} layers={n_layers} seqs={seqs}"
+            "bad mixer shape t_len={t_len} d={d} d_ff={d_ff} layers={n_layers} seqs={seqs}"
         ));
     }
     let mk_dev = |shape: &[usize]| -> Result<Arc<Tensor<f32>>, String> {
@@ -299,6 +373,31 @@ pub fn init(t_len: usize, d: usize, n_layers: usize, seqs: usize) -> Result<(), 
     let fcg_out_buf = mk_dev(&[6 * bm + 3 * dd])?;
     let d_n1_buf = mk_dev(&[bm])?;
     let attn_out_buf = mk_dev(&[2 * bm])?;
+    // the M1b stretch (the FFN identity-neutral sites): rows/btf/df
+    // the FFN's own flats
+    let btf = rows * d_ff;
+    let df = d * d_ff;
+    let mut fslots = Vec::with_capacity(n_layers);
+    for _ in 0..n_layers {
+        fslots.push(FfnSlots {
+            x_attn: mk_dev(&[bm])?,
+            n2: mk_dev(&[bm])?,
+            ngate: mk_dev(&[bm])?,
+            nup: mk_dev(&[bm])?,
+            p: mk_dev(&[btf])?,
+            nd: mk_dev(&[btf])?,
+            gains: mk_dev(&[3 * d + d_ff])?,
+            codes: mk_dev_i8(&[3 * df])?,
+        });
+    }
+    let gu_out_buf = mk_dev(&[2 * btf])?;
+    let down_out_buf = mk_dev(&[bm])?;
+    let ffn_dy_buf = mk_dev(&[bm])?;
+    let ffn_dn_out_buf = mk_dev(&[3 * btf + df])?;
+    let ffn_dgu_buf = mk_dev(&[2 * btf])?;
+    let ffn_gateup_out_buf = mk_dev(&[4 * bm + 2 * df])?;
+    let ffn_dn2_buf = mk_dev(&[bm])?;
+    let ffn_sub_out_buf = mk_dev(&[2 * bm])?;
     // hoisted: `stream` moves into the struct literal, so every
     // closure that borrows it runs FIRST
     let op_buf = mk_dev(&[n, 1])?;
@@ -339,11 +438,24 @@ pub fn init(t_len: usize, d: usize, n_layers: usize, seqs: usize) -> Result<(), 
     let ipin_fcg = mk_pin(6 * bm + 3 * dd)?;
     let ipin_dn1 = mk_pin(bm)?;
     let ipin_attn = mk_pin(2 * bm)?;
+    let fpin_x = mk_pin(bm)?;
+    let fpin_gains = mk_pin(3 * d + d_ff)?;
+    let fpin_codes =
+        PinnedHostBuffer::<i8>::zeroed(&ctx, 3 * df).map_err(|e| format!("pinned i8 ffn: {e}"))?;
+    let fpin_gu = mk_pin(2 * btf)?;
+    let fpin_down = mk_pin(bm)?;
+    let fpin_dy = mk_pin(bm)?;
+    let fpin_dnout = mk_pin(3 * btf + df)?;
+    let fpin_dgu = mk_pin(2 * btf)?;
+    let fpin_gateup = mk_pin(4 * bm + 2 * df)?;
+    let fpin_dn2 = mk_pin(bm)?;
+    let fpin_sub = mk_pin(2 * bm)?;
     let mut gpu = MlgruGpu {
         stream,
         kern,
         t_len,
         d,
+        d_ff,
         seqs,
         slots,
         op: op_buf,
@@ -397,6 +509,26 @@ pub fn init(t_len: usize, d: usize, n_layers: usize, seqs: usize) -> Result<(), 
         ipin_fcg,
         ipin_dn1,
         ipin_attn,
+        fslots,
+        gu_out: gu_out_buf,
+        down_out: down_out_buf,
+        ffn_dy: ffn_dy_buf,
+        ffn_dn_out: ffn_dn_out_buf,
+        ffn_dgu: ffn_dgu_buf,
+        ffn_gateup_out: ffn_gateup_out_buf,
+        ffn_dn2: ffn_dn2_buf,
+        ffn_sub_out: ffn_sub_out_buf,
+        fpin_x,
+        fpin_gains,
+        fpin_codes,
+        fpin_gu,
+        fpin_down,
+        fpin_dy,
+        fpin_dnout,
+        fpin_dgu,
+        fpin_gateup,
+        fpin_dn2,
+        fpin_sub,
     };
     // warmup: pay the JIT + validate every launch form at init (fail
     // closed). The zero-filled pins are the staged inputs (h_{-1}=0
@@ -612,6 +744,83 @@ pub fn init(t_len: usize, d: usize, n_layers: usize, seqs: usize) -> Result<(), 
             gpu.stream
                 .synchronize()
                 .map_err(|e| format!("warmup input sync: {e}"))?;
+            // the FFN stretch's warmup: the f-wide rmsnorm forms
+            // (D=d_ff fwd+bwd — the tiny-ternary offload's own
+            // production instantiations) and the k=d_ff wide
+            // accumulate/transpose/STE forms. The d-wide forms are
+            // already paid above; the gate/up forms share the K=d
+            // cubins with the input side.
+            {
+                let f = d_ff;
+                let rows = gpu.seqs * gpu.t_len;
+                let btf = rows * f;
+                let df = d * f;
+                gpu.fpin_x.as_mut_slice().fill(0.0);
+                gpu.fpin_gains.as_mut_slice().fill(0.0);
+                gpu.fpin_codes.as_mut_slice().fill(0);
+                gpu.fpin_gu.as_mut_slice().fill(0.0);
+                gpu.fpin_dy.as_mut_slice().fill(0.0);
+                let stream = gpu.stream.clone();
+                let fs = &gpu.fslots[0];
+                h2d(&stream, &fs.x_attn, &gpu.fpin_x)
+                    .map_err(|e| format!("warmup ffn h2d x: {e}"))?;
+                h2d(&stream, &fs.gains, &gpu.fpin_gains)
+                    .map_err(|e| format!("warmup ffn h2d gains: {e}"))?;
+                h2d_i8(&stream, &fs.codes, &gpu.fpin_codes)
+                    .map_err(|e| format!("warmup ffn h2d codes: {e}"))?;
+                h2d(&stream, &gpu.ffn_dgu, &gpu.fpin_gu)
+                    .map_err(|e| format!("warmup ffn h2d dgu: {e}"))?;
+                h2d(&stream, &gpu.ffn_dy, &gpu.fpin_dy)
+                    .map_err(|e| format!("warmup ffn h2d dy: {e}"))?;
+                let cd = Arc::new(slot_view_i8(&fs.codes, 2 * df, df));
+                let gd = Arc::new(slot_view_f32(&fs.gains, 3 * d, f));
+                // nd: the f-wide rmsnorm forward (reads p — zeroed)
+                unsafe {
+                    gpu.rung4
+                        .rmsnorm_forward_async_on(&fs.nd, &fs.p, &gd, rows, f, 1e-6)
+                }
+                .map_err(|e| format!("warmup ffn rmsnorm fwd f: {e:?}"))?;
+                // the gain_down rmsnorm backward (f-wide d_x + d_w;
+                // d_out = the transpose's own output view, d_x/d_w at
+                // their own slots — never aliasing the d_out they read)
+                let nd_out = Arc::new(slot_view_f32(&gpu.ffn_dn_out, 0, btf));
+                let dgd_x = slot_view_f32(&gpu.ffn_dn_out, btf, btf);
+                let gdw_view = slot_view_f32(&gpu.ffn_dn_out, 2 * btf, btf);
+                unsafe {
+                    gpu.rung4.rmsnorm_backward_async_on(
+                        &dgd_x, &gdw_view, &fs.p, &gd, &nd_out, rows, f, 1e-6,
+                    )
+                }
+                .map_err(|e| format!("warmup ffn rmsnorm bwd f: {e:?}"))?;
+                // the down accumulate (n=d, k=f — the K=f form)
+                let down_view = slot_view_f32(&gpu.down_out, 0, rows * d);
+                unsafe {
+                    gpu.tern.accumulate_batched_wide_async_on(
+                        &down_view, &fs.nd, &cd, 0.0, rows, d, f, W_IN,
+                    )
+                }
+                .map_err(|e| format!("warmup ffn accumulate f: {e:?}"))?;
+                // the down transpose (k=f)
+                let dnd_view = slot_view_f32(&gpu.ffn_dn_out, 0, btf);
+                let dy_view = Arc::new(slot_view_f32(&gpu.ffn_dy, 0, rows * d));
+                unsafe {
+                    gpu.tern.transpose_batched_wide_async_on(
+                        &dnd_view, &dy_view, &cd, 0.0, rows, d, f, W_IN,
+                    )
+                }
+                .map_err(|e| format!("warmup ffn transpose f: {e:?}"))?;
+                // the down STE (k=f)
+                let ste_view = slot_view_f32(&gpu.ffn_dn_out, 2 * btf, df);
+                unsafe {
+                    gpu.tern.ste_grad_segmented_wide_async_on(
+                        &ste_view, &dy_view, &fs.nd, rows, d, f, gpu.t_len, W_IN,
+                    )
+                }
+                .map_err(|e| format!("warmup ffn ste f: {e:?}"))?;
+                gpu.stream
+                    .synchronize()
+                    .map_err(|e| format!("warmup ffn sync: {e}"))?;
+            }
         }
     }
     let _ = GPU.set(Mutex::new(gpu));
@@ -621,6 +830,8 @@ pub fn init(t_len: usize, d: usize, n_layers: usize, seqs: usize) -> Result<(), 
     BATCHED_WINDOW_NANOS.store(0, Ordering::Relaxed);
     INPUT_LAUNCHES.store(0, Ordering::Relaxed);
     INPUT_WINDOW_NANOS.store(0, Ordering::Relaxed);
+    FFN_LAUNCHES.store(0, Ordering::Relaxed);
+    FFN_WINDOW_NANOS.store(0, Ordering::Relaxed);
     Ok(())
 }
 
@@ -655,6 +866,38 @@ pub fn input_launches() -> usize {
 /// per phase). The det-gate's decomposition print divides by steps.
 pub fn input_window_secs() -> f64 {
     INPUT_WINDOW_NANOS.load(Ordering::Relaxed) as f64 * 1e-9
+}
+
+/// The FFN stretch's batched GPU launches executed since init (the
+/// anti-vacuity counter — 17 per layer per step on the ON arm).
+pub fn ffn_launches() -> usize {
+    FFN_LAUNCHES.load(Ordering::Relaxed)
+}
+
+/// The accumulated FFN-phase wall time in seconds (the stretch's
+/// window). The det-gate's decomposition print divides by steps.
+pub fn ffn_window_secs() -> f64 {
+    FFN_WINDOW_NANOS.load(Ordering::Relaxed) as f64 * 1e-9
+}
+
+/// The FFN stretch's liveness condition (the shared pre-decision: the
+/// FFN forward/backward sections consult it ONCE, so the phases and
+/// the fallback always agree — the all-or-nothing discipline the
+/// interleaved fallback loop forces).
+pub fn ffn_side_ready(layer: usize, t_len: usize, d: usize, d_ff: usize, seqs: usize) -> bool {
+    match GPU.get() {
+        Some(g) => {
+            let g = g.lock().expect("mlgru gpu state poisoned");
+            layer < g.fslots.len()
+                && g.t_len == t_len
+                && g.d == d
+                && g.d_ff == d_ff
+                && g.seqs == seqs
+                && d % W_IN == 0
+                && d_ff % W_IN == 0
+        }
+        None => false,
+    }
 }
 
 fn h2d(
@@ -1570,6 +1813,515 @@ pub fn backward_input_batched(
     attn_norm_dw_out.copy_from_slice(&pa[bm..2 * bm]);
     INPUT_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
     INPUT_LAUNCHES.fetch_add(10, Ordering::Relaxed);
+    true
+}
+
+// ---------------------------------------------------------------------------
+// The M1b STRETCH: the FFN's identity-neutral sites (dashi #4) — the
+// SAME landed classes as the input side (G11 rmsnorm, G5–G7 ternary),
+// batched around the CPU silu-glu SEAM. The silu-glu site itself is a
+// declared identity boundary (the exp transcendental — the
+// bitexact-companion swap is the recorded next-decision, NOT this
+// round): the glu forward/backward stay on the host in BOTH arms,
+// verbatim op order, and the crossings around the seam are its own
+// cost. Every kernel form launched here is a production-gated
+// instantiation (the tiny-ternary offload's own: rmsnorm D=d_ff,
+// accumulate/transpose/STE at k=d_ff) — no new surfaces, no G21. The
+// FFN sections are ALL-OR-NOTHING per layer: the backward's
+// interleaved fallback loop (down → glu → gate/up per position)
+// cannot be split, so the caller pre-decides through
+// [`ffn_side_ready`] ONCE and both phases + the fallback honor it —
+// the arms always agree.
+// ---------------------------------------------------------------------------
+
+/// The FFN stretch's locked-guard liveness check (the dispatcher-side
+/// twin of [`ffn_side_ready`] — never call both while holding the
+/// lock).
+fn ffn_ready_locked(
+    gpu: &MlgruGpu,
+    layer: usize,
+    t_len: usize,
+    d: usize,
+    d_ff: usize,
+    seqs: usize,
+) -> bool {
+    layer < gpu.fslots.len()
+        && gpu.t_len == t_len
+        && gpu.d == d
+        && gpu.d_ff == d_ff
+        && gpu.seqs == seqs
+        && d % W_IN == 0
+        && d_ff % W_IN == 0
+}
+
+/// The FFN's pre-glu forward (the M1b stretch): ONE rmsnorm launch for
+/// `n2`, two gain-rmsnorm launches for `ngate/nup`, two ternary
+/// accumulates for `gt/up` (the glu's inputs) over the whole batch,
+/// then ONE packed D2H and the phase's join. In the GPU arm the
+/// caller's `n2/ngate/nup` flats stay ZERO (device-resident — the
+/// backward's own sites read the twins; the `h`-slot contract);
+/// `gt_out`/`up_out` are ALWAYS written (the CPU glu forward stages
+/// from them). The gains/codes slots persist to the backward phases.
+#[allow(clippy::too_many_arguments)]
+pub fn forward_ffn_pre_glu_batched(
+    layer: usize,
+    t_len: usize,
+    d: usize,
+    d_ff: usize,
+    seqs: usize,
+    eps: f32,
+    x_attn_host: &[f32],
+    w_ffn_norm: &[f32],
+    gain_gate: &[f32],
+    gain_up: &[f32],
+    codes_gate: &[i8],
+    scale_gate: f32,
+    codes_up: &[i8],
+    scale_up: f32,
+    gt_out: &mut [f32],
+    up_out: &mut [f32],
+) -> bool {
+    let mut gpu = match GPU.get() {
+        Some(g) => g.lock().expect("mlgru gpu state poisoned"),
+        None => return false,
+    };
+    if !ffn_ready_locked(&gpu, layer, t_len, d, d_ff, seqs) {
+        return false;
+    }
+    let t0 = Instant::now();
+    let rows = seqs * t_len;
+    let bm = rows * d;
+    let btf = rows * d_ff;
+    let df = d * d_ff;
+    // stage: x_attn, the three gains, the two code sets
+    gpu.fpin_x.as_mut_slice().copy_from_slice(x_attn_host);
+    let g = gpu.fpin_gains.as_mut_slice();
+    g[..d].copy_from_slice(w_ffn_norm);
+    g[d..2 * d].copy_from_slice(gain_gate);
+    g[2 * d..3 * d].copy_from_slice(gain_up);
+    let c = gpu.fpin_codes.as_mut_slice();
+    c[..df].copy_from_slice(codes_gate);
+    c[df..2 * df].copy_from_slice(codes_up);
+    let stream = gpu.stream.clone();
+    let fs = &gpu.fslots[layer];
+    h2d(&stream, &fs.x_attn, &gpu.fpin_x).expect("ffn h2d x_attn");
+    h2d(&stream, &fs.gains, &gpu.fpin_gains).expect("ffn h2d gains");
+    h2d_i8(&stream, &fs.codes, &gpu.fpin_codes).expect("ffn h2d codes");
+    // n2: ONE d-wide rmsnorm launch
+    let w0 = Arc::new(slot_view_f32(&fs.gains, 0, d));
+    // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+    // same-stream order, struct-owned buffers, the phase's join
+    // before any pin is reused.
+    unsafe {
+        gpu.rung4
+            .rmsnorm_forward_async_on(&fs.n2, &fs.x_attn, &w0, rows, d, eps)
+    }
+    .expect("ffn rmsnorm fwd n2");
+    // ngate/nup: two gain-rmsnorm launches reading the device n2
+    let wg = Arc::new(slot_view_f32(&fs.gains, d, d));
+    let wu = Arc::new(slot_view_f32(&fs.gains, 2 * d, d));
+    unsafe {
+        gpu.rung4
+            .rmsnorm_forward_async_on(&fs.ngate, &fs.n2, &wg, rows, d, eps)
+    }
+    .expect("ffn rmsnorm fwd ngate");
+    unsafe {
+        gpu.rung4
+            .rmsnorm_forward_async_on(&fs.nup, &fs.n2, &wu, rows, d, eps)
+    }
+    .expect("ffn rmsnorm fwd nup");
+    // gt/up: two ternary accumulates (n=d_ff, k=d — the K=d cubins)
+    let cg = Arc::new(slot_view_i8(&fs.codes, 0, df));
+    let cu = Arc::new(slot_view_i8(&fs.codes, df, df));
+    let gt_view = slot_view_f32(&gpu.gu_out, 0, btf);
+    let up_view = slot_view_f32(&gpu.gu_out, btf, btf);
+    unsafe {
+        gpu.tern.accumulate_batched_wide_async_on(
+            &gt_view, &fs.ngate, &cg, scale_gate, rows, d_ff, d, W_IN,
+        )
+    }
+    .expect("ffn accumulate gt");
+    unsafe {
+        gpu.tern
+            .accumulate_batched_wide_async_on(&up_view, &fs.nup, &cu, scale_up, rows, d_ff, d, W_IN)
+    }
+    .expect("ffn accumulate up");
+    // ONE packed D2H + the phase's join
+    d2h(
+        &stream,
+        gpu.fpin_gu.as_mut_ptr(),
+        gpu.fpin_gu.len(),
+        &gpu.gu_out,
+    )
+    .expect("ffn d2h gu");
+    stream.synchronize().expect("ffn pre-glu join");
+    let pg = gpu.fpin_gu.as_slice();
+    gt_out.copy_from_slice(&pg[..btf]);
+    up_out.copy_from_slice(&pg[btf..2 * btf]);
+    FFN_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    FFN_LAUNCHES.fetch_add(5, Ordering::Relaxed);
+    true
+}
+
+/// The FFN's post-glu forward (the M1b stretch): ONE f-wide rmsnorm
+/// launch for `nd` reading the staged `p`, ONE down ternary accumulate
+/// (n=d, k=d_ff), then ONE D2H and the join; the residual add runs on
+/// host in the OFF arm's own per-element order (`x_attn + down`). In
+/// the GPU arm the caller's `nd` flat stays ZERO (device-resident);
+/// `x_out` is ALWAYS written.
+#[allow(clippy::too_many_arguments)]
+pub fn forward_ffn_post_glu_batched(
+    layer: usize,
+    t_len: usize,
+    d: usize,
+    d_ff: usize,
+    seqs: usize,
+    eps: f32,
+    p_host: &[f32],
+    gain_down: &[f32],
+    codes_down: &[i8],
+    scale_down: f32,
+    x_attn_host: &[f32],
+    x_out: &mut [f32],
+) -> bool {
+    let mut gpu = match GPU.get() {
+        Some(g) => g.lock().expect("mlgru gpu state poisoned"),
+        None => return false,
+    };
+    if !ffn_ready_locked(&gpu, layer, t_len, d, d_ff, seqs) {
+        return false;
+    }
+    let t0 = Instant::now();
+    let rows = seqs * t_len;
+    let bm = rows * d;
+    let btf = rows * d_ff;
+    let df = d * d_ff;
+    // stage: p (the CPU glu's output), the gain_down + codes_down
+    // slots (the pin re-uploads the earlier bytes — identical values)
+    gpu.fpin_gu.as_mut_slice()[..btf].copy_from_slice(p_host);
+    let g = gpu.fpin_gains.as_mut_slice();
+    g[3 * d..3 * d + d_ff].copy_from_slice(gain_down);
+    let c = gpu.fpin_codes.as_mut_slice();
+    c[2 * df..3 * df].copy_from_slice(codes_down);
+    let stream = gpu.stream.clone();
+    let fs = &gpu.fslots[layer];
+    let p_view = Arc::new(slot_view_f32(&fs.p, 0, btf));
+    // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+    // same-stream order, struct-owned buffers, the phase's join.
+    unsafe {
+        cuda_core::memcpy_htod_async::<f32>(
+            p_view.device_pointer().cu_deviceptr(),
+            gpu.fpin_gu.as_ptr(),
+            btf,
+            &stream,
+        )
+    }
+    .expect("ffn h2d p");
+    h2d(&stream, &fs.gains, &gpu.fpin_gains).expect("ffn h2d gains down");
+    h2d_i8(&stream, &fs.codes, &gpu.fpin_codes).expect("ffn h2d codes down");
+    // nd: ONE f-wide rmsnorm launch (the production D=d_ff form)
+    let gd = Arc::new(slot_view_f32(&fs.gains, 3 * d, d_ff));
+    unsafe {
+        gpu.rung4
+            .rmsnorm_forward_async_on(&fs.nd, &p_view, &gd, rows, d_ff, eps)
+    }
+    .expect("ffn rmsnorm fwd nd");
+    // down_out: ONE ternary accumulate (n=d, k=d_ff)
+    let cd = Arc::new(slot_view_i8(&fs.codes, 2 * df, df));
+    unsafe {
+        gpu.tern.accumulate_batched_wide_async_on(
+            &gpu.down_out,
+            &fs.nd,
+            &cd,
+            scale_down,
+            rows,
+            d,
+            d_ff,
+            W_IN,
+        )
+    }
+    .expect("ffn accumulate down");
+    // ONE D2H + the phase's join
+    d2h(
+        &stream,
+        gpu.fpin_down.as_mut_ptr(),
+        gpu.fpin_down.len(),
+        &gpu.down_out,
+    )
+    .expect("ffn d2h down");
+    stream.synchronize().expect("ffn post-glu join");
+    // host: the residual add — the OFF arm's own per-element order
+    let pd = gpu.fpin_down.as_slice();
+    for r in 0..rows {
+        let base = r * d;
+        for e in 0..d {
+            x_out[base + e] = x_attn_host[base + e] + pd[base + e];
+        }
+    }
+    FFN_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    FFN_LAUNCHES.fetch_add(2, Ordering::Relaxed);
+    true
+}
+
+/// The FFN's down-site backward (the M1b stretch): ONE down transpose
+/// (the input adjoint `d_nd`, k=d_ff), ONE down STE (the `w_down`
+/// weight gradient — the segmented two-level tree), ONE gain_down
+/// rmsnorm backward (f-wide; `d_p` rows + per-row `d_w`), staged from
+/// ONE H2D (`d_resid`) and drained by ONE packed D2H + the join.
+/// `d_p_out` is ALWAYS written (the CPU glu backward stages from it);
+/// the gain rows and STE total are the raw pieces the caller folds.
+#[allow(clippy::too_many_arguments)]
+pub fn backward_ffn_down_batched(
+    layer: usize,
+    t_len: usize,
+    d: usize,
+    d_ff: usize,
+    seqs: usize,
+    eps: f32,
+    d_resid: &[f32],
+    scale_down: f32,
+    d_p_out: &mut [f32],
+    gain_down_dw_out: &mut [f32],
+    down_ste_out: &mut [f32],
+) -> bool {
+    let mut gpu = match GPU.get() {
+        Some(g) => g.lock().expect("mlgru gpu state poisoned"),
+        None => return false,
+    };
+    if !ffn_ready_locked(&gpu, layer, t_len, d, d_ff, seqs) {
+        return false;
+    }
+    let t0 = Instant::now();
+    let rows = seqs * t_len;
+    let bm = rows * d;
+    let btf = rows * d_ff;
+    let df = d * d_ff;
+    // stage: d_resid (the incoming residual adjoint)
+    gpu.fpin_dy.as_mut_slice().copy_from_slice(d_resid);
+    let stream = gpu.stream.clone();
+    let fs = &gpu.fslots[layer];
+    h2d(&stream, &gpu.ffn_dy, &gpu.fpin_dy).expect("ffn bwd h2d d_resid");
+    let dy_view = Arc::new(slot_view_f32(&gpu.ffn_dy, 0, bm));
+    let cd = Arc::new(slot_view_i8(&fs.codes, 2 * df, df));
+    let gd = Arc::new(slot_view_f32(&fs.gains, 3 * d, d_ff));
+    // d_nd: ONE transpose launch (n=d, k=d_ff — the K=d_ff form)
+    // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+    // same-stream order, struct-owned buffers, the phase's join.
+    let dnd_view = slot_view_f32(&gpu.ffn_dn_out, 0, btf);
+    unsafe {
+        gpu.tern.transpose_batched_wide_async_on(
+            &dnd_view, &dy_view, &cd, scale_down, rows, d, d_ff, W_IN,
+        )
+    }
+    .expect("ffn bwd transpose down");
+    // the w_down STE: the SEGMENTED kernel (the harness's own tree)
+    let ste_view = slot_view_f32(&gpu.ffn_dn_out, 3 * btf, df);
+    unsafe {
+        gpu.tern.ste_grad_segmented_wide_async_on(
+            &ste_view, &dy_view, &fs.nd, rows, d, d_ff, t_len, W_IN,
+        )
+    }
+    .expect("ffn bwd ste down");
+    // the gain_down rmsnorm backward: d_p rows + per-row d_w (f-wide;
+    // d_x at its OWN slot — never aliasing the d_out it reads)
+    let d_p_view = slot_view_f32(&gpu.ffn_dn_out, btf, btf);
+    let gdw_view = slot_view_f32(&gpu.ffn_dn_out, 2 * btf, btf);
+    unsafe {
+        gpu.rung4.rmsnorm_backward_async_on(
+            &d_p_view,
+            &gdw_view,
+            &fs.p,
+            &gd,
+            &dnd_view_arc(&gpu, 0, btf),
+            rows,
+            d_ff,
+            eps,
+        )
+    }
+    .expect("ffn bwd rmsnorm gain_down");
+    // ONE packed D2H + the phase's join
+    d2h(
+        &stream,
+        gpu.fpin_dnout.as_mut_ptr(),
+        gpu.fpin_dnout.len(),
+        &gpu.ffn_dn_out,
+    )
+    .expect("ffn bwd d2h dnout");
+    stream.synchronize().expect("ffn bwd down join");
+    let po = gpu.fpin_dnout.as_slice();
+    d_p_out.copy_from_slice(&po[btf..2 * btf]);
+    gain_down_dw_out.copy_from_slice(&po[2 * btf..3 * btf]);
+    down_ste_out.copy_from_slice(&po[3 * btf..3 * btf + df]);
+    FFN_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    FFN_LAUNCHES.fetch_add(3, Ordering::Relaxed);
+    true
+}
+
+/// A small Arc-view helper for the FFN phases' shared scratch reads
+/// (the rmsnorm backward's `d_out` takes `&Arc<Tensor<f32>>`).
+fn dnd_view_arc(gpu: &MlgruGpu, off: usize, len: usize) -> Arc<Tensor<f32>> {
+    Arc::new(slot_view_f32(&gpu.ffn_dn_out, off, len))
+}
+
+/// The FFN's gate/up + ffn_norm backward (the M1b stretch): the gate
+/// and up transposes, STEs and gain rmsnorm backwards (6 launches)
+/// staged from ONE packed H2D (`d_gt/d_up`) and drained by ONE packed
+/// D2H + the join; then the host `d_n2` assembly (the OFF arm's own
+/// `d_gate + d_up` order), ONE ffn_norm rmsnorm backward, ONE packed
+/// D2H + the join. `d_sub_out` (the residual-adjoint rows the caller
+/// adds into `d_x_attn`) is ALWAYS written; the gain rows and STE
+/// totals are the raw pieces the caller folds.
+#[allow(clippy::too_many_arguments)]
+pub fn backward_ffn_gateup_batched(
+    layer: usize,
+    t_len: usize,
+    d: usize,
+    d_ff: usize,
+    seqs: usize,
+    eps: f32,
+    d_gt: &[f32],
+    d_up: &[f32],
+    scale_gate: f32,
+    scale_up: f32,
+    gain_gate_dw_out: &mut [f32],
+    gain_up_dw_out: &mut [f32],
+    ste_gate_out: &mut [f32],
+    ste_up_out: &mut [f32],
+    d_sub_out: &mut [f32],
+    ffn_norm_dw_out: &mut [f32],
+) -> bool {
+    let mut gpu = match GPU.get() {
+        Some(g) => g.lock().expect("mlgru gpu state poisoned"),
+        None => return false,
+    };
+    if !ffn_ready_locked(&gpu, layer, t_len, d, d_ff, seqs) {
+        return false;
+    }
+    let t0 = Instant::now();
+    let rows = seqs * t_len;
+    let bm = rows * d;
+    let btf = rows * d_ff;
+    let df = d * d_ff;
+    // stage: d_gt/d_up in ONE packed H2D
+    let pd = gpu.fpin_dgu.as_mut_slice();
+    pd[..btf].copy_from_slice(d_gt);
+    pd[btf..2 * btf].copy_from_slice(d_up);
+    let stream = gpu.stream.clone();
+    let fs = &gpu.fslots[layer];
+    h2d(&stream, &gpu.ffn_dgu, &gpu.fpin_dgu).expect("ffn bwd h2d dgu");
+    let dgt = Arc::new(slot_view_f32(&gpu.ffn_dgu, 0, btf));
+    let dup = Arc::new(slot_view_f32(&gpu.ffn_dgu, btf, btf));
+    let cg = Arc::new(slot_view_i8(&fs.codes, 0, df));
+    let cu = Arc::new(slot_view_i8(&fs.codes, df, df));
+    // the gate/up transposes → the nfg slots (free until the f/c/g
+    // phase overwrites them — single-stream FIFO order)
+    // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+    // same-stream order, struct-owned buffers, the phase joins before
+    // any pin is reused.
+    let dng = slot_view_f32(&gpu.nfg, 0, bm);
+    let dnu = slot_view_f32(&gpu.nfg, bm, bm);
+    unsafe {
+        gpu.tern
+            .transpose_batched_wide_async_on(&dng, &dgt, &cg, scale_gate, rows, d_ff, d, W_IN)
+    }
+    .expect("ffn bwd transpose gate");
+    unsafe {
+        gpu.tern
+            .transpose_batched_wide_async_on(&dnu, &dup, &cu, scale_up, rows, d_ff, d, W_IN)
+    }
+    .expect("ffn bwd transpose up");
+    // the gate/up STEs (n=d_ff, k=d — x = the device ngate/nup)
+    let steg = slot_view_f32(&gpu.ffn_gateup_out, 4 * bm, df);
+    let steu = slot_view_f32(&gpu.ffn_gateup_out, 4 * bm + df, df);
+    unsafe {
+        gpu.tern
+            .ste_grad_segmented_wide_async_on(&steg, &dgt, &fs.ngate, rows, d_ff, d, t_len, W_IN)
+    }
+    .expect("ffn bwd ste gate");
+    unsafe {
+        gpu.tern
+            .ste_grad_segmented_wide_async_on(&steu, &dup, &fs.nup, rows, d_ff, d, t_len, W_IN)
+    }
+    .expect("ffn bwd ste up");
+    // the gain_gate/gain_up rmsnorm backwards: d_x rows + per-row d_w
+    let wg = Arc::new(slot_view_f32(&fs.gains, d, d));
+    let wu = Arc::new(slot_view_f32(&fs.gains, 2 * d, d));
+    let dng_arc = Arc::new(slot_view_f32(&gpu.nfg, 0, bm));
+    let dnu_arc = Arc::new(slot_view_f32(&gpu.nfg, bm, bm));
+    let dgx = slot_view_f32(&gpu.ffn_gateup_out, 0, bm);
+    let dux = slot_view_f32(&gpu.ffn_gateup_out, bm, bm);
+    let gwg = slot_view_f32(&gpu.ffn_gateup_out, 2 * bm, bm);
+    let gwu = slot_view_f32(&gpu.ffn_gateup_out, 3 * bm, bm);
+    unsafe {
+        gpu.rung4
+            .rmsnorm_backward_async_on(&dgx, &gwg, &fs.n2, &wg, &dng_arc, rows, d, eps)
+    }
+    .expect("ffn bwd rmsnorm gain_gate");
+    unsafe {
+        gpu.rung4
+            .rmsnorm_backward_async_on(&dux, &gwu, &fs.n2, &wu, &dnu_arc, rows, d, eps)
+    }
+    .expect("ffn bwd rmsnorm gain_up");
+    // ONE packed D2H + the join
+    d2h(
+        &stream,
+        gpu.fpin_gateup.as_mut_ptr(),
+        gpu.fpin_gateup.len(),
+        &gpu.ffn_gateup_out,
+    )
+    .expect("ffn bwd d2h gateup");
+    stream.synchronize().expect("ffn bwd gateup join");
+    // host: the d_n2 assembly — the OFF arm's own elementwise order
+    // (`d_gate + d_up`, gate contribution first). The pin reads and
+    // the dn2 pin write alias the same guard, so the reads go through
+    // a raw pointer. SAFETY: the phase's join completed — the pins are
+    // host-owned, not aliased by any in-flight transfer.
+    let pg_ptr = gpu.fpin_gateup.as_ptr();
+    let pg_len = gpu.fpin_gateup.len();
+    let pn = gpu.fpin_dn2.as_mut_slice();
+    let pg = unsafe { std::slice::from_raw_parts(pg_ptr, pg_len) };
+    for r in 0..bm {
+        pn[r] = pg[r] + pg[bm + r];
+    }
+    // the ffn_norm rmsnorm backward: ONE launch (x = the
+    // device-resident x_attn the pre-glu phase staged)
+    let fs = &gpu.fslots[layer];
+    h2d(&stream, &gpu.ffn_dn2, &gpu.fpin_dn2).expect("ffn bwd h2d dn2");
+    let w0 = Arc::new(slot_view_f32(&fs.gains, 0, d));
+    let dsub = slot_view_f32(&gpu.ffn_sub_out, 0, bm);
+    let fdw = slot_view_f32(&gpu.ffn_sub_out, bm, bm);
+    unsafe {
+        gpu.rung4.rmsnorm_backward_async_on(
+            &dsub,
+            &fdw,
+            &fs.x_attn,
+            &w0,
+            &gpu.ffn_dn2,
+            rows,
+            d,
+            eps,
+        )
+    }
+    .expect("ffn bwd rmsnorm ffn_norm");
+    d2h(
+        &stream,
+        gpu.fpin_sub.as_mut_ptr(),
+        gpu.fpin_sub.len(),
+        &gpu.ffn_sub_out,
+    )
+    .expect("ffn bwd d2h sub");
+    stream.synchronize().expect("ffn bwd sub join");
+    // the copy-outs (fresh pin borrows — the joins completed)
+    let ps = gpu.fpin_sub.as_slice();
+    let pg = gpu.fpin_gateup.as_slice();
+    gain_gate_dw_out.copy_from_slice(&pg[2 * bm..3 * bm]);
+    gain_up_dw_out.copy_from_slice(&pg[3 * bm..4 * bm]);
+    ste_gate_out.copy_from_slice(&pg[4 * bm..4 * bm + df]);
+    ste_up_out.copy_from_slice(&pg[4 * bm + df..4 * bm + 2 * df]);
+    d_sub_out.copy_from_slice(&ps[..bm]);
+    ffn_norm_dw_out.copy_from_slice(&ps[bm..2 * bm]);
+    FFN_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    FFN_LAUNCHES.fetch_add(7, Ordering::Relaxed);
     true
 }
 

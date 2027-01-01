@@ -1484,6 +1484,11 @@ impl TinyMLM {
                     }
                 }
             }
+            // ---- the FFN (the M1b stretch): the identity-neutral sites
+            // batched around the CPU silu-glu seam (the exp boundary —
+            // the bitexact-companion swap is the recorded next-decision,
+            // NOT this round), the per-seq loop as the all-or-nothing
+            // fallback ----
             let mut n2 = vec![0.0f32; bm];
             let q_gate = QuantW::of(self.params.view_at(li.ffn.w_gate));
             let q_up = QuantW::of(self.params.view_at(li.ffn.w_up));
@@ -1495,77 +1500,131 @@ impl TinyMLM {
             let mut p = vec![0.0f32; btf];
             let mut nd = vec![0.0f32; btf];
             let mut x_out = vec![0.0f32; bm];
-            for s in 0..b {
-                let x_attn = &x_attn[s * m..(s + 1) * m];
-                let w_ffn_norm = self.params.view_at(li.ffn_norm);
-                let n2 = &mut n2[s * m..(s + 1) * m];
-                for t in 0..t_len {
-                    rmsnorm_forward_f32(
-                        &x_attn[t * d..(t + 1) * d],
-                        w_ffn_norm,
-                        EPS,
-                        &mut n2[t * d..(t + 1) * d],
+            if crate::tinymlm_gpu::ffn_side_ready(li_ix, t_len, d, f, b) {
+                // the pre-glu sites: n2 + gate/up rmsnorms + accumulates
+                // (ONE batched GPU phase; n2/ngate/nup stay ZERO on host —
+                // device-resident, the backward's own sites read them)
+                let ok = crate::tinymlm_gpu::forward_ffn_pre_glu_batched(
+                    li_ix,
+                    t_len,
+                    d,
+                    f,
+                    b,
+                    EPS,
+                    &x_attn,
+                    self.params.view_at(li.ffn_norm),
+                    self.params.view_at(li.ffn.gain_gate),
+                    self.params.view_at(li.ffn.gain_up),
+                    &q_gate.codes,
+                    q_gate.scale,
+                    &q_up.codes,
+                    q_up.scale,
+                    &mut gt,
+                    &mut up,
+                );
+                assert!(ok, "the pre-decided FFN forward arm must not fall back");
+                // the silu-glu seam: per seq on CPU, VERBATIM (the OFF
+                // arm's own slice form)
+                for s in 0..b {
+                    silu_glu_forward(
+                        &gt[s * tf..(s + 1) * tf],
+                        &up[s * tf..(s + 1) * tf],
+                        &mut p[s * tf..(s + 1) * tf],
                     );
                 }
-                let ngate = &mut ngate[s * m..(s + 1) * m];
-                let nup = &mut nup[s * m..(s + 1) * m];
-                let gt = &mut gt[s * tf..(s + 1) * tf];
-                let up = &mut up[s * tf..(s + 1) * tf];
-                for t in 0..t_len {
-                    let n2_row = &n2[t * d..(t + 1) * d];
-                    rmsnorm_forward_f32(
-                        n2_row,
-                        self.params.view_at(li.ffn.gain_gate),
-                        EPS,
-                        &mut ngate[t * d..(t + 1) * d],
-                    );
-                    rmsnorm_forward_f32(
-                        n2_row,
-                        self.params.view_at(li.ffn.gain_up),
-                        EPS,
-                        &mut nup[t * d..(t + 1) * d],
-                    );
-                    ternary_accumulate(
-                        d,
-                        &ngate[t * d..(t + 1) * d],
-                        &q_gate.codes,
-                        q_gate.scale,
-                        &mut gt[t * f..(t + 1) * f],
-                    );
-                    ternary_accumulate(
-                        d,
-                        &nup[t * d..(t + 1) * d],
-                        &q_up.codes,
-                        q_up.scale,
-                        &mut up[t * f..(t + 1) * f],
-                    );
-                }
-                let p = &mut p[s * tf..(s + 1) * tf];
-                silu_glu_forward(&gt, &up, p);
-                let nd = &mut nd[s * tf..(s + 1) * tf];
-                let x_out = &mut x_out[s * m..(s + 1) * m];
-                // x_out starts as x_attn (the OFF arm's `x_attn.clone()`)
-                x_out.copy_from_slice(x_attn);
-                {
-                    let q_down = &q_down;
-                    let w_gain_down = self.params.view_at(li.ffn.gain_down);
-                    let mut d_row = vec![0.0f32; d];
+                // the post-glu sites: nd rmsnorm + down accumulate + the
+                // residual add (ONE batched GPU phase; nd stays ZERO on
+                // host — the device twin is the down STE's own operand)
+                let ok = crate::tinymlm_gpu::forward_ffn_post_glu_batched(
+                    li_ix,
+                    t_len,
+                    d,
+                    f,
+                    b,
+                    EPS,
+                    &p,
+                    self.params.view_at(li.ffn.gain_down),
+                    &q_down.codes,
+                    q_down.scale,
+                    &x_attn,
+                    &mut x_out,
+                );
+                assert!(ok, "the pre-decided FFN forward arm must not fall back");
+            } else {
+                // the fallback: the OFF-arm FFN loop verbatim on the seq's
+                // slices
+                for s in 0..b {
+                    let x_attn = &x_attn[s * m..(s + 1) * m];
+                    let w_ffn_norm = self.params.view_at(li.ffn_norm);
+                    let n2 = &mut n2[s * m..(s + 1) * m];
                     for t in 0..t_len {
                         rmsnorm_forward_f32(
-                            &p[t * f..(t + 1) * f],
-                            w_gain_down,
+                            &x_attn[t * d..(t + 1) * d],
+                            w_ffn_norm,
                             EPS,
-                            &mut nd[t * f..(t + 1) * f],
+                            &mut n2[t * d..(t + 1) * d],
+                        );
+                    }
+                    let ngate = &mut ngate[s * m..(s + 1) * m];
+                    let nup = &mut nup[s * m..(s + 1) * m];
+                    let gt = &mut gt[s * tf..(s + 1) * tf];
+                    let up = &mut up[s * tf..(s + 1) * tf];
+                    for t in 0..t_len {
+                        let n2_row = &n2[t * d..(t + 1) * d];
+                        rmsnorm_forward_f32(
+                            n2_row,
+                            self.params.view_at(li.ffn.gain_gate),
+                            EPS,
+                            &mut ngate[t * d..(t + 1) * d],
+                        );
+                        rmsnorm_forward_f32(
+                            n2_row,
+                            self.params.view_at(li.ffn.gain_up),
+                            EPS,
+                            &mut nup[t * d..(t + 1) * d],
                         );
                         ternary_accumulate(
-                            f,
-                            &nd[t * f..(t + 1) * f],
-                            &q_down.codes,
-                            q_down.scale,
-                            &mut d_row,
+                            d,
+                            &ngate[t * d..(t + 1) * d],
+                            &q_gate.codes,
+                            q_gate.scale,
+                            &mut gt[t * f..(t + 1) * f],
                         );
-                        for e in 0..d {
-                            x_out[t * d + e] = x_out[t * d + e] + d_row[e];
+                        ternary_accumulate(
+                            d,
+                            &nup[t * d..(t + 1) * d],
+                            &q_up.codes,
+                            q_up.scale,
+                            &mut up[t * f..(t + 1) * f],
+                        );
+                    }
+                    let p = &mut p[s * tf..(s + 1) * tf];
+                    silu_glu_forward(&gt, &up, p);
+                    let nd = &mut nd[s * tf..(s + 1) * tf];
+                    let x_out = &mut x_out[s * m..(s + 1) * m];
+                    // x_out starts as x_attn (the OFF arm's `x_attn.clone()`)
+                    x_out.copy_from_slice(x_attn);
+                    {
+                        let q_down = &q_down;
+                        let w_gain_down = self.params.view_at(li.ffn.gain_down);
+                        let mut d_row = vec![0.0f32; d];
+                        for t in 0..t_len {
+                            rmsnorm_forward_f32(
+                                &p[t * f..(t + 1) * f],
+                                w_gain_down,
+                                EPS,
+                                &mut nd[t * f..(t + 1) * f],
+                            );
+                            ternary_accumulate(
+                                f,
+                                &nd[t * f..(t + 1) * f],
+                                &q_down.codes,
+                                q_down.scale,
+                                &mut d_row,
+                            );
+                            for e in 0..d {
+                                x_out[t * d + e] = x_out[t * d + e] + d_row[e];
+                            }
                         }
                     }
                 }
@@ -1665,6 +1724,7 @@ impl TinyMLM {
         let m = t_len * d;
         let tf = t_len * f;
         let bm = b * m;
+        let btf = b * tf;
         let positions = t_len - 1;
         let mut grads = vec![0.0f32; self.params.param_count()];
         // The OFF arm's own two-level fold (the harness discipline the
@@ -1792,123 +1852,217 @@ impl TinyMLM {
             // M1b class-2 batched form) — it needs the WHOLE batch's
             // d_x_attn, so it hoists out of the per-seq loop ----
             let mut d_x_attn = d_resid.clone();
-            for s in 0..b {
-                let d_resid_s = &d_resid[s * m..(s + 1) * m];
-                let d_x_attn = &mut d_x_attn[s * m..(s + 1) * m];
-                let x_attn = &lc.x_attn[s * m..(s + 1) * m];
-                let n2 = &lc.n2[s * m..(s + 1) * m];
-                let ngate = &lc.ngate[s * m..(s + 1) * m];
-                let nup = &lc.nup[s * m..(s + 1) * m];
-                let gt = &lc.gt[s * tf..(s + 1) * tf];
-                let up = &lc.up[s * tf..(s + 1) * tf];
-                let p = &lc.p[s * tf..(s + 1) * tf];
-                let nd = &lc.nd[s * tf..(s + 1) * tf];
-                // ---- FFN sublayer backward: d_resid splits over
-                // x_attn (residual, first) and the sublayer path.
-                // Positions ascending (verbatim) ----
-                for t in 0..t_len {
-                    let d_row = &d_resid_s[t * d..(t + 1) * d];
-                    // down BitLinear: adjoint through the forward's codes
-                    ternary_accumulate_transpose(
-                        d,
-                        f,
-                        d_row,
-                        &lc.q_down.codes,
-                        lc.q_down.scale,
-                        &mut d_nd,
-                    );
-                    ternary_weight_grad(
-                        d,
-                        f,
-                        d_row,
-                        &nd[t * f..(t + 1) * f],
-                        &mut d_w_scratch[..d * f],
-                    );
-                    add_into(&mut slab[s], off_w_down, &d_w_scratch[..d * f]);
-                    rmsnorm_backward_f32(
-                        &p[t * f..(t + 1) * f],
-                        gain_down,
-                        EPS,
-                        &d_nd,
-                        &mut d_p,
-                        &mut d_gain_scratch[..f],
-                    );
-                    add_into(&mut slab[s], off_gain_down, &d_gain_scratch[..f]);
-                    silu_glu_backward(
-                        &gt[t * f..(t + 1) * f],
-                        &up[t * f..(t + 1) * f],
-                        &d_p,
-                        &mut d_gt,
-                        &mut d_up,
-                    );
-                    // gate BitLinear
-                    ternary_accumulate_transpose(
-                        f,
-                        d,
-                        &d_gt,
-                        &lc.q_gate.codes,
-                        lc.q_gate.scale,
-                        &mut d_ngate,
-                    );
-                    ternary_weight_grad(
-                        f,
-                        d,
-                        &d_gt,
-                        &ngate[t * d..(t + 1) * d],
-                        &mut d_w_scratch[..f * d],
-                    );
-                    add_into(&mut slab[s], off_w_gate, &d_w_scratch[..f * d]);
-                    rmsnorm_backward_f32(
-                        &n2[t * d..(t + 1) * d],
-                        gain_gate,
-                        EPS,
-                        &d_ngate,
-                        &mut d_gate_x,
-                        &mut d_gain_scratch[..d],
-                    );
-                    add_into(&mut slab[s], off_gain_gate, &d_gain_scratch[..d]);
-                    // up BitLinear
-                    ternary_accumulate_transpose(
-                        f,
-                        d,
-                        &d_up,
-                        &lc.q_up.codes,
-                        lc.q_up.scale,
-                        &mut d_nup,
-                    );
-                    ternary_weight_grad(
-                        f,
-                        d,
-                        &d_up,
-                        &nup[t * d..(t + 1) * d],
-                        &mut d_w_scratch[..f * d],
-                    );
-                    add_into(&mut slab[s], off_w_up, &d_w_scratch[..f * d]);
-                    rmsnorm_backward_f32(
-                        &n2[t * d..(t + 1) * d],
-                        gain_up,
-                        EPS,
-                        &d_nup,
-                        &mut d_up_x,
-                        &mut d_gain_scratch[..d],
-                    );
-                    add_into(&mut slab[s], off_gain_up, &d_gain_scratch[..d]);
-                    // d_n2 = d_gate + d_up, gate contribution first — fixed
-                    for e in 0..d {
-                        d_n2[e] = d_gate_x[e] + d_up_x[e];
+            if crate::tinymlm_gpu::ffn_side_ready(l, t_len, d, f, b) {
+                // ---- the down site (GPU): ONE transpose + ONE segmented
+                // STE + ONE f-wide gain rmsnorm backward ----
+                let mut d_p_rows = vec![0.0f32; btf];
+                let mut gain_down_dw = vec![0.0f32; btf];
+                let mut down_ste = vec![0.0f32; d * f];
+                let ok = crate::tinymlm_gpu::backward_ffn_down_batched(
+                    l,
+                    t_len,
+                    d,
+                    f,
+                    b,
+                    EPS,
+                    &d_resid,
+                    lc.q_down.scale,
+                    &mut d_p_rows,
+                    &mut gain_down_dw,
+                    &mut down_ste,
+                );
+                assert!(ok, "the pre-decided FFN backward arm must not fall back");
+                // the folds — the OFF arm's own two-level trees
+                fold_dw_rows(&mut grads, off_gain_down, &gain_down_dw, t_len, f, b);
+                for (g, x) in grads[off_w_down..off_w_down + d * f]
+                    .iter_mut()
+                    .zip(&down_ste)
+                {
+                    *g += *x;
+                }
+                // ---- the silu-glu bwd seam: per seq per position on CPU,
+                // VERBATIM (the OFF arm's own slice forms — d_p from the
+                // phase's rows, gt/up from the cache) ----
+                let mut dgt_flat = vec![0.0f32; btf];
+                let mut dup_flat = vec![0.0f32; btf];
+                for s in 0..b {
+                    let gt = &lc.gt[s * tf..(s + 1) * tf];
+                    let up = &lc.up[s * tf..(s + 1) * tf];
+                    for t in 0..t_len {
+                        silu_glu_backward(
+                            &gt[t * f..(t + 1) * f],
+                            &up[t * f..(t + 1) * f],
+                            &d_p_rows[s * tf + t * f..s * tf + (t + 1) * f],
+                            &mut dgt_flat[s * tf + t * f..s * tf + (t + 1) * f],
+                            &mut dup_flat[s * tf + t * f..s * tf + (t + 1) * f],
+                        );
                     }
-                    rmsnorm_backward_f32(
-                        &x_attn[t * d..(t + 1) * d],
-                        w_ffn_norm,
-                        EPS,
-                        &d_n2,
-                        &mut d_sub,
-                        &mut d_gain_scratch[..d],
-                    );
-                    add_into(&mut slab[s], off_ffn_norm, &d_gain_scratch[..d]);
-                    // residual accumulation: residual path + sublayer path
-                    for e in 0..d {
-                        d_x_attn[t * d + e] = d_x_attn[t * d + e] + d_sub[e];
+                }
+                // ---- the gate/up + ffn_norm sites (GPU) ----
+                let mut gain_gate_dw = vec![0.0f32; bm];
+                let mut gain_up_dw = vec![0.0f32; bm];
+                let mut ste_gate = vec![0.0f32; f * d];
+                let mut ste_up = vec![0.0f32; f * d];
+                let mut d_sub_rows = vec![0.0f32; bm];
+                let mut ffn_norm_dw = vec![0.0f32; bm];
+                let ok = crate::tinymlm_gpu::backward_ffn_gateup_batched(
+                    l,
+                    t_len,
+                    d,
+                    f,
+                    b,
+                    EPS,
+                    &dgt_flat,
+                    &dup_flat,
+                    lc.q_gate.scale,
+                    lc.q_up.scale,
+                    &mut gain_gate_dw,
+                    &mut gain_up_dw,
+                    &mut ste_gate,
+                    &mut ste_up,
+                    &mut d_sub_rows,
+                    &mut ffn_norm_dw,
+                );
+                assert!(ok, "the pre-decided FFN backward arm must not fall back");
+                // the folds — the OFF arm's own two-level trees
+                fold_dw_rows(&mut grads, off_gain_gate, &gain_gate_dw, t_len, d, b);
+                fold_dw_rows(&mut grads, off_gain_up, &gain_up_dw, t_len, d, b);
+                for (g, x) in grads[off_w_gate..off_w_gate + f * d]
+                    .iter_mut()
+                    .zip(&ste_gate)
+                {
+                    *g += *x;
+                }
+                for (g, x) in grads[off_w_up..off_w_up + f * d].iter_mut().zip(&ste_up) {
+                    *g += *x;
+                }
+                fold_dw_rows(&mut grads, off_ffn_norm, &ffn_norm_dw, t_len, d, b);
+                // the residual accumulation into the layer's residual
+                // adjoint — the OFF arm's own per-element order
+                for r in 0..bm {
+                    d_x_attn[r] = d_x_attn[r] + d_sub_rows[r];
+                }
+            } else {
+                // the fallback: the OFF-arm loop verbatim, per seq positions
+                // ascending
+                for s in 0..b {
+                    let d_resid_s = &d_resid[s * m..(s + 1) * m];
+                    let d_x_attn = &mut d_x_attn[s * m..(s + 1) * m];
+                    let x_attn = &lc.x_attn[s * m..(s + 1) * m];
+                    let n2 = &lc.n2[s * m..(s + 1) * m];
+                    let ngate = &lc.ngate[s * m..(s + 1) * m];
+                    let nup = &lc.nup[s * m..(s + 1) * m];
+                    let gt = &lc.gt[s * tf..(s + 1) * tf];
+                    let up = &lc.up[s * tf..(s + 1) * tf];
+                    let p = &lc.p[s * tf..(s + 1) * tf];
+                    let nd = &lc.nd[s * tf..(s + 1) * tf];
+                    // ---- FFN sublayer backward: d_resid splits over
+                    // x_attn (residual, first) and the sublayer path.
+                    // Positions ascending (verbatim) ----
+                    for t in 0..t_len {
+                        let d_row = &d_resid_s[t * d..(t + 1) * d];
+                        // down BitLinear: adjoint through the forward's codes
+                        ternary_accumulate_transpose(
+                            d,
+                            f,
+                            d_row,
+                            &lc.q_down.codes,
+                            lc.q_down.scale,
+                            &mut d_nd,
+                        );
+                        ternary_weight_grad(
+                            d,
+                            f,
+                            d_row,
+                            &nd[t * f..(t + 1) * f],
+                            &mut d_w_scratch[..d * f],
+                        );
+                        add_into(&mut slab[s], off_w_down, &d_w_scratch[..d * f]);
+                        rmsnorm_backward_f32(
+                            &p[t * f..(t + 1) * f],
+                            gain_down,
+                            EPS,
+                            &d_nd,
+                            &mut d_p,
+                            &mut d_gain_scratch[..f],
+                        );
+                        add_into(&mut slab[s], off_gain_down, &d_gain_scratch[..f]);
+                        silu_glu_backward(
+                            &gt[t * f..(t + 1) * f],
+                            &up[t * f..(t + 1) * f],
+                            &d_p,
+                            &mut d_gt,
+                            &mut d_up,
+                        );
+                        // gate BitLinear
+                        ternary_accumulate_transpose(
+                            f,
+                            d,
+                            &d_gt,
+                            &lc.q_gate.codes,
+                            lc.q_gate.scale,
+                            &mut d_ngate,
+                        );
+                        ternary_weight_grad(
+                            f,
+                            d,
+                            &d_gt,
+                            &ngate[t * d..(t + 1) * d],
+                            &mut d_w_scratch[..f * d],
+                        );
+                        add_into(&mut slab[s], off_w_gate, &d_w_scratch[..f * d]);
+                        rmsnorm_backward_f32(
+                            &n2[t * d..(t + 1) * d],
+                            gain_gate,
+                            EPS,
+                            &d_ngate,
+                            &mut d_gate_x,
+                            &mut d_gain_scratch[..d],
+                        );
+                        add_into(&mut slab[s], off_gain_gate, &d_gain_scratch[..d]);
+                        // up BitLinear
+                        ternary_accumulate_transpose(
+                            f,
+                            d,
+                            &d_up,
+                            &lc.q_up.codes,
+                            lc.q_up.scale,
+                            &mut d_nup,
+                        );
+                        ternary_weight_grad(
+                            f,
+                            d,
+                            &d_up,
+                            &nup[t * d..(t + 1) * d],
+                            &mut d_w_scratch[..f * d],
+                        );
+                        add_into(&mut slab[s], off_w_up, &d_w_scratch[..f * d]);
+                        rmsnorm_backward_f32(
+                            &n2[t * d..(t + 1) * d],
+                            gain_up,
+                            EPS,
+                            &d_nup,
+                            &mut d_up_x,
+                            &mut d_gain_scratch[..d],
+                        );
+                        add_into(&mut slab[s], off_gain_up, &d_gain_scratch[..d]);
+                        // d_n2 = d_gate + d_up, gate contribution first — fixed
+                        for e in 0..d {
+                            d_n2[e] = d_gate_x[e] + d_up_x[e];
+                        }
+                        rmsnorm_backward_f32(
+                            &x_attn[t * d..(t + 1) * d],
+                            w_ffn_norm,
+                            EPS,
+                            &d_n2,
+                            &mut d_sub,
+                            &mut d_gain_scratch[..d],
+                        );
+                        add_into(&mut slab[s], off_ffn_norm, &d_gain_scratch[..d]);
+                        // residual accumulation: residual path + sublayer path
+                        for e in 0..d {
+                            d_x_attn[t * d + e] = d_x_attn[t * d + e] + d_sub[e];
+                        }
                     }
                 }
             }
