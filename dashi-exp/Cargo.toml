@@ -32,6 +32,14 @@ name = "dashi-oracle"
 path = "src/bin/dashi_oracle.rs"
 required-features = ["serve-oracle"]
 
+# The M3 bridge oracle (tempura#62 T1): the TinyMLM two-engine gate —
+# dashi's reference forward from the replayed anchor vs tempura's new
+# MLGRU serving forward from the exported GGUF.
+[[bin]]
+name = "tinymlm-oracle"
+path = "src/bin/tinymlm_oracle.rs"
+required-features = ["serve-oracle"]
+
 [lints.rust]
 # cfg(kani) gates the staged harnesses (inert under cargo build/test);
 # registering it keeps the genuinely-unexpected cfg warnings live.
