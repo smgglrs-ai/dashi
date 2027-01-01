@@ -1,0 +1,3 @@
+offload-bench: gpu offloaded batch_step: 10.590 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 10.599 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)
+offload-bench: gpu offloaded batch_step: 10.608 ms/step (100 steps, d=128 f=512 b=64, 256-token batch)

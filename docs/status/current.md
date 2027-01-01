@@ -1,5 +1,51 @@
 # dashi status — current
 
+Last updated: 2027-01-01 (dashi #4 **THE CE-BWD FORM ROUND — the first of
+the two funded remaining classes EXECUTED AND LANDED: the worst per-launch
+kernel class (the softmax-CE backward, 0.53 ms/step at 534 μs/launch, the
+[1]-grid recompute form — grid = rows·v = 25,088 programs at the arm shape,
+each recomputing its row's FULL m/s chains to write ONE element, O(V²) work
+per row where the spec is O(V)) becomes the STATS+APPLY SPLIT, two
+established-form kernels at ~65× less total compute: `softmax_ce_stats_bitexact`
+(NEW, the CE forward's own per-row [1]-grid — the companion's m/s chains ONCE
+per row, stashed [2·rows], the silu-glu two-&mut output pattern + region
+views) + the apply form of `softmax_ce_backward_bitexact` (the per-element
+[1]-grid KEPT, the chains DROPPED — 2 stash loads + the companion's second
+loop verbatim). SCHEDULING-ONLY, BIT-INVISIBLE BY CONSTRUCTION (same op
+sequences per value, only compute count differs — the same recompute
+argument the attention class proved, inverted); the wrapper twins launch
+stats→apply FIFO same-stream; the offload owns `ce_stats_dev`. THE GATES
+ALL EXACT: host-class `0x4558c3d239152736`, G5/G6/G12/G13/G14/G15 every
+standing fingerprint IDENTICAL (G13 0x6afe598e29b2e064 — the CE hash
+UNCHANGED through the split), **G18 `0x024265027994b969` DECLARED** (the new
+stats-producer surface's first execution) + the CE2b direct zero-delta arm
+(GPU stash vs the companion's own chains via the new
+`softmax_ce_stats_companion` single definition) at every shape × draw, the
+GL battery + the wedge canary clean, det-gate ON≡OFF smoke
+`0x490866d13f1afa5b` + arm `0x5c76e1720e7e1cd8` cpu==gpu EXACT — the
+standing record is untouched. THE NUMBERS: the step 11.07 → 10.590/10.599/
+10.608 (mean **10.60 ms/step, −0.47, −4.2%; 27.5× vs the CPU form**); the
+nsys attribution: the CE-bwd class 534 μs/launch → **36.6 μs/step** (apply
+23.6 + stats 13.0 μs/launch, one each per step — a 14.5× class reduction;
+the projected band ~0.51, 0.47 measured at the wall). The ternary
+fwd-accumulate (231 μs avg × 14/step, the Some(4) class) is now the largest
+single kernel; the CE family total is ~0.05 ms/step. Receipts
+`results/cebwd-form-rung/`; the design note BEFORE the code:
+issuecomment-8284863900; the round close comment on the board. Process
+notes (honest register): the gate script took three fail-closed iterations
+— the example binaries live under target/release/examples/, the det-gate
+smoke recipe needs the EXPLICIT `--d-model 32 --d-ff 64 --batch-size 16`
+(the GrokConfig defaults are d128/f512/b64; cpu==gpu was IDENTICAL at every
+wrong-shape run — the offload was never the suspect), and one G6 pattern
+was a transcription typo (0x1800 vs the probe's 0x1805); the a772 build
+caught the wrapper's Arc-vs-plain-Tensor partition form (the fix commit
+`7e35c05`). Validated on gx10-a772 at the org-pinned 1.101.0, the commit
+gate green; laptop feature-off battery 242/0 + Verus 161/161; d33b
+untouched. IN FLIGHT (this window): the SECOND funded class — the [W]-lane
+grammar rewrite of the attention backward (spike B's recorded path: the
+stash-reading stats/dq/dkv triple on `dashi4-attn-bwd-rewrite`, spike-b
+rebased onto this tip). The full record: smgglrs-ai/dashi#4.)
+
 Last updated: 2027-01-01 (dashi #4 **THE TWO SPIKES + THE
 DRIVER-INDEPENDENCE GATE — the owner's CVE-patching ruling lands as a
 product contract, both re-ranked levers at the 11.53 ms/step tip are

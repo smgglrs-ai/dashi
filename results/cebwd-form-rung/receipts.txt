@@ -1,0 +1,68 @@
+== dashi #4 round 1 — the CE-bwd form round (the stats+apply split): receipts ==
+tree: main 7e35c05 (3d3ed6f + the wrapper-launch form fix); fork 9ecaa52e5 =
+v2027.01-ww1+hooks; rustc 1.101.0 (org pin via rust-toolchain.toml);
+staging: the bundle-synced clone (dashi + tempura 6cd437da + cuda-oxide), warm target.
+platform: driver 620.70.10, kernel 6.12.0-264.24.1 RUNNING (the armed
+boot-boundary NOT crossed) — the same state as the two-spikes standing record.
+gate script: /tmp/opencode-bundles/cebwd-gates-a772.sh (fail-closed, every
+standing value checked). The honest process note: THREE script iterations —
+(1) the example binaries live under target/release/examples/, not target/release/;
+(2) the det-gate smoke recipe needs the EXPLICIT --d-model 32 --d-ff 64
+--batch-size 16 (the GrokConfig defaults are d128/f512/b64 — the first two
+attempts ran the WRONG shape and the fail-closed checksum checks tripped on
+them: cpu==gpu was IDENTICAL at every wrong-shape run, the offload was never
+the suspect); (3) the G6 pattern was my own transcription typo (0x1800 vs the
+probe's 0x1805be4fc7050f2c — the receipts.txt line 14 reads 0x1805).
+
+=== stage 0: the host-class fingerprint ===
+host_class_fingerprint:  0x4558c3d239152736   == standing record  PASS
+
+=== stage 1: the main probe battery (ALL GATES PASS, 0 failures) ===
+G5 (ternary rung-1):           0x9d8951b27a8bfb8e   == standing record
+G6 (rung-2):                   0x1805be4fc7050f2c   == standing record
+G12 (attention bitexact):      0xd31f7f194b10b49e   == standing record
+G13 (softmax-CE bitexact):     0x6afe598e29b2e064   == standing record
+    (the CE hash — fwd-loss + bwd outputs UNCHANGED through the split: the
+     split is bit-invisible at the kernel level, as constructed)
+G14 (attention batched):       0x50c7f3e5329674b4   == standing record
+G15 (lm_head):                 0xfe52abfe70006a34   == standing record
+G18 (softmax-ce-stats):        0x024265027994b969   DECLARED (the new
+    stats-producer surface's first execution — never silent)
+CE1+CE2 at v={98,14,5} rows={64,16,8} x draws={realistic,stress}:
+    loss/d_logits/stats mismatches=0 det=0/0/0 — ALL PASS; the CE2b DIRECT
+    zero-delta arm (GPU stash vs the companion's own m/s chains via
+    softmax_ce_stats_companion) PASSes at every shape x draw
+GL battery (own process):     ALL GL GATES PASS
+G16 (silu-glu, own proc):      0xb939a5d2dc06f19b   == standing record
+wedge canary:                 sweep COMPLETE (clean)
+
+=== stage 2/3: det-gate ON=OFF (through the LIVE offload wiring) ===
+smoke (d32/f64/b16 x100):     cpu=0x490866d13f1afa5b gpu=0x490866d13f1afa5b EXACT
+arm   (d128/f512/b64 x40):    cpu=0x5c76e1720e7e1cd8 gpu=0x5c76e1720e7e1cd8 EXACT
+    (both gen-2 identity checksums reproduce EXACTLY through the split —
+     the standing record is untouched)
+
+=== stage 4: the bench x3 (X925-pinned, the step delta) ===
+baseline (the two-spikes round, Some(4) tip):  11.169 / 11.009 / 11.041  (mean 11.07)
+this round (stats+apply split):                10.590 / 10.599 / 10.608  (mean 10.60)
+=> -0.47 ms/step (-4.2%); the tip class 26.6x -> 27.5x vs the CPU form
+   (292.0 ms/step measured same-arm in the nsys run)
+
+=== stage 5: the nsys attribution (60-step profile, the class decomposition) ===
+softmax_ce_backward_bitexact_entry:  23,642 ns avg x 1/step  (61 instances)
+softmax_ce_stats_bitexact_entry:     12,976 ns avg x 1/step  (61 instances)
+softmax_ce_forward_bitexact_entry:   13,508 ns avg x 1/step  (61 instances, unchanged)
+=> the CE-bwd class: 534 us/step -> 36.6 us/step (apply + stats) — a 14.5x
+   reduction of the worst per-launch kernel class; the projected band was
+   ~0.51 recovered, 0.47 measured at the wall (the class is GPU-critical-
+   path-exposed: d_logits feeds the lm_head launches).
+the remaining step decomposition at the 10.60 tip: ternary fwd-accumulate
+(231 us avg x 14/step, the Some(4) class) is now the largest single kernel;
+the CE family total is ~0.05 ms/step.
+
+VERDICT: the bounded lever DELIVERS — the class the re-ranked list named
+(0.53 ms/step at 534 us/launch, the [1]-grid recompute form) is at its floor
+for this grammar (~0.037 ms/step), every gate EXACT, the step 11.07 -> 10.60.
+The tip moves to 10.60 ms/step; the next re-ranked levers: the residual host
+windows (~0.35 ms) and the [W]-lane attention-backward grammar round (the
+second funded class, this round's sibling).

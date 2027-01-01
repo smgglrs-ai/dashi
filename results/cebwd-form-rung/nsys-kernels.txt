@@ -1,0 +1,4 @@
+     32.8      197,453,137        854  231,209.8  103,840.0   100,863   614,589    147,665.2  ternary_accumulate_batched_wide_entry
+      0.2        1,442,173         61   23,642.2   23,360.0    23,136    37,664      1,870.5  softmax_ce_backward_bitexact_entry   
+      0.1          823,963         61   13,507.6   13,408.0    13,216    16,960        494.7  softmax_ce_forward_bitexact_entry    
+      0.1          791,548         61   12,976.2   12,703.0    12,608    24,607      1,600.3  softmax_ce_stats_bitexact_entry      
