@@ -1,5 +1,30 @@
 # dashi status — current
 
+Last updated: 2027-01-01 (org #10 wave-in follow-up — **THE QUEUED
+RESUME-TAIL BYTE-GATE IS GREEN: the fmt-class round close's last arm,
+paid on gx10-a772 at the orchestrator's follow-up (gb10-a772 claimed,
+touched, and released in the same window). The gen-2 anchor's recorded
+recipe verbatim** (pure resume from the preserved resume-1000, cutile
+build at the fork `v2027.01-ww1`, offload ACTIVE, X925-pinned
+single-threaded under the systemd scope, cargo 1.101.0 the pin): **FULL
+MATCH — resume-1500/2000 + step-1500/2000 + chronology.dshl shas, all 5
+CSV data rows, and every manifest identity line ==
+`results/siluglu-tip-anchor-shas.txt` BYTE-IDENTICALLY; the full files
+match too** (the run's PATH-rustc probe resolved 1.100.1 == the anchor's
+recording toolchain, so even the provenance lines aligned — stronger than
+the #4 replay's recorded rustc-line diff class; the gated surface is
+identity + data either way). Wall **1m37s @ 10.3 steps/s**, final
+0.156522/0.9800/4.173938/0.4023 == the anchor exactly — the fmt churn
+changed NOTHING, as semantics-free-by-construction predicts and the
+byte-gate now PROVES. Honest process note: the gate driver's first pass
+carried a vacuous-compare bug (a grep-pattern miss reading empty==empty
+as MATCH; the CSV stage's fail-closed caught it, the artifacts were
+manually re-compared green, and every compare in the landed driver now
+carries explicit non-empty guards + end-anchored patterns — the recorded
+receipt is the fixed driver's clean end-to-end run). Receipts:
+`results/bytegate-fmt-a772.sh` + `results/resumetail-fmt-*.txt`; a772
+drained post-collection. Board record: smgglrs-ai/org#10.)
+
 Last updated: 2027-01-01 (org #10 wave-in **THE COMMIT GATE + THE FMT
 DEBT CLEAR — the owner's 2027-01-01 tool-gating ruling (org practice
 22, `org@e8b7581`) lands in dashi: `.githooks/pre-commit` gates every
