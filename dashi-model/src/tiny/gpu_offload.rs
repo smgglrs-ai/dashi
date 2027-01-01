@@ -492,9 +492,10 @@ impl GpuOffload {
                     )
                 }
                 .expect("offload H2D latent slice");
-                self.terns[s]
-                    .ternarize_wide_into(&scale_view, &codes_view, &lat_view, len, W)
-                    .expect("offload ternarize");
+                unsafe {
+                    self.terns[s].ternarize_wide_async_on(stream, &scale_view, &codes_view, &lat_view, len, W)
+                }
+                .expect("offload ternarize");
                 unsafe {
                     cuda_core::memcpy_dtoh_async::<f32>(
                         self.scales_pin.as_mut_ptr().add(s),

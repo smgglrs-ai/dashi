@@ -784,6 +784,81 @@ impl CutileTernary {
         Ok(())
     }
 
+    /// The OVERLAPPED wide ternarize (the absmean overlap round, dashi
+    /// #4): the SAME two launches as [`Self::ternarize_wide_into`], on
+    /// the caller's `stream`, issued WITHOUT blocking the host —
+    /// [`DeviceOp::sync_on`] executes-and-synchronizes (its contract:
+    /// "block until the GPU finishes"), so a multi-stream phase would
+    /// serialize at the HOST even with every chain on its own stream;
+    /// [`DeviceOp::async_on`] just enqueues, letting the independent
+    /// grid=1 P1 bodies run CONCURRENTLY.
+    ///
+    /// # Safety
+    ///
+    /// The caller owns the `async_on` contract verbatim: establish GPU
+    /// completion before any host access to `scale_out`/`codes`, keep
+    /// every submitted resource alive until then (the views here are
+    /// raw borrows — the base tensors must outlive the in-flight
+    /// launches), and order conflicting accesses. The offload's
+    /// phase-0 structure establishes all three by construction:
+    /// per-slot stream affinity, struct-owned buffers, and the single
+    /// context sync that joins before the scales are read.
+    pub unsafe fn ternarize_wide_async_on(
+        &self,
+        stream: &Arc<Stream>,
+        scale_out: &Tensor<f32>,
+        codes: &Tensor<i8>,
+        latent: &Arc<Tensor<f32>>,
+        len: usize,
+        w: usize,
+    ) -> Result<(), KernelError> {
+        if len == 0 || w == 0 || len % w != 0 {
+            return Err(KernelError::Shape { expected: 1, got: 0 });
+        }
+        if scale_out.size() < 1 || codes.size() < len || latent.size() < len {
+            return Err(KernelError::Shape { expected: len, got: codes.size() });
+        }
+        let mk_scale_view = || -> Tensor<f32> {
+            unsafe {
+                Tensor::borrow_raw_parts(
+                    scale_out.device_pointer().cu_deviceptr(),
+                    scale_out.context().clone(),
+                    vec![1],
+                    vec![1],
+                )
+            }
+        };
+        unsafe {
+            kernels::ternary_absmean_wide(
+                mk_scale_view().partition([1]),
+                Arc::clone(latent),
+                len as i32,
+                len as f32,
+            )
+            .generics(vec![w.to_string()])
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        let codes_view: Tensor<i8> = unsafe {
+            Tensor::borrow_raw_parts(
+                codes.device_pointer().cu_deviceptr(),
+                codes.context().clone(),
+                vec![len as i32],
+                vec![1],
+            )
+        };
+        unsafe {
+            kernels::ternary_codes(
+                codes_view.partition([1]),
+                Arc::clone(latent),
+                Arc::new(mk_scale_view()),
+            )
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
+        Ok(())
+    }
+
     /// The WIDE transpose (order-preserving coalescing, W lanes = W
     /// adjacent columns per program): bit-identical to looping
     /// [`crate::ternary::ternary_accumulate_transpose`] over the `m`
