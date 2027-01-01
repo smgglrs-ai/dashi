@@ -85,25 +85,39 @@ fn run_arm(
     let a_g: Vec<f32> = (0..n).map(|_| draw2(&mut rng, bound)).collect();
     let d_op: Vec<f32> = (0..n).map(|_| draw2(&mut rng, dbound)).collect();
 
-    // the CPU companions (the gate's reference)
+    // the CPU companions (the gate's reference — PER SEQUENCE, the
+    // production call form; the batched GPU reference = seqs calls)
+    let m = t_len * d;
     let mut h_cpu = vec![0.0f32; n];
     let mut op_cpu = vec![0.0f32; n];
-    mlgru_forward_bitexact(t_len, d, &a_f, &a_c, &a_g, &mut h_cpu, &mut op_cpu);
+    for s in 0..seqs {
+        mlgru_forward_bitexact(
+            t_len,
+            d,
+            &a_f[s * m..(s + 1) * m],
+            &a_c[s * m..(s + 1) * m],
+            &a_g[s * m..(s + 1) * m],
+            &mut h_cpu[s * m..(s + 1) * m],
+            &mut op_cpu[s * m..(s + 1) * m],
+        );
+    }
     let mut daf_cpu = vec![0.0f32; n];
     let mut dac_cpu = vec![0.0f32; n];
     let mut dag_cpu = vec![0.0f32; n];
-    mlgru_backward_bitexact(
-        t_len,
-        d,
-        &a_f,
-        &a_c,
-        &a_g,
-        &h_cpu,
-        &d_op,
-        &mut daf_cpu,
-        &mut dac_cpu,
-        &mut dag_cpu,
-    );
+    for s in 0..seqs {
+        mlgru_backward_bitexact(
+            t_len,
+            d,
+            &a_f[s * m..(s + 1) * m],
+            &a_c[s * m..(s + 1) * m],
+            &a_g[s * m..(s + 1) * m],
+            &h_cpu[s * m..(s + 1) * m],
+            &d_op[s * m..(s + 1) * m],
+            &mut daf_cpu[s * m..(s + 1) * m],
+            &mut dac_cpu[s * m..(s + 1) * m],
+            &mut dag_cpu[s * m..(s + 1) * m],
+        );
+    }
 
     // H2D
     let mk_dev = |v: &Vec<f32>| -> Arc<cutile::tensor::Tensor<f32>> {
@@ -277,7 +291,20 @@ fn main() {
         let a_g: Vec<f32> = (0..n).map(|_| rng.uniform(-4.0, 8.0)).collect();
         let mut h_cpu = vec![0.0f32; n];
         let mut op_cpu = vec![0.0f32; n];
-        mlgru_forward_bitexact(t_len, d, &a_f, &a_c, &a_g, &mut h_cpu, &mut op_cpu);
+        {
+            let m = t_len * d;
+            for s in 0..seqs {
+                mlgru_forward_bitexact(
+                    t_len,
+                    d,
+                    &a_f[s * m..(s + 1) * m],
+                    &a_c[s * m..(s + 1) * m],
+                    &a_g[s * m..(s + 1) * m],
+                    &mut h_cpu[s * m..(s + 1) * m],
+                    &mut op_cpu[s * m..(s + 1) * m],
+                );
+            }
+        }
         a_f[7] += 0.5; // the perturbation — AFTER the reference compute
         let af_dev = Arc::new(
             api::copy_host_vec_to_device::<f32>(&Arc::new(a_f))
@@ -560,7 +587,20 @@ fn main() {
         let a_g: Vec<f32> = (0..n).map(|_| rng.uniform(-4.0, 8.0)).collect();
         let mut h_libm = vec![0.0f32; n];
         let mut op_libm = vec![0.0f32; n];
-        mlgru_forward(t_len, d, &a_f, &a_c, &a_g, &mut h_libm, &mut op_libm);
+        {
+            let m = t_len * d;
+            for s in 0..seqs {
+                mlgru_forward(
+                    t_len,
+                    d,
+                    &a_f[s * m..(s + 1) * m],
+                    &a_c[s * m..(s + 1) * m],
+                    &a_g[s * m..(s + 1) * m],
+                    &mut h_libm[s * m..(s + 1) * m],
+                    &mut op_libm[s * m..(s + 1) * m],
+                );
+            }
+        }
         let af_dev = Arc::new(
             api::copy_host_vec_to_device::<f32>(&Arc::new(a_f))
                 .sync_on(&stream)
@@ -628,7 +668,20 @@ fn main() {
         let d_op: Vec<f32> = (0..n).map(|_| rng.uniform(-1.0, 2.0)).collect();
         let mut h_cpu = vec![0.0f32; n];
         let mut op_cpu = vec![0.0f32; n];
-        mlgru_forward_bitexact(t_len, d, &a_f, &a_c, &a_g, &mut h_cpu, &mut op_cpu);
+        {
+            let m = t_len * d;
+            for s in 0..seqs {
+                mlgru_forward_bitexact(
+                    t_len,
+                    d,
+                    &a_f[s * m..(s + 1) * m],
+                    &a_c[s * m..(s + 1) * m],
+                    &a_g[s * m..(s + 1) * m],
+                    &mut h_cpu[s * m..(s + 1) * m],
+                    &mut op_cpu[s * m..(s + 1) * m],
+                );
+            }
+        }
         // batched
         let mk_dev = |v: &Vec<f32>| -> Arc<cutile::tensor::Tensor<f32>> {
             Arc::new(
