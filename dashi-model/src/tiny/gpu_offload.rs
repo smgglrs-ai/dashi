@@ -189,6 +189,10 @@ pub struct GpuOffload {
     ce_delta_dev: Arc<Tensor<f32>>,
     ce_loss_pin: PinnedHostBuffer<f32>,
     ce_loss_dev: Arc<Tensor<f32>>,
+    // the CE-bwd stats stash (dashi #4, the CE-bwd form round): the
+    // per-row m/s the stats kernel computes once, the apply kernel
+    // reads — [2·tokens], m at [0..tokens], s at [tokens..2·tokens]
+    ce_stats_dev: Arc<Tensor<f32>>,
     d_logits_dev: Arc<Tensor<f32>>,
     // backward staging: the shared rmsnorm-backward row outputs (d_x,
     // d_w — one site at a time; each site's D2H syncs before the next
@@ -401,6 +405,7 @@ impl GpuOffload {
             ce_delta_dev: mk_dev(tokens * v)?,
             ce_loss_pin: mk_pin(tokens)?,
             ce_loss_dev: mk_dev(tokens)?,
+            ce_stats_dev: mk_dev(2 * tokens)?,
             d_logits_dev: mk_dev(tokens * v)?,
             dx_dev: mk_dev(tokens * d.max(f))?,
             dw_dev: mk_dev(tokens * d.max(f))?,
@@ -927,10 +932,13 @@ impl GpuOffload {
         // rows reading dn_dev device-side.
         let mut d_resid = vec![0.0f32; tokens * d];
         {
-            // the CE backward: ONE GPU launch (grid rows·v, the one-hot
-            // delta host-staged; the position-3 rows computed but
-            // unread) — d_logits stays DEVICE-RESIDENT for the lm_head
-            // launches
+            // the CE backward: the stats+apply split (dashi #4, the
+            // CE-bwd form round) — the m/s chains computed ONCE per row
+            // (the stats launch, grid = rows), then the per-element
+            // apply launch (grid = rows·v) reading the stash; the
+            // one-hot delta host-staged; the position-3 rows computed
+            // but unread — d_logits stays DEVICE-RESIDENT for the
+            // lm_head launches
             {
                 let dp = self.ce_delta_pin.as_mut_slice();
                 for e in dp.iter_mut() {
@@ -949,6 +957,7 @@ impl GpuOffload {
                     &self.d_logits_dev,
                     &self.logits_dev,
                     &self.ce_delta_dev,
+                    &self.ce_stats_dev,
                     d_ce,
                     tokens,
                     v,

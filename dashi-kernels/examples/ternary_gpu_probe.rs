@@ -3450,12 +3450,14 @@ fn main() {
     // CE4 arm records the seam vs the production loss (libm exp/ln).
     {
         use dashi_kernels::cutile_rung4::{
-            softmax_ce_backward_bitexact, softmax_ce_forward_bitexact, CutileRung4,
+            softmax_ce_backward_bitexact, softmax_ce_forward_bitexact, softmax_ce_stats_companion,
+            CutileRung4,
         };
         use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
 
         let rung4 = CutileRung4::from_stream(stream.clone());
         let mut ce_outs: Vec<Vec<f32>> = Vec::new();
+        let mut ce_stats_outs: Vec<Vec<f32>> = Vec::new();
         let mut ce_ok = true;
         let d_loss = 0.05f32;
 
@@ -3518,6 +3520,11 @@ fn main() {
                         .sync_on(&stream)
                         .expect("alloc ce dl"),
                 );
+                let stats_dev = Arc::new(
+                    api::zeros::<f32>(&[2 * rows])
+                        .sync_on(&stream)
+                        .expect("alloc ce stats"),
+                );
 
                 rung4
                     .softmax_ce_forward_bitexact_into(&loss_dev, &l_dev, &tl_dev, rows, v)
@@ -3528,13 +3535,20 @@ fn main() {
                     .sync_on(&stream)
                     .expect("D2H ce 1");
                 rung4
-                    .softmax_ce_backward_bitexact_into(&dl_dev, &l_dev, &d_dev, d_loss, rows, v)
+                    .softmax_ce_backward_bitexact_into(
+                        &dl_dev, &l_dev, &d_dev, &stats_dev, d_loss, rows, v,
+                    )
                     .expect("ce bwd 1");
                 let gd1 = dl_dev
                     .clone()
                     .to_host_vec()
                     .sync_on(&stream)
                     .expect("D2H ce d1");
+                let gs1 = stats_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H ce s1");
                 rung4
                     .softmax_ce_forward_bitexact_into(&loss_dev, &l_dev, &tl_dev, rows, v)
                     .expect("ce fwd 2");
@@ -3544,18 +3558,29 @@ fn main() {
                     .sync_on(&stream)
                     .expect("D2H ce 2");
                 rung4
-                    .softmax_ce_backward_bitexact_into(&dl_dev, &l_dev, &d_dev, d_loss, rows, v)
+                    .softmax_ce_backward_bitexact_into(
+                        &dl_dev, &l_dev, &d_dev, &stats_dev, d_loss, rows, v,
+                    )
                     .expect("ce bwd 2");
                 let gd2 = dl_dev
                     .clone()
                     .to_host_vec()
                     .sync_on(&stream)
                     .expect("D2H ce d2");
+                let gs2 = stats_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H ce s2");
 
                 // the companion, per row (the production call form)
                 let mut cpu_loss = vec![0.0f32; rows];
                 let mut cpu_d = vec![0.0f32; rows * v];
+                let mut cpu_stats = vec![0.0f32; 2 * rows];
                 for r in 0..rows {
+                    let (m, s) = softmax_ce_stats_companion(&logits[r * v..(r + 1) * v]);
+                    cpu_stats[r] = m;
+                    cpu_stats[rows + r] = s;
                     softmax_ce_forward_bitexact(
                         &logits[r * v..(r + 1) * v],
                         targets[r],
@@ -3573,9 +3598,16 @@ fn main() {
                 let (dmm, dmax) = bit_compare(&gd1, &cpu_d);
                 let (ldet, _) = bit_compare(&gl1, &gl2);
                 let (ddet, _) = bit_compare(&gd1, &gd2);
-                let ok = lmm == 0 && dmm == 0 && ldet == 0 && ddet == 0;
+                // CE2b (dashi #4, the CE-bwd form round): the stats
+                // stash DIRECTLY vs the companion's own chains (the
+                // apply kernel reads it, but the stash is a new
+                // producer surface — gate it at zero delta itself) +
+                // stats determinism
+                let (smm, smax) = bit_compare(&gs1, &cpu_stats);
+                let (sdet, _) = bit_compare(&gs1, &gs2);
+                let ok = lmm == 0 && dmm == 0 && ldet == 0 && ddet == 0 && smm == 0 && sdet == 0;
                 println!(
-                    "CE1+CE2 softmax-ce v={v} rows={rows} draw={draw}: loss mismatches={lmm} (max|d|={lmax:.1e}) d_logits mismatches={dmm} (max|d|={dmax:.1e}) det={ldet}/{ddet} {}",
+                    "CE1+CE2 softmax-ce v={v} rows={rows} draw={draw}: loss mismatches={lmm} (max|d|={lmax:.1e}) d_logits mismatches={dmm} (max|d|={dmax:.1e}) stats mismatches={smm} (max|d|={smax:.1e}) det={ldet}/{ddet}/{sdet} {}",
                     if ok { "PASS" } else { "FAIL" }
                 );
                 if !ok {
@@ -3584,6 +3616,7 @@ fn main() {
                 }
                 ce_outs.push(gl1);
                 ce_outs.push(gd1);
+                ce_stats_outs.push(gs1);
 
                 // CE4 (recorded, not gated): the companion-vs-production seam
                 if draw == "realistic" {
@@ -3751,11 +3784,17 @@ fn main() {
                     .sync_on(&stream)
                     .expect("alloc fd"),
             );
+            let fd_stats_dev = Arc::new(
+                api::zeros::<f32>(&[2 * rows])
+                    .sync_on(&stream)
+                    .expect("alloc fd stats"),
+            );
             rung4
                 .softmax_ce_backward_bitexact_into(
                     &dl_dev,
                     &l_dev,
                     &d_dev,
+                    &fd_stats_dev,
                     d_loss64 as f32,
                     rows,
                     v,
@@ -3797,6 +3836,11 @@ fn main() {
         }
         let g13 = hash_outs(&ce_outs);
         println!("G13 softmax-ce gpu-output fingerprint: 0x{g13:016x}");
+        // G18 (dashi #4, the CE-bwd form round): the NEW stats-producer
+        // surface's own fingerprint — the m/s stash the apply kernel
+        // reads; declared at the round's landing, never silent
+        let g18 = hash_outs(&ce_stats_outs);
+        println!("G18 softmax-ce-stats gpu-output fingerprint: 0x{g18:016x}");
     }
 
     // ---- wiring class 2: the BATCHED multi-head attention — AB1..AB5 -

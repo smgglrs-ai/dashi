@@ -310,47 +310,77 @@ pub mod kernels {
         loss.store((m - lt) + x);
     }
 
-    /// The bit-exact softmax-CE BACKWARD: one program per row, the
-    /// production backward's op sequence with exp swapped — recompute
-    /// `m`/`s` (the same chains as the forward), then
-    /// `d_logits[j] = d_loss·(p_j − δ_j)` with `p_j = exp(l_j − m)/s`
-    /// (nearest-even division), element-wise over the `[V]` row.
-    /// `delta` is `[rows, V]` (the host-staged one-hot target row —
-    /// integer indexing stays host-side); `d_logits` is `[rows, V]`.
+    /// The bit-exact softmax-CE row-stats producer (dashi #4, the CE-bwd
+    /// form round): one program per row, the companion's OWN m/s chains
+    /// (`softmax_ce_stats_companion` — the same op sequences the
+    /// per-element backward recomputed per element) computed ONCE per
+    /// row and stashed for the apply kernel. The recompute form's
+    /// per-launch cost (534 μs at the arm shape) was the [1]-grid
+    /// recompute itself — O(V²) work per row where the spec is O(V);
+    /// this split is scheduling-only vs the companion (the same values
+    /// through the same fixed op sequences, ~65× less total compute).
+    /// `logits` is `[rows, V]` row-major; `m_out`/`s_out` are `[rows]`.
     #[cutile::entry()]
-    pub fn softmax_ce_backward_bitexact(
-        d_logits: &mut Tensor<f32, { [1] }>,
+    pub fn softmax_ce_stats_bitexact(
+        m_out: &mut Tensor<f32, { [1] }>,
+        s_out: &mut Tensor<f32, { [1] }>,
         logits: &Tensor<f32, { [-1] }>,
-        delta: &Tensor<f32, { [-1] }>,
-        d_loss: f32,
         v: i32,
     ) {
-        // the per-element [1] form (grid = rows·v): the DSL requires
-        // power-of-two tile dims, and the production vocab (98) is not
-        // one — so each program recomputes its row's m/s chains (the
-        // SAME op sequence per value as the companion; only compute
-        // count differs, the recompute argument the attention class
-        // proved) and writes ONE element: `d_logits[r·v + c] =
-        // d_loss·(p_c − δ_c)` with `p_c = exp(l_c − m)/s`.
-        let pid = program_id(0);
-        let r = pid / v;
-        let c = pid % v;
+        let i = program_id(0);
         let part_l = logits.partition(shape![1]);
-        let part_d = delta.partition(shape![1]);
-        let base = r * v;
+        let base = i * v;
+        // m = max(logits) — the ascending max chain (the companion's own)
         let ninf: Tile<f32, { [1] }> = broadcast_scalar(-3.4028235e38_f32, shape![1]);
         let mut m = ninf;
         for j in 0i32..v {
             let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
             m = maxf(m, lj, nan::Disabled, ftz::Disabled);
         }
+        // s = Σ exp(l_j − m), j-ascending (the companion's own)
         let mut s: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
         for j in 0i32..v {
             let lj: Tile<f32, { [1] }> = part_l.load([base + j]);
             s = s + bitexact_exp_tile(lj - m);
         }
-        let lc: Tile<f32, { [1] }> = part_l.load([base + c]);
+        m_out.store(m);
+        s_out.store(s);
+    }
+
+    /// The bit-exact softmax-CE BACKWARD, the apply form (dashi #4, the
+    /// CE-bwd form round): one program per element over the `[rows·v]`
+    /// grid (the [1]-tile Exact partition — unchanged; the DSL requires
+    /// power-of-two tile dims and the production vocab (98) is not
+    /// one), the production backward's op sequence with exp swapped —
+    /// `d_logits[r·v + c] = d_loss·(p_c − δ_c)` with `p_c =
+    /// exp(l_c − m_r)/s_r` — reading the row's m/s from the STASH the
+    /// stats kernel ([`softmax_ce_stats_bitexact`]) computed once per
+    /// row (the same chains the per-element form recomputed per
+    /// element; bit-identical by construction, the recompute argument
+    /// the attention class proved — same op sequence per value, only
+    /// compute count differs). `logits`/`delta` are `[rows, V]`
+    /// row-major; `m_stats`/`s_stats` are `[rows]`; `d_logits` is
+    /// `[rows, V]`.
+    #[cutile::entry()]
+    pub fn softmax_ce_backward_bitexact(
+        d_logits: &mut Tensor<f32, { [1] }>,
+        logits: &Tensor<f32, { [-1] }>,
+        delta: &Tensor<f32, { [-1] }>,
+        m_stats: &Tensor<f32, { [-1] }>,
+        s_stats: &Tensor<f32, { [-1] }>,
+        d_loss: f32,
+        v: i32,
+    ) {
+        let pid = program_id(0);
+        let r = pid / v;
+        let part_l = logits.partition(shape![1]);
+        let part_d = delta.partition(shape![1]);
+        let part_m = m_stats.partition(shape![1]);
+        let part_s = s_stats.partition(shape![1]);
+        let lc: Tile<f32, { [1] }> = part_l.load([pid]);
         let dc: Tile<f32, { [1] }> = part_d.load([pid]);
+        let m: Tile<f32, { [1] }> = part_m.load([r]);
+        let s: Tile<f32, { [1] }> = part_s.load([r]);
         let dl: Tile<f32, { [1] }> = broadcast_scalar(d_loss, shape![1]);
         let p = divf(
             bitexact_exp_tile(lc - m),
@@ -1209,6 +1239,7 @@ impl CutileRung4 {
         d_logits: &Tensor<f32>,
         logits: &Arc<Tensor<f32>>,
         delta: &Arc<Tensor<f32>>,
+        stats: &Tensor<f32>,
         d_loss: f32,
         rows: usize,
         v: usize,
@@ -1219,7 +1250,11 @@ impl CutileRung4 {
                 got: 0,
             });
         }
-        if d_logits.size() < rows * v || logits.size() < rows * v || delta.size() < rows * v {
+        if d_logits.size() < rows * v
+            || logits.size() < rows * v
+            || delta.size() < rows * v
+            || stats.size() < 2 * rows
+        {
             return Err(KernelError::Shape {
                 expected: rows * v,
                 got: d_logits.size(),
@@ -1234,10 +1269,26 @@ impl CutileRung4 {
                 vec![1],
             )
         };
+        // the stats split (dashi #4, the CE-bwd form round): the m/s
+        // chains computed ONCE per row (grid = rows), then the apply
+        // kernel reads the stash — FIFO same-stream order
+        let m_view = |off: usize| -> Arc<Tensor<f32>> {
+            Arc::new(crate::cutile_ternary::slot_view_f32(stats, off, rows))
+        };
+        kernels::softmax_ce_stats_bitexact(
+            m_view(0).partition([1]),
+            m_view(rows).partition([1]),
+            Arc::clone(logits),
+            v as i32,
+        )
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
         kernels::softmax_ce_backward_bitexact(
             dl_view.partition([1]),
             Arc::clone(logits),
             Arc::clone(delta),
+            m_view(0),
+            m_view(rows),
             d_loss,
             v as i32,
         )
@@ -1266,6 +1317,7 @@ impl CutileRung4 {
         d_logits: &Tensor<f32>,
         logits: &Arc<Tensor<f32>>,
         delta: &Arc<Tensor<f32>>,
+        stats: &Tensor<f32>,
         d_loss: f32,
         rows: usize,
         v: usize,
@@ -1276,7 +1328,11 @@ impl CutileRung4 {
                 got: 0,
             });
         }
-        if d_logits.size() < rows * v || logits.size() < rows * v || delta.size() < rows * v {
+        if d_logits.size() < rows * v
+            || logits.size() < rows * v
+            || delta.size() < rows * v
+            || stats.size() < 2 * rows
+        {
             return Err(KernelError::Shape {
                 expected: rows * v,
                 got: d_logits.size(),
@@ -1291,11 +1347,30 @@ impl CutileRung4 {
                 vec![1],
             )
         };
+        // the stats split (dashi #4, the CE-bwd form round): BOTH
+        // launches enqueued async — FIFO same-stream order is the
+        // apply kernel's stash dependency (the async_on contract's
+        // single-stream clause)
+        let m_view = |off: usize| -> Arc<Tensor<f32>> {
+            Arc::new(crate::cutile_ternary::slot_view_f32(stats, off, rows))
+        };
+        unsafe {
+            kernels::softmax_ce_stats_bitexact(
+                m_view(0).partition([1]),
+                m_view(rows).partition([1]),
+                Arc::clone(logits),
+                v as i32,
+            )
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
         unsafe {
             kernels::softmax_ce_backward_bitexact(
                 dl_view.partition([1]),
                 Arc::clone(logits),
                 Arc::clone(delta),
+                m_view(0),
+                m_view(rows),
                 d_loss,
                 v as i32,
             )
@@ -1964,6 +2039,22 @@ pub fn softmax_ce_forward_bitexact(logits: &[f32], target: usize, loss: &mut f32
         s += crate::cutile_ternary::bitexact_exp(l - m);
     }
     *loss = (m - logits[target]) + bitexact_ln(s);
+}
+
+/// The bit-exact softmax-CE row-stats companion (dashi #4, the CE-bwd
+/// form round): the m/s chains the per-element backward recomputed per
+/// element — now the GPU stats kernel
+/// ([`kernels::softmax_ce_stats_bitexact`])'s own op sequence, exposed
+/// as the probe's direct zero-delta reference (the single-definition
+/// discipline: one definition of the chains, both sides read it).
+pub fn softmax_ce_stats_companion(logits: &[f32]) -> (f32, f32) {
+    assert!(!logits.is_empty(), "softmax-ce stats of empty logits");
+    let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut s = 0.0f32;
+    for &l in logits {
+        s += crate::cutile_ternary::bitexact_exp(l - m);
+    }
+    (m, s)
 }
 
 /// The bit-exact softmax-CE companion, backward: the production

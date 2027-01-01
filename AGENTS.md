@@ -62,7 +62,17 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     + the bitexact attention head forward and softmax-CE
                     fwd+bwd vs their CPU COMPANIONS behind the same
                     feature (exp = the shared fixed-order polynomial,
-                    ln = the Chebyshev-seed Newton-log) + the BATCHED
+                    ln = the Chebyshev-seed Newton-log); the CE backward
+                    is the STATS+APPLY split (the CE-bwd form round,
+                    2027-01-01): the per-element [1]-grid recompute form
+                    (534 μs/launch — the worst per-launch class) became
+                    a per-row stats kernel (the companion's m/s chains
+                    once per row, stashed [2·rows]) + a per-element
+                    apply kernel reading the stash — scheduling-only,
+                    bit-invisible (same op sequences per value, ~65×
+                    less compute), fingerprint G18 declared for the new
+                    producer surface + the CE2b direct zero-delta arm
+                    + the BATCHED
                     multi-head attention forward (one program per
                     (sequence, head, query row), the causal
                     block-diagonal [seqs·seq][H][hd] layout, gated vs
