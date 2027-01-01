@@ -59,6 +59,7 @@ use std::sync::Arc;
 use cuda_core::Stream;
 use cutile::prelude::{DeviceOp, IntoPartition, TileKernel};
 use cutile::tensor::Tensor;
+use cutile::tile_kernel::CompileOptions;
 use dashi_kernel_api::KernelError;
 
 #[cutile::module]
@@ -523,6 +524,23 @@ pub struct CutileTernary {
 
 unsafe impl Send for CutileTernary {}
 unsafe impl Sync for CutileTernary {}
+
+/// The fwd-accumulate's CTA-structure override (dashi #4 spike A, the
+/// plateau round's recorded exception): the fork's `v2027.01-ww1` default
+/// (`num_worker_warps_per_cta: Some(1)`, `CompileOptions::default`) won
+/// 54-69% on every [W]-lane kernel but REGRESSED this kernel's extract
+/// form +14% (3.240 → 3.692 ms/step GPU exec, the nsys attribution) —
+/// the [1]-grid wide form preferred tileiras's own 4-warp CTA packing.
+/// This per-kernel override restores that packing for the forward
+/// accumulate ALONE (the launch-site `TileKernel::compile_options` — the
+/// fork's live per-kernel surface; entry-level DSL hints are inert here:
+/// `CompileOptions::default` overrides them at `_function.rs:558`); the
+/// transpose/STE/absmean family keeps the fork default. The options are
+/// part of the kernel's cache key, so this compiles a distinct cubin for
+/// the same source — CTA structure is scheduling, never arithmetic (the
+/// ww1 round's gate evidence), so the fingerprints must reproduce
+/// EXACTLY through this override (G5 the tripwire, fail-closed).
+const FWD_ACCUMULATE_WORKER_WARPS: i32 = 4;
 
 impl CutileTernary {
     pub fn from_stream(stream: Arc<Stream>) -> Self {
@@ -1296,6 +1314,10 @@ impl CutileTernary {
             n as i32,
         )
         .generics(vec![k.to_string(), w.to_string()])
+        .compile_options(CompileOptions {
+            num_worker_warps_per_cta: Some(FWD_ACCUMULATE_WORKER_WARPS),
+            ..CompileOptions::default()
+        })
         .sync_on(stream)
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
@@ -1358,6 +1380,10 @@ impl CutileTernary {
                 n as i32,
             )
             .generics(vec![k.to_string(), w.to_string()])
+            .compile_options(CompileOptions {
+                num_worker_warps_per_cta: Some(FWD_ACCUMULATE_WORKER_WARPS),
+                ..CompileOptions::default()
+            })
             .async_on(stream)
         }
         .map_err(|e| KernelError::Transport(e.to_string()))?;
