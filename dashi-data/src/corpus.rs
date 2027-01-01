@@ -33,7 +33,10 @@ impl std::fmt::Display for CorpusError {
             CorpusError::EmptyCorpus => write!(f, "corpus is empty"),
             CorpusError::ZeroSeqLen => write!(f, "seq_len must be >= 1"),
             CorpusError::ZeroStride => write!(f, "stride must be >= 1"),
-            CorpusError::SequenceTooLong { corpus_len, seq_len } => write!(
+            CorpusError::SequenceTooLong {
+                corpus_len,
+                seq_len,
+            } => write!(
                 f,
                 "seq_len {seq_len} needs a window of seq_len+1 tokens, corpus has {corpus_len}"
             ),
@@ -60,7 +63,8 @@ impl TokenCorpus {
     /// Concatenate `docs` in order with `sep` between neighbors (never
     /// leading or trailing — `sep` only separates, it does not terminate).
     pub fn from_docs_with_sep(docs: Vec<Vec<u32>>, sep: u32) -> Self {
-        let total: usize = docs.iter().map(|d| d.len()).sum::<usize>() + docs.len().saturating_sub(1);
+        let total: usize =
+            docs.iter().map(|d| d.len()).sum::<usize>() + docs.len().saturating_sub(1);
         let mut flat = Vec::with_capacity(total);
         for (i, doc) in docs.into_iter().enumerate() {
             if i > 0 {
@@ -133,7 +137,11 @@ impl<'a> CorpusBatcher<'a> {
     /// Windows advance `stride` starts per call. Errors — never panics — on
     /// an empty corpus, `seq_len == 0`, `stride == 0`, or a corpus shorter
     /// than one full window (`seq_len + 1` tokens).
-    pub fn with_stride(corpus: &'a TokenCorpus, seq_len: usize, stride: usize) -> Result<Self, CorpusError> {
+    pub fn with_stride(
+        corpus: &'a TokenCorpus,
+        seq_len: usize,
+        stride: usize,
+    ) -> Result<Self, CorpusError> {
         if corpus.is_empty() {
             return Err(CorpusError::EmptyCorpus);
         }
@@ -145,9 +153,18 @@ impl<'a> CorpusBatcher<'a> {
         }
         // len >= seq_len + 1 <=> seq_len < len (overflow-free form)
         if seq_len >= corpus.len() {
-            return Err(CorpusError::SequenceTooLong { corpus_len: corpus.len(), seq_len });
+            return Err(CorpusError::SequenceTooLong {
+                corpus_len: corpus.len(),
+                seq_len,
+            });
         }
-        Ok(CorpusBatcher { corpus, seq_len, stride, num_windows: corpus.len() - seq_len, index: 0 })
+        Ok(CorpusBatcher {
+            corpus,
+            seq_len,
+            stride,
+            num_windows: corpus.len() - seq_len,
+            index: 0,
+        })
     }
 
     /// Windows per epoch: `corpus_len - seq_len` starts of `seq_len + 1`
@@ -228,7 +245,10 @@ mod tests {
         assert!(TokenCorpus::from_docs(vec![]).is_empty());
         // separators live between NEIGHBORS regardless of doc content, so
         // two empty docs yield exactly one separator token
-        assert_eq!(TokenCorpus::from_docs(vec![vec![], vec![]]).flat(), &[DEFAULT_SEP]);
+        assert_eq!(
+            TokenCorpus::from_docs(vec![vec![], vec![]]).flat(),
+            &[DEFAULT_SEP]
+        );
     }
 
     #[test]
@@ -312,12 +332,24 @@ mod tests {
     #[test]
     fn invalid_configurations_error_not_panic() {
         let c = demo_corpus();
-        assert!(matches!(CorpusBatcher::new(&TokenCorpus::from_docs(vec![]), 3), Err(CorpusError::EmptyCorpus)));
-        assert!(matches!(CorpusBatcher::new(&c, 0), Err(CorpusError::ZeroSeqLen)));
-        assert!(matches!(CorpusBatcher::with_stride(&c, 3, 0), Err(CorpusError::ZeroStride)));
+        assert!(matches!(
+            CorpusBatcher::new(&TokenCorpus::from_docs(vec![]), 3),
+            Err(CorpusError::EmptyCorpus)
+        ));
+        assert!(matches!(
+            CorpusBatcher::new(&c, 0),
+            Err(CorpusError::ZeroSeqLen)
+        ));
+        assert!(matches!(
+            CorpusBatcher::with_stride(&c, 3, 0),
+            Err(CorpusError::ZeroStride)
+        ));
         assert!(matches!(
             CorpusBatcher::new(&c, 8),
-            Err(CorpusError::SequenceTooLong { corpus_len: 8, seq_len: 8 })
+            Err(CorpusError::SequenceTooLong {
+                corpus_len: 8,
+                seq_len: 8
+            })
         ));
         assert!(batch_at(&c, 8, 0).is_err());
         // exactly one full window is legal
@@ -329,7 +361,10 @@ mod tests {
 
     #[test]
     fn error_messages_are_actionable() {
-        let e = CorpusError::SequenceTooLong { corpus_len: 4, seq_len: 9 };
+        let e = CorpusError::SequenceTooLong {
+            corpus_len: 4,
+            seq_len: 9,
+        };
         let msg = format!("{e}");
         assert!(msg.contains("seq_len 9") && msg.contains("4"), "{msg}");
     }

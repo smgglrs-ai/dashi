@@ -39,7 +39,11 @@ pub struct ParamSpec {
 
 impl ParamSpec {
     pub fn new(name: impl Into<String>, shape: Vec<usize>, init: Init) -> Self {
-        ParamSpec { name: name.into(), shape, init }
+        ParamSpec {
+            name: name.into(),
+            shape,
+            init,
+        }
     }
 }
 
@@ -63,7 +67,10 @@ impl ParamStore {
         assert!(!specs.is_empty(), "ParamStore needs at least one parameter");
         let mut names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
         names.sort_unstable();
-        assert!(names.windows(2).all(|w| w[0] != w[1]), "duplicate param names in manifest");
+        assert!(
+            names.windows(2).all(|w| w[0] != w[1]),
+            "duplicate param names in manifest"
+        );
         let mut manifest = Vec::with_capacity(specs.len());
         let mut data = Vec::new();
         let mut rng = SplitMix64::new(seed);
@@ -206,7 +213,11 @@ mod tests {
             assert_eq!(x.to_bits(), y.to_bits());
         }
         let c = ParamStore::from_specs(demo_specs(), 0xC0FFEF);
-        assert!(a.data().iter().zip(c.data()).any(|(x, y)| x.to_bits() != y.to_bits()));
+        assert!(a
+            .data()
+            .iter()
+            .zip(c.data())
+            .any(|(x, y)| x.to_bits() != y.to_bits()));
     }
 
     #[test]
@@ -281,11 +292,29 @@ mod kani_proofs {
         kani::assume(e2_len <= TOTAL);
         kani::assume(e2_off <= TOTAL - e2_len);
         let manifest = vec![
-            ParamEntry { name: "a".to_string(), offset: e0_off, len: e0_len, shape: vec![e0_len] },
-            ParamEntry { name: "b".to_string(), offset: e1_off, len: e1_len, shape: vec![e1_len] },
-            ParamEntry { name: "c".to_string(), offset: e2_off, len: e2_len, shape: vec![e2_len] },
+            ParamEntry {
+                name: "a".to_string(),
+                offset: e0_off,
+                len: e0_len,
+                shape: vec![e0_len],
+            },
+            ParamEntry {
+                name: "b".to_string(),
+                offset: e1_off,
+                len: e1_len,
+                shape: vec![e1_len],
+            },
+            ParamEntry {
+                name: "c".to_string(),
+                offset: e2_off,
+                len: e2_len,
+                shape: vec![e2_len],
+            },
         ];
-        let mut store = ParamStore { data: vec![0.0f32; TOTAL], manifest };
+        let mut store = ParamStore {
+            data: vec![0.0f32; TOTAL],
+            manifest,
+        };
 
         let i: usize = kani::any();
         kani::assume(i < 3);
@@ -309,11 +338,29 @@ mod kani_proofs {
     fn view_by_name_never_oob() {
         const NAMES: [&str; 3] = ["a", "b", "c"];
         let manifest = vec![
-            ParamEntry { name: "a".to_string(), offset: 0, len: 6, shape: vec![2, 3] },
-            ParamEntry { name: "b".to_string(), offset: 6, len: 4, shape: vec![4] },
-            ParamEntry { name: "c".to_string(), offset: 10, len: 4, shape: vec![2, 2] },
+            ParamEntry {
+                name: "a".to_string(),
+                offset: 0,
+                len: 6,
+                shape: vec![2, 3],
+            },
+            ParamEntry {
+                name: "b".to_string(),
+                offset: 6,
+                len: 4,
+                shape: vec![4],
+            },
+            ParamEntry {
+                name: "c".to_string(),
+                offset: 10,
+                len: 4,
+                shape: vec![2, 2],
+            },
         ];
-        let mut store = ParamStore { data: vec![0.0f32; 14], manifest };
+        let mut store = ParamStore {
+            data: vec![0.0f32; 14],
+            manifest,
+        };
         let i: usize = kani::any();
         kani::assume(i < 3);
         let name = NAMES[i];

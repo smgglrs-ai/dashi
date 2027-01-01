@@ -194,14 +194,20 @@ fn main() {
     }
     let n = probes.len() as f64;
     println!("oracle: probes                 = {}", probes.len());
-    println!("oracle: mean |Δlogit|          = {:.6}", sum_abs_diff / n / v as f64);
+    println!(
+        "oracle: mean |Δlogit|          = {:.6}",
+        sum_abs_diff / n / v as f64
+    );
     println!("oracle: max  |Δlogit|          = {:.6}", max_abs_diff);
     if let Some((a, b, dl, sl)) = worst {
         println!("oracle: worst probe (a={a}, b={b}): dashi {dl:.6} vs served {sl:.6}");
     }
     println!("oracle: mean CE  dashi         = {:.6}", ce_dashi / n);
     println!("oracle: mean CE  served        = {:.6}", ce_served / n);
-    println!("oracle: mean ΔCE (served-dashi)= {:+.6}", (ce_served - ce_dashi) / n);
+    println!(
+        "oracle: mean ΔCE (served-dashi)= {:+.6}",
+        (ce_served - ce_dashi) / n
+    );
     println!(
         "oracle: argmax agreement       = {}/{} ({:.4}%)",
         argmax_agree,

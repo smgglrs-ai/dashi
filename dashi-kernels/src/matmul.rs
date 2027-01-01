@@ -6,9 +6,30 @@
 
 /// `out = a · b`. Panics on shape mismatch.
 pub fn matmul_f32(m: usize, k: usize, n: usize, a: &[f32], b: &[f32], out: &mut [f32]) {
-    assert_eq!(a.len(), m * k, "a: {} elements, expected {}x{}", a.len(), m, k);
-    assert_eq!(b.len(), k * n, "b: {} elements, expected {}x{}", b.len(), k, n);
-    assert_eq!(out.len(), m * n, "out: {} elements, expected {}x{}", out.len(), m, n);
+    assert_eq!(
+        a.len(),
+        m * k,
+        "a: {} elements, expected {}x{}",
+        a.len(),
+        m,
+        k
+    );
+    assert_eq!(
+        b.len(),
+        k * n,
+        "b: {} elements, expected {}x{}",
+        b.len(),
+        k,
+        n
+    );
+    assert_eq!(
+        out.len(),
+        m * n,
+        "out: {} elements, expected {}x{}",
+        out.len(),
+        m,
+        n
+    );
     for i in 0..m {
         for j in 0..n {
             let mut acc = 0.0f32;
@@ -32,11 +53,46 @@ pub fn matmul_backward_f32(
     d_a: &mut [f32],
     d_b: &mut [f32],
 ) {
-    assert_eq!(a.len(), m * k, "a: {} elements, expected {}x{}", a.len(), m, k);
-    assert_eq!(b.len(), k * n, "b: {} elements, expected {}x{}", b.len(), k, n);
-    assert_eq!(d_out.len(), m * n, "d_out: {} elements, expected {}x{}", d_out.len(), m, n);
-    assert_eq!(d_a.len(), m * k, "d_a: {} elements, expected {}x{}", d_a.len(), m, k);
-    assert_eq!(d_b.len(), k * n, "d_b: {} elements, expected {}x{}", d_b.len(), k, n);
+    assert_eq!(
+        a.len(),
+        m * k,
+        "a: {} elements, expected {}x{}",
+        a.len(),
+        m,
+        k
+    );
+    assert_eq!(
+        b.len(),
+        k * n,
+        "b: {} elements, expected {}x{}",
+        b.len(),
+        k,
+        n
+    );
+    assert_eq!(
+        d_out.len(),
+        m * n,
+        "d_out: {} elements, expected {}x{}",
+        d_out.len(),
+        m,
+        n
+    );
+    assert_eq!(
+        d_a.len(),
+        m * k,
+        "d_a: {} elements, expected {}x{}",
+        d_a.len(),
+        m,
+        k
+    );
+    assert_eq!(
+        d_b.len(),
+        k * n,
+        "d_b: {} elements, expected {}x{}",
+        d_b.len(),
+        k,
+        n
+    );
     for i in 0..m {
         for l in 0..k {
             let mut acc = 0.0f32;

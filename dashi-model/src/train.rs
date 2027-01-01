@@ -16,7 +16,7 @@ use dashi_opt::{AdamW, LrSchedule};
 use dashi_train::{dp_step, LocalCombine};
 
 use crate::checkpoint::{
-    Checkpoint, CheckpointError, CheckpointSchedule, ChronologyError, ChronologyLog, ChronRef,
+    Checkpoint, CheckpointError, CheckpointSchedule, ChronRef, ChronologyError, ChronologyLog,
 };
 use crate::chronology::{LossChronology, StepRecord};
 use crate::manifest::{corpus_hash, ManifestError, RunManifest};
@@ -43,15 +43,34 @@ pub struct TrainParams {
 impl TrainParams {
     /// The previous fixed-lr parameter set (schedule `None`).
     pub fn constant(lr: f32, beta1: f32, beta2: f32, eps: f32, weight_decay: f32) -> Self {
-        TrainParams { lr, beta1, beta2, eps, weight_decay, schedule: None }
+        TrainParams {
+            lr,
+            beta1,
+            beta2,
+            eps,
+            weight_decay,
+            schedule: None,
+        }
     }
 
     fn build_opt(&self, param_count: usize) -> AdamW {
         match &self.schedule {
-            None => AdamW::new(param_count, self.lr, self.beta1, self.beta2, self.eps, self.weight_decay),
-            Some(s) => {
-                AdamW::with_schedule(param_count, *s, self.beta1, self.beta2, self.eps, self.weight_decay)
-            }
+            None => AdamW::new(
+                param_count,
+                self.lr,
+                self.beta1,
+                self.beta2,
+                self.eps,
+                self.weight_decay,
+            ),
+            Some(s) => AdamW::with_schedule(
+                param_count,
+                *s,
+                self.beta1,
+                self.beta2,
+                self.eps,
+                self.weight_decay,
+            ),
         }
     }
 
@@ -98,7 +117,12 @@ pub fn train_step(
 ///
 /// Batch schedule (fixed, part of the experiment's identity): step `s` trains
 /// on `corpus[s % corpus.len()]`.
-pub fn train(config: crate::tiny::TinyConfig, corpus: &[Vec<u32>], steps: usize, tp: &TrainParams) -> Vec<f32> {
+pub fn train(
+    config: crate::tiny::TinyConfig,
+    corpus: &[Vec<u32>],
+    steps: usize,
+    tp: &TrainParams,
+) -> Vec<f32> {
     assert!(!corpus.is_empty(), "train needs a non-empty corpus");
     let mut model = TinyModel::new(config);
     let mut opt = tp.build_opt(model.params.param_count());
@@ -175,7 +199,13 @@ impl From<ManifestError> for CaptureError {
 fn config_line(config: &TinyConfig) -> String {
     let base = format!(
         "vocab={} d_model={} n_heads={} n_layers={} d_ff={} max_seq={} seed={}",
-        config.vocab, config.d_model, config.n_heads, config.n_layers, config.d_ff, config.max_seq, config.seed
+        config.vocab,
+        config.d_model,
+        config.n_heads,
+        config.n_layers,
+        config.d_ff,
+        config.max_seq,
+        config.seed
     );
     // appended ONLY for the ternary weight path: the default arm's line
     // is byte-identical to the pre-flag recorded manifests, so their
@@ -187,7 +217,10 @@ fn config_line(config: &TinyConfig) -> String {
 }
 
 fn train_line(tp: &TrainParams) -> String {
-    let base = format!("lr={} beta1={} beta2={} eps={} wd={}", tp.lr, tp.beta1, tp.beta2, tp.eps, tp.weight_decay);
+    let base = format!(
+        "lr={} beta1={} beta2={} eps={} wd={}",
+        tp.lr, tp.beta1, tp.beta2, tp.eps, tp.weight_decay
+    );
     // appended ONLY for non-default (scheduled) runs: the default arm's
     // line is byte-identical to the pre-schedule recorded manifests, so
     // their replay gates keep passing unchanged.
@@ -202,10 +235,19 @@ fn train_line(tp: &TrainParams) -> String {
 pub fn schedule_line(s: &LrSchedule) -> String {
     match s {
         LrSchedule::Constant(lr) => format!("constant:lr={lr}"),
-        LrSchedule::Cosine { lr0, lr_min, warmup_steps, total_steps } => {
+        LrSchedule::Cosine {
+            lr0,
+            lr_min,
+            warmup_steps,
+            total_steps,
+        } => {
             format!("cosine:lr0={lr0} lr_min={lr_min} warmup={warmup_steps} total={total_steps}")
         }
-        LrSchedule::Halving { lr0, lr_min, halve_every } => {
+        LrSchedule::Halving {
+            lr0,
+            lr_min,
+            halve_every,
+        } => {
             format!("halving:lr0={lr0} lr_min={lr_min} halve_every={halve_every}")
         }
     }
@@ -216,10 +258,14 @@ pub fn schedule_line(s: &LrSchedule) -> String {
 /// input is an error, never a panic.
 pub fn parse_schedule_line(text: &str) -> Result<LrSchedule, String> {
     let text = text.trim();
-    let (kind, rest) = text.split_once(':').ok_or("schedule needs 'kind:fields' form")?;
+    let (kind, rest) = text
+        .split_once(':')
+        .ok_or("schedule needs 'kind:fields' form")?;
     let mut fields: Vec<(String, String)> = Vec::new();
     for part in rest.split_whitespace() {
-        let (k, v) = part.split_once('=').ok_or_else(|| format!("bad schedule field {part:?}"))?;
+        let (k, v) = part
+            .split_once('=')
+            .ok_or_else(|| format!("bad schedule field {part:?}"))?;
         fields.push((k.to_string(), v.to_string()));
     }
     let get = |name: &str| -> Result<String, String> {
@@ -230,10 +276,14 @@ pub fn parse_schedule_line(text: &str) -> Result<LrSchedule, String> {
             .ok_or_else(|| format!("schedule {kind:?} missing field {name:?}"))
     };
     let f32_of = |name: &str| -> Result<f32, String> {
-        get(name)?.parse::<f32>().map_err(|_| format!("bad f32 for schedule field {name:?}"))
+        get(name)?
+            .parse::<f32>()
+            .map_err(|_| format!("bad f32 for schedule field {name:?}"))
     };
     let u64_of = |name: &str| -> Result<u64, String> {
-        get(name)?.parse::<u64>().map_err(|_| format!("bad u64 for schedule field {name:?}"))
+        get(name)?
+            .parse::<u64>()
+            .map_err(|_| format!("bad u64 for schedule field {name:?}"))
     };
     match kind {
         "constant" => Ok(LrSchedule::Constant(f32_of("lr")?)),
@@ -262,12 +312,22 @@ fn capture_manifest(
     let cfg_line = config_line(config);
     let tag = format!("run-{}", config.seed);
     let mut m = RunManifest::new(tag, resume_from)
-        .payload("kind", if resume_from.is_some() { "capture-resume" } else { "capture" })
+        .payload(
+            "kind",
+            if resume_from.is_some() {
+                "capture-resume"
+            } else {
+                "capture"
+            },
+        )
         .payload("config", cfg_line.clone())
         .payload("train", train_line(tp))
         .payload("seq_len", seq_len.to_string())
         .payload("dataset_hash", format!("{:#018x}", corpus_hash(corpus)))
-        .payload("config_hash", format!("{:#018x}", fnv1a64(cfg_line.as_bytes())));
+        .payload(
+            "config_hash",
+            format!("{:#018x}", fnv1a64(cfg_line.as_bytes())),
+        );
     if let Some(from) = resume_from {
         m = m
             .payload("parent_manifest", "manifest.txt")
@@ -297,13 +357,21 @@ fn capture_loop(
     for i in 0..steps {
         let global_step = start_step + i as u64;
         let batch_index = batcher.index() as u64;
-        let tokens = batcher.next().expect("a valid batcher always yields").tokens();
+        let tokens = batcher
+            .next()
+            .expect("a valid batcher always yields")
+            .tokens();
         let (per_position, loss, mut grads) = model.loss_per_position_and_backward(&tokens, 1.0);
         {
             let mut params = model.params.data_mut();
             dp_step(&mut params, &mut grads, &mut combine, opt).expect("dp_step failed");
         }
-        let rec = StepRecord { step: global_step, batch_index, loss, per_position };
+        let rec = StepRecord {
+            step: global_step,
+            batch_index,
+            loss,
+            per_position,
+        };
         chronology.record(rec.clone());
         log.append(&rec)?;
         let completed = global_step + 1;
@@ -312,7 +380,10 @@ fn capture_loop(
                 step: completed,
                 config: config.clone(),
                 params: model.params.data().to_vec(),
-                chron: ChronRef { first_step: 0, count: completed },
+                chron: ChronRef {
+                    first_step: 0,
+                    count: completed,
+                },
                 opt: None,
             };
             let path = schedule.checkpoint_path(config.seed, completed);
@@ -324,7 +395,10 @@ fn capture_loop(
                 step: completed,
                 config: config.clone(),
                 params: model.params.data().to_vec(),
-                chron: ChronRef { first_step: 0, count: completed },
+                chron: ChronRef {
+                    first_step: 0,
+                    count: completed,
+                },
                 opt: Some(opt.state()),
             };
             let path = schedule.resume_path(config.seed, completed);
@@ -357,10 +431,13 @@ pub fn train_with_capture(
 ) -> Result<TrainingRun, CaptureError> {
     // seq_len + 1 <= max_seq <=> seq_len < max_seq (overflow-free form)
     if seq_len >= config.max_seq {
-        return Err(CaptureError::SequenceLongerThanMaxSeq { seq_len, max_seq: config.max_seq });
+        return Err(CaptureError::SequenceLongerThanMaxSeq {
+            seq_len,
+            max_seq: config.max_seq,
+        });
     }
-    let mut batcher = dashi_data::corpus::CorpusBatcher::new(corpus, seq_len)
-        .map_err(CaptureError::Corpus)?;
+    let mut batcher =
+        dashi_data::corpus::CorpusBatcher::new(corpus, seq_len).map_err(CaptureError::Corpus)?;
     let mut model = TinyModel::new(config.clone());
     let mut opt = tp.build_opt(model.params.param_count());
 
@@ -383,7 +460,10 @@ pub fn train_with_capture(
         schedule,
         &mut checkpoint_paths,
     )?;
-    Ok(TrainingRun { chronology, checkpoint_paths })
+    Ok(TrainingRun {
+        chronology,
+        checkpoint_paths,
+    })
 }
 
 /// Resume a run from a resume-grade checkpoint (see
@@ -410,10 +490,13 @@ pub fn resume_with_capture(
     let rp = Checkpoint::load_resume(resume_path).map_err(CaptureError::Checkpoint)?;
     // seq_len + 1 <= max_seq <=> seq_len < max_seq (overflow-free form)
     if seq_len >= rp.config.max_seq {
-        return Err(CaptureError::SequenceLongerThanMaxSeq { seq_len, max_seq: rp.config.max_seq });
+        return Err(CaptureError::SequenceLongerThanMaxSeq {
+            seq_len,
+            max_seq: rp.config.max_seq,
+        });
     }
-    let mut batcher = dashi_data::corpus::CorpusBatcher::new(corpus, seq_len)
-        .map_err(CaptureError::Corpus)?;
+    let mut batcher =
+        dashi_data::corpus::CorpusBatcher::new(corpus, seq_len).map_err(CaptureError::Corpus)?;
     batcher.seek(rp.step as usize);
     let mut model = rp.model;
     let mut opt = tp.rebuild_opt(rp.opt_state);
@@ -431,7 +514,11 @@ pub fn resume_with_capture(
     let mut log = ChronologyLog::open_append(&log_path)?;
 
     let manifest = capture_manifest(&rp.config, seq_len, tp, corpus, Some(rp.step));
-    manifest.save_atomic(&schedule.run_dir(rp.config.seed).join(format!("manifest-resume-{}.txt", rp.step)))?;
+    manifest.save_atomic(
+        &schedule
+            .run_dir(rp.config.seed)
+            .join(format!("manifest-resume-{}.txt", rp.step)),
+    )?;
 
     let mut chronology = LossChronology::new();
     let mut checkpoint_paths = Vec::new();
@@ -447,7 +534,10 @@ pub fn resume_with_capture(
         schedule,
         &mut checkpoint_paths,
     )?;
-    Ok(TrainingRun { chronology, checkpoint_paths })
+    Ok(TrainingRun {
+        chronology,
+        checkpoint_paths,
+    })
 }
 
 #[cfg(test)]
@@ -479,7 +569,14 @@ mod tests {
     }
 
     fn smoke_params() -> TrainParams {
-        TrainParams { lr: 1e-2, beta1: 0.9, beta2: 0.999, eps: 1e-8, weight_decay: 0.0, schedule: None }
+        TrainParams {
+            lr: 1e-2,
+            beta1: 0.9,
+            beta2: 0.999,
+            eps: 1e-8,
+            weight_decay: 0.0,
+            schedule: None,
+        }
     }
 
     #[test]
@@ -524,8 +621,23 @@ mod tests {
             let mut losses = Vec::new();
             let mut param_bits = Vec::new();
             for step in 0..100 {
-                losses.push(train_step(&mut model, &corpus[step % corpus.len()], &mut combine, &mut opt).unwrap());
-                param_bits.push(model.params.data().iter().map(|x| x.to_bits()).collect::<Vec<u32>>());
+                losses.push(
+                    train_step(
+                        &mut model,
+                        &corpus[step % corpus.len()],
+                        &mut combine,
+                        &mut opt,
+                    )
+                    .unwrap(),
+                );
+                param_bits.push(
+                    model
+                        .params
+                        .data()
+                        .iter()
+                        .map(|x| x.to_bits())
+                        .collect::<Vec<u32>>(),
+                );
             }
             (losses, param_bits)
         };
@@ -537,7 +649,10 @@ mod tests {
                 losses_b[step].to_bits(),
                 "loss diverged at step {step}"
             );
-            assert_eq!(params_a[step], params_b[step], "params diverged at step {step}");
+            assert_eq!(
+                params_a[step], params_b[step],
+                "params diverged at step {step}"
+            );
         }
     }
 
@@ -586,9 +701,8 @@ mod tests {
         let corpus = dashi_data::corpus::TokenCorpus::from_docs(vec![pattern.clone()]);
         let dir = scratch_dir("equiv");
         let schedule = CheckpointSchedule::every(10).with_run_root(&dir);
-        let run =
-            train_with_capture(smoke_config(), &corpus, 15, 100, &smoke_params(), &schedule)
-                .unwrap();
+        let run = train_with_capture(smoke_config(), &corpus, 15, 100, &smoke_params(), &schedule)
+            .unwrap();
 
         let losses = train(smoke_config(), &[pattern], 100, &smoke_params());
         assert_eq!(run.chronology.records().len(), 100);
@@ -608,16 +722,19 @@ mod tests {
     fn train_with_capture_two_runs_bit_identical_chronology_and_files() {
         let corpus = dashi_data::corpus::TokenCorpus::from_docs_with_sep(
             vec![
-                (0..20).map(|i| ((i * 7 + 3) % 16) as u32).collect::<Vec<u32>>(),
-                (0..12).map(|i| ((i * 5 + 1) % 16) as u32).collect::<Vec<u32>>(),
+                (0..20)
+                    .map(|i| ((i * 7 + 3) % 16) as u32)
+                    .collect::<Vec<u32>>(),
+                (0..12)
+                    .map(|i| ((i * 5 + 1) % 16) as u32)
+                    .collect::<Vec<u32>>(),
             ],
             3,
         );
         let dir = scratch_dir("determinism");
         let run = |tag: &str| {
             let schedule = CheckpointSchedule::every(10).with_run_root(dir.join(tag));
-            train_with_capture(smoke_config(), &corpus, 11, 30, &smoke_params(), &schedule)
-                .unwrap()
+            train_with_capture(smoke_config(), &corpus, 11, 30, &smoke_params(), &schedule).unwrap()
         };
         let a = run("a");
         let b = run("b");
@@ -638,30 +755,50 @@ mod tests {
         assert_eq!(a.checkpoint_paths.len(), 3);
         assert_eq!(a.checkpoint_paths.len(), b.checkpoint_paths.len());
         for (pa, pb) in a.checkpoint_paths.iter().zip(&b.checkpoint_paths) {
-            assert_eq!(std::fs::read(pa).unwrap(), std::fs::read(pb).unwrap(), "{pa:?}");
+            assert_eq!(
+                std::fs::read(pa).unwrap(),
+                std::fs::read(pb).unwrap(),
+                "{pa:?}"
+            );
         }
 
         // run-<seed>/step-<n>.dshk layout
         let seed = smoke_config().seed;
         assert_eq!(
             a.checkpoint_paths[1],
-            dir.join("a").join(format!("run-{seed}")).join("step-20.dshk")
+            dir.join("a")
+                .join(format!("run-{seed}"))
+                .join("step-20.dshk")
         );
 
         // the sidecar logs are byte-identical too
         let sched = CheckpointSchedule::every(10).with_run_root(dir.join("a"));
         let log_a = sched.chronology_log_path(seed);
-        let log_b = CheckpointSchedule::every(10).with_run_root(dir.join("b")).chronology_log_path(seed);
-        assert_eq!(std::fs::read(&log_a).unwrap(), std::fs::read(&log_b).unwrap());
+        let log_b = CheckpointSchedule::every(10)
+            .with_run_root(dir.join("b"))
+            .chronology_log_path(seed);
+        assert_eq!(
+            std::fs::read(&log_a).unwrap(),
+            std::fs::read(&log_b).unwrap()
+        );
         assert_eq!(crate::checkpoint::log_record_count(&log_a).unwrap(), 30);
 
         // and the launch manifests
         let manifest_a = sched.run_dir(seed).join("manifest.txt");
-        let manifest_b = CheckpointSchedule::every(10).with_run_root(dir.join("b")).run_dir(seed).join("manifest.txt");
-        assert_eq!(std::fs::read(&manifest_a).unwrap(), std::fs::read(&manifest_b).unwrap());
+        let manifest_b = CheckpointSchedule::every(10)
+            .with_run_root(dir.join("b"))
+            .run_dir(seed)
+            .join("manifest.txt");
+        assert_eq!(
+            std::fs::read(&manifest_a).unwrap(),
+            std::fs::read(&manifest_b).unwrap()
+        );
         let m = crate::manifest::RunManifest::load(&manifest_a).unwrap();
         assert_eq!(m.tag, format!("run-{seed}"));
-        assert_eq!(m.fingerprint, dashi_data::fingerprint::host_class_fingerprint());
+        assert_eq!(
+            m.fingerprint,
+            dashi_data::fingerprint::host_class_fingerprint()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -680,8 +817,8 @@ mod tests {
         let corpus = dashi_data::corpus::TokenCorpus::from_docs(docs);
         let dir = scratch_dir("reload");
         let schedule = CheckpointSchedule::every(5).with_run_root(&dir);
-        let run = train_with_capture(smoke_config(), &corpus, 9, 12, &smoke_params(), &schedule)
-            .unwrap();
+        let run =
+            train_with_capture(smoke_config(), &corpus, 9, 12, &smoke_params(), &schedule).unwrap();
         assert_eq!(run.checkpoint_paths.len(), 2);
 
         let loaded = match crate::checkpoint::Checkpoint::load(&run.checkpoint_paths[1]).unwrap() {
@@ -692,7 +829,13 @@ mod tests {
         assert_eq!(loaded.config.seed, smoke_config().seed);
         assert!(loaded.params.iter().all(|x| x.is_finite()));
         assert!(loaded.opt.is_none());
-        assert_eq!(loaded.chron, crate::checkpoint::ChronRef { first_step: 0, count: 10 });
+        assert_eq!(
+            loaded.chron,
+            crate::checkpoint::ChronRef {
+                first_step: 0,
+                count: 10
+            }
+        );
 
         let log_path = schedule.chronology_log_path(smoke_config().seed);
         let prefix = crate::checkpoint::read_range(&log_path, 0, 10).unwrap();
@@ -715,8 +858,12 @@ mod tests {
     fn in_process_resume_is_bit_identical_to_uninterrupted() {
         let corpus = dashi_data::corpus::TokenCorpus::from_docs_with_sep(
             vec![
-                (0..20).map(|i| ((i * 7 + 3) % 16) as u32).collect::<Vec<u32>>(),
-                (0..12).map(|i| ((i * 5 + 1) % 16) as u32).collect::<Vec<u32>>(),
+                (0..20)
+                    .map(|i| ((i * 7 + 3) % 16) as u32)
+                    .collect::<Vec<u32>>(),
+                (0..12)
+                    .map(|i| ((i * 5 + 1) % 16) as u32)
+                    .collect::<Vec<u32>>(),
             ],
             3,
         );
@@ -728,21 +875,29 @@ mod tests {
         };
 
         let sched_a = mk("a");
-        let run_a = train_with_capture(smoke_config(), &corpus, 11, 40, &smoke_params(), &sched_a)
-            .unwrap();
+        let run_a =
+            train_with_capture(smoke_config(), &corpus, 11, 40, &smoke_params(), &sched_a).unwrap();
 
         let sched_b = mk("b");
-        train_with_capture(smoke_config(), &corpus, 11, 20, &smoke_params(), &sched_b)
-            .unwrap();
+        train_with_capture(smoke_config(), &corpus, 11, 20, &smoke_params(), &sched_b).unwrap();
         let resume_path = sched_b.resume_path(smoke_config().seed, 20);
-        assert!(resume_path.exists(), "resume-grade checkpoint missing at {resume_path:?}");
-        let run_b2 = resume_with_capture(&resume_path, &corpus, 11, 20, &smoke_params(), &sched_b)
-            .unwrap();
+        assert!(
+            resume_path.exists(),
+            "resume-grade checkpoint missing at {resume_path:?}"
+        );
+        let run_b2 =
+            resume_with_capture(&resume_path, &corpus, 11, 20, &smoke_params(), &sched_b).unwrap();
 
         // per-step losses of the resumed segment == the uninterrupted tail
         assert_eq!(run_b2.chronology.records().len(), 20);
-        for (a, b) in run_a.chronology.records()[20..].iter().zip(run_b2.chronology.records()) {
-            assert_eq!(a.step, b.step, "step numbering must continue from the resume point");
+        for (a, b) in run_a.chronology.records()[20..]
+            .iter()
+            .zip(run_b2.chronology.records())
+        {
+            assert_eq!(
+                a.step, b.step,
+                "step numbering must continue from the resume point"
+            );
             assert_eq!(a.batch_index, b.batch_index);
             assert_eq!(a.loss.to_bits(), b.loss.to_bits(), "step {}", a.step);
             assert_eq!(a.per_position.len(), b.per_position.len());
@@ -777,8 +932,12 @@ mod tests {
     fn resume_truncates_a_crashed_tail_bit_identically() {
         let corpus = dashi_data::corpus::TokenCorpus::from_docs_with_sep(
             vec![
-                (0..20).map(|i| ((i * 7 + 3) % 16) as u32).collect::<Vec<u32>>(),
-                (0..12).map(|i| ((i * 5 + 1) % 16) as u32).collect::<Vec<u32>>(),
+                (0..20)
+                    .map(|i| ((i * 7 + 3) % 16) as u32)
+                    .collect::<Vec<u32>>(),
+                (0..12)
+                    .map(|i| ((i * 5 + 1) % 16) as u32)
+                    .collect::<Vec<u32>>(),
             ],
             3,
         );
@@ -833,8 +992,12 @@ mod tests {
     fn in_process_scheduled_resume_is_bit_identical_to_uninterrupted() {
         let corpus = dashi_data::corpus::TokenCorpus::from_docs_with_sep(
             vec![
-                (0..20).map(|i| ((i * 7 + 3) % 16) as u32).collect::<Vec<u32>>(),
-                (0..12).map(|i| ((i * 5 + 1) % 16) as u32).collect::<Vec<u32>>(),
+                (0..20)
+                    .map(|i| ((i * 7 + 3) % 16) as u32)
+                    .collect::<Vec<u32>>(),
+                (0..12)
+                    .map(|i| ((i * 5 + 1) % 16) as u32)
+                    .collect::<Vec<u32>>(),
             ],
             3,
         );
@@ -870,12 +1033,25 @@ mod tests {
         let run_b2 = resume_with_capture(&resume_path, &corpus, 11, 20, &tp, &sched_b).unwrap();
 
         assert_eq!(run_b2.chronology.records().len(), 20);
-        for (a, b) in run_a.chronology.records()[20..].iter().zip(run_b2.chronology.records()) {
+        for (a, b) in run_a.chronology.records()[20..]
+            .iter()
+            .zip(run_b2.chronology.records())
+        {
             assert_eq!(a.step, b.step);
-            assert_eq!(a.loss.to_bits(), b.loss.to_bits(), "scheduled step {}", a.step);
+            assert_eq!(
+                a.loss.to_bits(),
+                b.loss.to_bits(),
+                "scheduled step {}",
+                a.step
+            );
             assert_eq!(a.per_position.len(), b.per_position.len());
             for (x, y) in a.per_position.iter().zip(&b.per_position) {
-                assert_eq!(x.to_bits(), y.to_bits(), "scheduled step {} per-position", a.step);
+                assert_eq!(
+                    x.to_bits(),
+                    y.to_bits(),
+                    "scheduled step {} per-position",
+                    a.step
+                );
             }
         }
 
@@ -901,8 +1077,12 @@ mod tests {
     fn scheduled_capture_differs_from_constant_and_records_the_schedule() {
         let corpus = dashi_data::corpus::TokenCorpus::from_docs_with_sep(
             vec![
-                (0..20).map(|i| ((i * 7 + 3) % 16) as u32).collect::<Vec<u32>>(),
-                (0..12).map(|i| ((i * 5 + 1) % 16) as u32).collect::<Vec<u32>>(),
+                (0..20)
+                    .map(|i| ((i * 7 + 3) % 16) as u32)
+                    .collect::<Vec<u32>>(),
+                (0..12)
+                    .map(|i| ((i * 5 + 1) % 16) as u32)
+                    .collect::<Vec<u32>>(),
             ],
             3,
         );
@@ -928,28 +1108,48 @@ mod tests {
             train_with_capture(smoke_config(), &corpus, 11, 30, &tp_sched, &sched2).unwrap();
 
         let mut differs = false;
-        for (a, b) in run_const.chronology.records().iter().zip(run_sched.chronology.records()) {
+        for (a, b) in run_const
+            .chronology
+            .records()
+            .iter()
+            .zip(run_sched.chronology.records())
+        {
             if a.loss.to_bits() != b.loss.to_bits() {
                 differs = true;
                 break;
             }
         }
-        assert!(differs, "scheduled and constant trajectories are identical (gate vacuous)");
+        assert!(
+            differs,
+            "scheduled and constant trajectories are identical (gate vacuous)"
+        );
 
         // the default manifest line carries NO schedule field...
         let m_const = std::fs::read_to_string(sched.run_dir(seed).join("manifest.txt")).unwrap();
-        assert!(!m_const.contains("lr_schedule="), "default manifest grew a schedule line");
+        assert!(
+            !m_const.contains("lr_schedule="),
+            "default manifest grew a schedule line"
+        );
         // ...and the scheduled one records it
         let m_sched = std::fs::read_to_string(sched2.run_dir(seed).join("manifest.txt")).unwrap();
-        let expected = format!("lr_schedule={}", schedule_line(&LrSchedule::Cosine {
-            lr0: 1e-2,
-            lr_min: 1e-5,
-            warmup_steps: 3,
-            total_steps: 30,
-        }));
-        assert!(m_sched.contains(&expected), "manifest lacks the schedule line: {m_sched}");
+        let expected = format!(
+            "lr_schedule={}",
+            schedule_line(&LrSchedule::Cosine {
+                lr0: 1e-2,
+                lr_min: 1e-5,
+                warmup_steps: 3,
+                total_steps: 30,
+            })
+        );
+        assert!(
+            m_sched.contains(&expected),
+            "manifest lacks the schedule line: {m_sched}"
+        );
         // the shared prefix is unchanged: same base train line, one appended field
-        let base = format!("lr={} beta1={} beta2={} eps={} wd={}", tp_const.lr, tp_const.beta1, tp_const.beta2, tp_const.eps, tp_const.weight_decay);
+        let base = format!(
+            "lr={} beta1={} beta2={} eps={} wd={}",
+            tp_const.lr, tp_const.beta1, tp_const.beta2, tp_const.eps, tp_const.weight_decay
+        );
         assert!(m_sched.contains(&format!("train: {base} lr_schedule=")));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dir2);
@@ -959,8 +1159,17 @@ mod tests {
     fn schedule_line_roundtrips_all_kinds() {
         for s in [
             LrSchedule::Constant(1e-3),
-            LrSchedule::Cosine { lr0: 4e-3, lr_min: 1e-5, warmup_steps: 100, total_steps: 30_000 },
-            LrSchedule::Halving { lr0: 4e-3, lr_min: 1e-8, halve_every: 5_000 },
+            LrSchedule::Cosine {
+                lr0: 4e-3,
+                lr_min: 1e-5,
+                warmup_steps: 100,
+                total_steps: 30_000,
+            },
+            LrSchedule::Halving {
+                lr0: 4e-3,
+                lr_min: 1e-8,
+                halve_every: 5_000,
+            },
         ] {
             let line = schedule_line(&s);
             let back = parse_schedule_line(&line).unwrap();
@@ -979,17 +1188,25 @@ mod tests {
     fn resume_rejects_a_log_shorter_than_the_resume_point() {
         let corpus = dashi_data::corpus::TokenCorpus::from_docs_with_sep(
             vec![
-                (0..20).map(|i| ((i * 7 + 3) % 16) as u32).collect::<Vec<u32>>(),
-                (0..12).map(|i| ((i * 5 + 1) % 16) as u32).collect::<Vec<u32>>(),
+                (0..20)
+                    .map(|i| ((i * 7 + 3) % 16) as u32)
+                    .collect::<Vec<u32>>(),
+                (0..12)
+                    .map(|i| ((i * 5 + 1) % 16) as u32)
+                    .collect::<Vec<u32>>(),
             ],
             3,
         );
         let dir = scratch_dir("resume-short");
-        let sched = CheckpointSchedule::every(10).with_resume_every(20).with_run_root(&dir);
+        let sched = CheckpointSchedule::every(10)
+            .with_resume_every(20)
+            .with_run_root(&dir);
         train_with_capture(smoke_config(), &corpus, 11, 20, &smoke_params(), &sched).unwrap();
 
         // a schedule pointing at an empty run root: no sidecar at all
-        let wrong = CheckpointSchedule::every(10).with_resume_every(20).with_run_root(dir.join("elsewhere"));
+        let wrong = CheckpointSchedule::every(10)
+            .with_resume_every(20)
+            .with_run_root(dir.join("elsewhere"));
         let resume_path = sched.resume_path(smoke_config().seed, 20);
         let err = resume_with_capture(&resume_path, &corpus, 11, 20, &smoke_params(), &wrong)
             .unwrap_err();
@@ -1002,35 +1219,52 @@ mod tests {
         let corpus = dashi_data::corpus::TokenCorpus::from_docs(vec![vec![1, 2, 3]]);
         let schedule = CheckpointSchedule::every(5).with_run_root(scratch_dir("reject"));
 
-        let zero_seq = train_with_capture(smoke_config(), &corpus, 0, 1, &smoke_params(), &schedule);
+        let zero_seq =
+            train_with_capture(smoke_config(), &corpus, 0, 1, &smoke_params(), &schedule);
         assert!(matches!(
             zero_seq,
-            Err(CaptureError::Corpus(dashi_data::corpus::CorpusError::ZeroSeqLen))
+            Err(CaptureError::Corpus(
+                dashi_data::corpus::CorpusError::ZeroSeqLen
+            ))
         ));
 
         let short = train_with_capture(smoke_config(), &corpus, 3, 1, &smoke_params(), &schedule);
         assert!(matches!(
             short,
-            Err(CaptureError::Corpus(dashi_data::corpus::CorpusError::SequenceTooLong { .. }))
+            Err(CaptureError::Corpus(
+                dashi_data::corpus::CorpusError::SequenceTooLong { .. }
+            ))
         ));
 
         // a window longer than the model's context is a model/data mismatch,
         // reported before the batcher is even built
-        let big_corpus = dashi_data::corpus::TokenCorpus::from_docs(vec![
-            (0..80).map(|i| (i % 16) as u32).collect::<Vec<u32>>(),
-        ]);
-        let too_long =
-            train_with_capture(smoke_config(), &big_corpus, 64, 1, &smoke_params(), &schedule);
+        let big_corpus = dashi_data::corpus::TokenCorpus::from_docs(vec![(0..80)
+            .map(|i| (i % 16) as u32)
+            .collect::<Vec<u32>>()]);
+        let too_long = train_with_capture(
+            smoke_config(),
+            &big_corpus,
+            64,
+            1,
+            &smoke_params(),
+            &schedule,
+        );
         assert!(matches!(
             too_long,
-            Err(CaptureError::SequenceLongerThanMaxSeq { seq_len: 64, max_seq: 64 })
+            Err(CaptureError::SequenceLongerThanMaxSeq {
+                seq_len: 64,
+                max_seq: 64
+            })
         ));
 
         let empty = dashi_data::corpus::TokenCorpus::from_docs(vec![]);
-        let empty_run = train_with_capture(smoke_config(), &empty, 4, 1, &smoke_params(), &schedule);
+        let empty_run =
+            train_with_capture(smoke_config(), &empty, 4, 1, &smoke_params(), &schedule);
         assert!(matches!(
             empty_run,
-            Err(CaptureError::Corpus(dashi_data::corpus::CorpusError::EmptyCorpus))
+            Err(CaptureError::Corpus(
+                dashi_data::corpus::CorpusError::EmptyCorpus
+            ))
         ));
     }
 }

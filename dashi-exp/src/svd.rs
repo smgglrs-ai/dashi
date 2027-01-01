@@ -28,9 +28,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::fourier::DftTable;
 use crate::grokking::{encode, GrokConfig, RESPONSE_POS};
 use crate::inspect::{mixed_probe_pairs, replay_gate, StreamCheckpoint, LAYER_PROBE_N};
-use crate::fourier::DftTable;
 
 /// The trajectory checkpoints: the 20k plateau reference plus the
 /// transition window at 500-step granularity.
@@ -132,10 +132,23 @@ pub fn jacobi_eigen(input: &[f64], n: usize) -> Eigen {
     let residual = if fro > 0.0 { off_norm(&a) / fro } else { 0.0 };
 
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&x, &y| a[y * n + y].partial_cmp(&a[x * n + x]).unwrap().then(x.cmp(&y)));
+    order.sort_by(|&x, &y| {
+        a[y * n + y]
+            .partial_cmp(&a[x * n + x])
+            .unwrap()
+            .then(x.cmp(&y))
+    });
     let values: Vec<f64> = order.iter().map(|&i| a[i * n + i]).collect();
-    let vectors: Vec<Vec<f64>> = order.iter().map(|&k| (0..n).map(|i| v[i * n + k]).collect()).collect();
-    Eigen { values, vectors, sweeps, residual }
+    let vectors: Vec<Vec<f64>> = order
+        .iter()
+        .map(|&k| (0..n).map(|i| v[i * n + k]).collect())
+        .collect();
+    Eigen {
+        values,
+        vectors,
+        sweeps,
+        residual,
+    }
 }
 
 /// G = M Mᵀ for a row-major `rows×cols` matrix (the Gram matrix of the
@@ -186,7 +199,13 @@ pub fn cum_energy_shares(sigmas: &[f64]) -> Vec<f64> {
         return vec![0.0; sigmas.len()];
     }
     let mut acc = 0.0f64;
-    sigmas.iter().map(|s| { acc += s * s; acc / total }).collect()
+    sigmas
+        .iter()
+        .map(|s| {
+            acc += s * s;
+            acc / total
+        })
+        .collect()
 }
 
 /// Effective rank: the number of top directions needed to reach `thresh`
@@ -207,7 +226,13 @@ pub fn eff_rank(sigmas: &[f64], thresh: f64) -> usize {
 /// sum tokens, decomposed over Z_p: the normalized DFT power share per
 /// bin (bin 0 = DC; the ±k pair merged, share_k = 2|F_k|²/Σ). The final
 /// RMSNorm is skipped by design (see the module docs).
-pub fn direction_fourier_shares(lm: &[f32], d: usize, v: &[f64], table: &DftTable, p: usize) -> Vec<f32> {
+pub fn direction_fourier_shares(
+    lm: &[f32],
+    d: usize,
+    v: &[f64],
+    table: &DftTable,
+    p: usize,
+) -> Vec<f32> {
     assert_eq!(v.len(), d, "direction dimension must equal d_model");
     let vocab = p + 1;
     assert!(lm.len() >= vocab * d, "lm_head too small for the vocab");
@@ -316,7 +341,11 @@ fn ffn_out_flat(
         let probe = model.forward_probe(&encode(a, b, p));
         t_len = probe.t_len;
         let xo = &probe.layers[layer].x_out;
-        resp.extend(xo[RESPONSE_POS * d..(RESPONSE_POS + 1) * d].iter().map(|&x| x as f64));
+        resp.extend(
+            xo[RESPONSE_POS * d..(RESPONSE_POS + 1) * d]
+                .iter()
+                .map(|&x| x as f64),
+        );
         all.extend(xo.iter().map(|&x| x as f64));
     }
     (resp, all, t_len)
@@ -330,7 +359,11 @@ fn delta_flat(from: &[f64], to: &[f64]) -> Vec<f64> {
 pub fn run_svd(plan: &SvdPlan) -> Result<SvdOutput, String> {
     let pairs = mixed_probe_pairs(&plan.cfg, plan.probe_n);
     if pairs.len() != plan.probe_n {
-        return Err(format!("probe draw returned {} pairs, expected {}", pairs.len(), plan.probe_n));
+        return Err(format!(
+            "probe draw returned {} pairs, expected {}",
+            pairs.len(),
+            plan.probe_n
+        ));
     }
     let config = plan.cfg.tiny_config();
     if plan.layer >= config.n_layers {
@@ -450,7 +483,14 @@ pub fn run_svd(plan: &SvdPlan) -> Result<SvdOutput, String> {
             let (_, de) = sigmas_from_gram(&gram(&dxt, d, n), d);
             for (r, v) in de.vectors.iter().enumerate().take(plan.dir_ranks) {
                 let shares = direction_fourier_shares(&lm, d, v, &table, p);
-                dir_rows.push((prev_step, step, "delta", r, de.values[r].max(0.0).sqrt(), shares));
+                dir_rows.push((
+                    prev_step,
+                    step,
+                    "delta",
+                    r,
+                    de.values[r].max(0.0).sqrt(),
+                    shares,
+                ));
             }
         }
         prev = Some((step, resp, all));
@@ -466,13 +506,19 @@ pub fn run_svd(plan: &SvdPlan) -> Result<SvdOutput, String> {
         }
     }
     for &(from, to, arm, rank, sigma, ref shares) in &dir_rows {
-        let mut line = format!("{},{},{},{},{:.9},{:.6}", from, to, arm, rank, sigma, shares[0]);
+        let mut line = format!(
+            "{},{},{},{},{:.9},{:.6}",
+            from, to, arm, rank, sigma, shares[0]
+        );
         for &k in &plan.probe_bins {
             line.push_str(&format!(",{:.6}", shares[k]));
         }
         let mut order: Vec<usize> = (0..shares.len()).collect();
         order.sort_by(|&x, &y| shares[y].partial_cmp(&shares[x]).unwrap().then(x.cmp(&y)));
-        let top: Vec<String> = order[..3].iter().map(|&k| format!("{}:{:.4}", k, shares[k])).collect();
+        let top: Vec<String> = order[..3]
+            .iter()
+            .map(|&k| format!("{}:{:.4}", k, shares[k]))
+            .collect();
         line.push_str(&format!(",\"{}\"\n", top.join(" ")));
         dirs.push_str(&line);
     }
@@ -508,7 +554,11 @@ pub fn run_svd(plan: &SvdPlan) -> Result<SvdOutput, String> {
         if r.arm != "weight" {
             continue;
         }
-        let ratio = if r.sigmas[0] > 0.0 { r.sigmas[1] / r.sigmas[0] } else { 0.0 };
+        let ratio = if r.sigmas[0] > 0.0 {
+            r.sigmas[1] / r.sigmas[0]
+        } else {
+            0.0
+        };
         summary.push_str(&format!(
             "| {} | {} | {:.4} | {:.4} | {} | {} |\n",
             r.from,
@@ -561,8 +611,14 @@ pub fn run_svd(plan: &SvdPlan) -> Result<SvdOutput, String> {
     for &(from, to, arm, rank, sigma, ref shares) in &dir_rows {
         let mut order: Vec<usize> = (0..shares.len()).collect();
         order.sort_by(|&x, &y| shares[y].partial_cmp(&shares[x]).unwrap().then(x.cmp(&y)));
-        let top: Vec<String> = order[..3].iter().map(|&k| format!("{}:{:.3}", k, shares[k])).collect();
-        let mut line = format!("| {} → {} | {} | {} | {:.4} | {:.4}", from, to, arm, rank, sigma, shares[0]);
+        let top: Vec<String> = order[..3]
+            .iter()
+            .map(|&k| format!("{}:{:.3}", k, shares[k]))
+            .collect();
+        let mut line = format!(
+            "| {} → {} | {} | {} | {:.4} | {:.4}",
+            from, to, arm, rank, sigma, shares[0]
+        );
         for &k in &plan.probe_bins {
             line.push_str(&format!(" | {:.4}", shares[k]));
         }
@@ -571,7 +627,11 @@ pub fn run_svd(plan: &SvdPlan) -> Result<SvdOutput, String> {
     }
     summary.push('\n');
 
-    Ok(SvdOutput { spectra, dirs, summary })
+    Ok(SvdOutput {
+        spectra,
+        dirs,
+        summary,
+    })
 }
 
 /// The `svd` subcommand: the replay gate first (shared with the fourier
@@ -592,7 +652,8 @@ pub fn write_svd_outputs(
         &gate,
     );
     let write = |name: &str, text: &str| -> Result<(), String> {
-        fs::write(out_dir.join(name), text).map_err(|e| format!("write {}: {e}", out_dir.join(name).display()))
+        fs::write(out_dir.join(name), text)
+            .map_err(|e| format!("write {}: {e}", out_dir.join(name).display()))
     };
     write("svd-trajectory.csv", &out.spectra)?;
     write("svd-trajectory-dirfourier.csv", &out.dirs)?;
@@ -660,7 +721,11 @@ mod tests {
         let s2 = std::f64::consts::SQRT_2;
         assert!((e.vectors[0][0].abs() - 1.0 / s2).abs() < 1e-12);
         assert!((e.vectors[0][1].abs() - 1.0 / s2).abs() < 1e-12);
-        let dot: f64 = e.vectors[0].iter().zip(&e.vectors[1]).map(|(x, y)| x * y).sum();
+        let dot: f64 = e.vectors[0]
+            .iter()
+            .zip(&e.vectors[1])
+            .map(|(x, y)| x * y)
+            .sum();
         assert!(dot.abs() < 1e-12, "eigenvectors not orthogonal: {dot}");
         for v in &e.vectors {
             let norm: f64 = v.iter().map(|x| x * x).sum();
@@ -681,15 +746,23 @@ mod tests {
         for r in 0..3usize {
             for i in 0..rows {
                 for c in 0..cols {
-                    let ui = (2.0 * std::f64::consts::PI * (r + 2) as f64 * (i + 1) as f64 / rows as f64).sin();
-                    let vc = (2.0 * std::f64::consts::PI * (r + 1) as f64 * (c + 1) as f64 / cols as f64).cos();
+                    let ui = (2.0 * std::f64::consts::PI * (r + 2) as f64 * (i + 1) as f64
+                        / rows as f64)
+                        .sin();
+                    let vc = (2.0 * std::f64::consts::PI * (r + 1) as f64 * (c + 1) as f64
+                        / cols as f64)
+                        .cos();
                     m[i * cols + c] += ui * vc;
                 }
             }
         }
         let (sigmas, e) = sigmas_from_gram(&gram(&m, rows, cols), rows);
         assert!(e.residual < 1e-12, "residual {}", e.residual);
-        assert!(sigmas[2] > 1.0, "third singular value should be O(1), got {}", sigmas[2]);
+        assert!(
+            sigmas[2] > 1.0,
+            "third singular value should be O(1), got {}",
+            sigmas[2]
+        );
         assert!(
             sigmas[3] * sigmas[3] < 1e-10 * sigmas[0] * sigmas[0],
             "rank-3 matrix must have negligible λ₄: σ₄² {} vs σ₀² {}",
@@ -708,7 +781,9 @@ mod tests {
         let rows = 20usize;
         let cols = 12usize;
         let mut rng = SplitMix64::new(0x51D6_5EED);
-        let m: Vec<f64> = (0..rows * cols).map(|_| rng.uniform(-1.0, 2.0) as f64).collect();
+        let m: Vec<f64> = (0..rows * cols)
+            .map(|_| rng.uniform(-1.0, 2.0) as f64)
+            .collect();
         let g = gram(&m, rows, cols);
         let (sigmas, _) = sigmas_from_gram(&g, rows);
 
@@ -795,7 +870,12 @@ mod tests {
             );
         }
         for r in cols..rows {
-            assert!(e1[r] < 1e-6 * e1[0], "σ_{} should be zero, got {}", r, e1[r]);
+            assert!(
+                e1[r] < 1e-6 * e1[0],
+                "σ_{} should be zero, got {}",
+                r,
+                e1[r]
+            );
         }
     }
 
@@ -813,7 +893,11 @@ mod tests {
         let table = DftTable::new(p);
         let shares = direction_fourier_shares(&lm, d, &v, &table, p);
         assert_eq!(shares.len(), table.bins());
-        assert!(shares[24] > 0.95, "pure k=24 image must concentrate at bin 24: {}", shares[24]);
+        assert!(
+            shares[24] > 0.95,
+            "pure k=24 image must concentrate at bin 24: {}",
+            shares[24]
+        );
         assert!(shares[0] < 0.01);
     }
 
@@ -826,7 +910,10 @@ mod tests {
         let plan = SvdPlan::grok_tern(PathBuf::from("no-such-dir"));
         assert_eq!(plan.cfg.model, crate::grokking::ModelKind::TinyTernary);
         assert_eq!(plan.cfg.weight_decay, 0.1);
-        assert_eq!(plan.steps, vec![6_000, 10_000, 12_500, 13_500, 15_000, 16_000]);
+        assert_eq!(
+            plan.steps,
+            vec![6_000, 10_000, 12_500, 13_500, 15_000, 16_000]
+        );
         assert_eq!(plan.layer, 1, "the same l1.ffn site as the f32 round");
         assert_eq!(plan.probe_bins, SVD_PROBE_BINS.to_vec());
     }
@@ -856,25 +943,35 @@ mod tests {
         assert_eq!(a.spectra, b.spectra);
         assert_eq!(a.dirs, b.dirs);
         assert_eq!(a.summary, b.summary);
-        assert!(a.spectra.starts_with("from_step,to_step,arm,scope,i,sigma,cum_share\n"));
-        assert!(a.dirs.starts_with("from_step,to_step,arm,rank,sigma,share_dc,share_k1,share_k2,top_bins\n"));
+        assert!(a
+            .spectra
+            .starts_with("from_step,to_step,arm,scope,i,sigma,cum_share\n"));
+        assert!(a
+            .dirs
+            .starts_with("from_step,to_step,arm,rank,sigma,share_dc,share_k1,share_k2,top_bins\n"));
         // weight + out rows per step, delta rows per window; every arm
         // carries its full σ list
         let d_model = cfg.d_model;
         let n_probes = 8usize;
         for step in [10u64, 20, 30] {
-            let weight_rows = a.spectra.lines().filter(|l| {
-                l.starts_with(&format!("{step},{step},weight,"))
-                    && l.split(',').count() == 7
-            }).count();
+            let weight_rows = a
+                .spectra
+                .lines()
+                .filter(|l| {
+                    l.starts_with(&format!("{step},{step},weight,")) && l.split(',').count() == 7
+                })
+                .count();
             assert_eq!(weight_rows, d_model, "one weight matrix (single layer)");
-            let out_rows = a.spectra.lines().filter(|l| {
-                l.starts_with(&format!("{step},{step},out,"))
-            }).count();
+            let out_rows = a
+                .spectra
+                .lines()
+                .filter(|l| l.starts_with(&format!("{step},{step},out,")))
+                .count();
             assert_eq!(out_rows, 2 * n_probes, "resp + all scopes");
         }
         for (from, to) in [(10u64, 20u64), (20, 30)] {
-            let delta_rows = a.spectra
+            let delta_rows = a
+                .spectra
                 .lines()
                 .filter(|l| l.starts_with(&format!("{from},{to},delta,")))
                 .count();
@@ -895,12 +992,23 @@ mod tests {
         fs::write(dir.join("same.csv"), "chronology").unwrap();
         fs::write(dir.join("diff.csv"), "chronologz").unwrap();
         let out2 = dir.join("results2");
-        write_svd_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv"))).unwrap();
+        write_svd_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("same.csv")),
+        )
+        .unwrap();
         assert!(fs::read_to_string(out2.join("svd-trajectory-summary.md"))
             .unwrap()
             .contains("REPLAY GATE: PASS"));
-        let err = write_svd_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("diff.csv")))
-            .unwrap_err();
+        let err = write_svd_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("diff.csv")),
+        )
+        .unwrap_err();
         assert!(err.contains("REPLAY GATE: FAIL"), "{err}");
 
         // loud failures: missing checkpoint, bad layer, bad probe bin

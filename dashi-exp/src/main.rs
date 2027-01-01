@@ -26,7 +26,13 @@ fn main() {
             let mut stem = PathBuf::from("results/grok-pilot");
             let mut resume: Option<PathBuf> = None;
             let mut parent_manifest: Option<PathBuf> = None;
-            parse_flags(&args[2..], &mut cfg, &mut stem, &mut resume, &mut parent_manifest);
+            parse_flags(
+                &args[2..],
+                &mut cfg,
+                &mut stem,
+                &mut resume,
+                &mut parent_manifest,
+            );
             match resume {
                 None => run_pilot(&cfg, &stem),
                 Some(rp) => {
@@ -224,10 +230,13 @@ fn det_gate(flags: &[String]) {
     let t0 = Instant::now();
     let a = grokking::run(&cfg, &mut None);
     let b = grokking::run(&cfg, &mut None);
-    println!("det-gate: 2 x {} steps in {:.1}s", cfg.steps, t0.elapsed().as_secs_f32());
+    println!(
+        "det-gate: 2 x {} steps in {:.1}s",
+        cfg.steps,
+        t0.elapsed().as_secs_f32()
+    );
 
-    let mut ok = a.step_losses.len() == b.step_losses.len()
-        && a.step_losses.len() == cfg.steps;
+    let mut ok = a.step_losses.len() == b.step_losses.len() && a.step_losses.len() == cfg.steps;
     for (i, (x, y)) in a.step_losses.iter().zip(&b.step_losses).enumerate() {
         if x.to_bits() != y.to_bits() {
             println!("det-gate: step loss {i} diverged: {x} vs {y}");
@@ -245,7 +254,10 @@ fn det_gate(flags: &[String]) {
             && x.val_loss.to_bits() == y.val_loss.to_bits()
             && x.val_acc.to_bits() == y.val_acc.to_bits();
         if !same {
-            println!("det-gate: eval record at step {} diverged: {x:?} vs {y:?}", x.step);
+            println!(
+                "det-gate: eval record at step {} diverged: {x:?} vs {y:?}",
+                x.step
+            );
             ok = false;
             break;
         }
@@ -257,7 +269,11 @@ fn det_gate(flags: &[String]) {
         ok = false;
     }
     if ok {
-        println!("det-gate: PASS ({} step losses + {} eval records bit-identical, CSV equal)", cfg.steps, a.records.len());
+        println!(
+            "det-gate: PASS ({} step losses + {} eval records bit-identical, CSV equal)",
+            cfg.steps,
+            a.records.len()
+        );
     } else {
         println!("det-gate: FAIL");
         std::process::exit(1);
@@ -346,7 +362,10 @@ fn export_cmd(flags: &[String]) {
         std::process::exit(2);
     });
     let out = out.unwrap_or_else(|| {
-        let stem = checkpoint.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let stem = checkpoint
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         PathBuf::from(format!("results/grok-tern-{stem}.gguf"))
     });
     let model = match dashi_exp::gguf_export::load_model_from_checkpoint(&checkpoint) {
@@ -479,10 +498,10 @@ fn wnorm_cmd(flags: &[String]) {
         i += 1;
     }
     let mut cfg = dashi_exp::grokking::GrokConfig::default();
-    cfg.model = dashi_exp::grokking::ModelKind::parse(&model)
-        .unwrap_or_else(|e| panic!("--model: {e}"));
-    let steps = dashi_exp::wnorm::parse_steps(&steps_spec)
-        .unwrap_or_else(|e| panic!("--steps: {e}"));
+    cfg.model =
+        dashi_exp::grokking::ModelKind::parse(&model).unwrap_or_else(|e| panic!("--model: {e}"));
+    let steps =
+        dashi_exp::wnorm::parse_steps(&steps_spec).unwrap_or_else(|e| panic!("--steps: {e}"));
     let plan = dashi_exp::wnorm::WnormPlan {
         config: cfg.tiny_config(),
         ckpt_dir,
@@ -535,7 +554,10 @@ fn curv_cmd(flags: &[String]) {
                 let spec = val();
                 centers = spec
                     .split(':')
-                    .map(|p| p.parse().unwrap_or_else(|_| panic!("bad --center {spec:?}")))
+                    .map(|p| {
+                        p.parse()
+                            .unwrap_or_else(|_| panic!("bad --center {spec:?}"))
+                    })
                     .collect();
             }
             "--half" => half = val().parse().unwrap_or_else(|_| panic!("bad --half")),
@@ -553,20 +575,30 @@ fn curv_cmd(flags: &[String]) {
         std::process::exit(2);
     }
     if centers.len() != csvs.len() {
-        eprintln!("curv: one --center per --csv (got {} csvs, {} centers)", csvs.len(), centers.len());
+        eprintln!(
+            "curv: one --center per --csv (got {} csvs, {} centers)",
+            csvs.len(),
+            centers.len()
+        );
         std::process::exit(2);
     }
     let parse = |p: &Path| -> Vec<dashi_exp::curv::EvalRow> {
-        let text = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
+        let text =
+            std::fs::read_to_string(p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
         dashi_exp::curv::parse_csv(&text).unwrap_or_else(|e| panic!("parse {}: {e}", p.display()))
     };
     let mut tables = Vec::new();
     let mut summaries = String::new();
     for (path, &center) in csvs.iter().zip(&centers) {
         let rows = parse(path);
-        let (table, summary) =
-            dashi_exp::curv::curvature(&rows, center, half).unwrap_or_else(|e| panic!("curv {}: {e}", path.display()));
-        summaries.push_str(&format!("## {} (center {})\n\n{}\n", path.display(), center, summary));
+        let (table, summary) = dashi_exp::curv::curvature(&rows, center, half)
+            .unwrap_or_else(|e| panic!("curv {}: {e}", path.display()));
+        summaries.push_str(&format!(
+            "## {} (center {})\n\n{}\n",
+            path.display(),
+            center,
+            summary
+        ));
         tables.push(table);
     }
     let mut out = String::from(dashi_exp::curv::CURV_HEADER);
@@ -622,12 +654,7 @@ fn fourier_cmd(flags: &[String]) {
     let plan = dashi_exp::fourier::FourierPlan::grok_long(&ckpt_dir);
     println!("fourier: config: {}", plan.cfg.one_line());
     println!("fourier: checkpoint stream: {}", ckpt_dir.display());
-    match dashi_exp::fourier::write_outputs(
-        &plan,
-        &out_dir,
-        Some(&recorded),
-        replay.as_deref(),
-    ) {
+    match dashi_exp::fourier::write_outputs(&plan, &out_dir, Some(&recorded), replay.as_deref()) {
         Ok(()) => {
             for name in [
                 "fourier-modes.csv",
@@ -660,7 +687,11 @@ fn ablate_cmd(flags: &[String]) {
         replay.as_deref(),
     ) {
         Ok(()) => {
-            for name in ["bin40-ablation.csv", "bin40-ablation-offsets.csv", "bin40-ablation-summary.md"] {
+            for name in [
+                "bin40-ablation.csv",
+                "bin40-ablation-offsets.csv",
+                "bin40-ablation-summary.md",
+            ] {
                 println!("ablate: wrote {}", out_dir.join(name).display());
             }
         }
@@ -708,7 +739,11 @@ fn svd_cmd(flags: &[String]) {
     println!("svd: checkpoint stream: {}", ckpt_dir.display());
     match dashi_exp::svd::write_svd_outputs(&plan, &out_dir, Some(&recorded), replay.as_deref()) {
         Ok(()) => {
-            for name in ["svd-trajectory.csv", "svd-trajectory-dirfourier.csv", "svd-trajectory-summary.md"] {
+            for name in [
+                "svd-trajectory.csv",
+                "svd-trajectory-dirfourier.csv",
+                "svd-trajectory-summary.md",
+            ] {
                 println!("svd: wrote {}", out_dir.join(name).display());
             }
         }
@@ -723,10 +758,7 @@ fn svd_cmd(flags: &[String]) {
 /// subcommands: `--ckpt-dir`, `--out-dir`, `--recorded-csv`,
 /// `--replay-csv` (`--allow-host-mismatch` is inspect-only — these
 /// subcommands run the plain replay gate).
-fn parse_stream_flags(
-    flags: &[String],
-    cmd: &str,
-) -> (PathBuf, PathBuf, PathBuf, Option<PathBuf>) {
+fn parse_stream_flags(flags: &[String], cmd: &str) -> (PathBuf, PathBuf, PathBuf, Option<PathBuf>) {
     let mut ckpt_dir = PathBuf::from("results/checkpoints-grok-long");
     let mut out_dir = PathBuf::from("results");
     let mut recorded = PathBuf::from("results/grok-long.csv");
@@ -766,7 +798,10 @@ fn run_pilot(cfg: &GrokConfig, stem: &Path) {
     let result = grokking::run(cfg, &mut out);
     let elapsed = t0.elapsed();
     if let Some(o) = out.as_mut() {
-        o.log_line(&format!("[done] wall {}", grokking::format_duration(elapsed)));
+        o.log_line(&format!(
+            "[done] wall {}",
+            grokking::format_duration(elapsed)
+        ));
         o.finish().expect("finish");
     }
     print_verdict(cfg, stem, &result, elapsed);
@@ -786,7 +821,12 @@ fn run_segment(cfg: &GrokConfig, stem: &Path, resume_path: &Path, parent_manifes
         eprintln!("segment: {e}");
         std::process::exit(2);
     });
-    println!("=== {} from step {} of run {:?} ===", prov.kind(), prov.step, prov.run);
+    println!(
+        "=== {} from step {} of run {:?} ===",
+        prov.kind(),
+        prov.step,
+        prov.run
+    );
     println!("parent fingerprint: {:#018x}", prov.fingerprint);
     println!("parent config: {}", prov.config_line);
     if prov.delta.is_empty() {
@@ -814,13 +854,21 @@ fn run_segment(cfg: &GrokConfig, stem: &Path, resume_path: &Path, parent_manifes
     let result = grokking::run_resumed(cfg, start, &mut out);
     let elapsed = t0.elapsed();
     if let Some(o) = out.as_mut() {
-        o.log_line(&format!("[done] wall {}", grokking::format_duration(elapsed)));
+        o.log_line(&format!(
+            "[done] wall {}",
+            grokking::format_duration(elapsed)
+        ));
         o.finish().expect("finish");
     }
     print_verdict(cfg, stem, &result, elapsed);
 }
 
-fn print_verdict(cfg: &GrokConfig, stem: &Path, result: &grokking::RunResult, elapsed: std::time::Duration) {
+fn print_verdict(
+    cfg: &GrokConfig,
+    stem: &Path,
+    result: &grokking::RunResult,
+    elapsed: std::time::Duration,
+) {
     let v = &result.verdict;
     println!("=== grokking pilot: {} ===", stem.display());
     println!("config: {}", cfg.one_line());

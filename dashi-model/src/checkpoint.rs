@@ -222,7 +222,9 @@ impl<'a> Cursor<'a> {
 
     fn u64le(&mut self) -> Result<u64, &'static str> {
         let s = self.take(8)?;
-        Ok(u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
+        Ok(u64::from_le_bytes([
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+        ]))
     }
 
     /// A `usize` serialized as u64 — rejected if it does not round-trip.
@@ -260,7 +262,12 @@ fn decode_record(c: &mut Cursor) -> Result<StepRecord, &'static str> {
     let loss = f32::from_bits(c.u32le()?);
     let n_pos = c.usize64()?;
     let per_position = c.f32_bits_vec(n_pos)?;
-    Ok(StepRecord { step, batch_index, loss, per_position })
+    Ok(StepRecord {
+        step,
+        batch_index,
+        loss,
+        per_position,
+    })
 }
 
 fn encode_config(b: &mut Vec<u8>, config: &TinyConfig) {
@@ -345,9 +352,15 @@ impl Checkpoint {
         }
         let version = c.u32le().map_err(bad)?;
         match version {
-            VERSION_V1 => Self::decode_v1(&mut c).map_err(bad).map(LoadedCheckpoint::V1),
-            VERSION_V2 => Self::decode_v2(&mut c, ConfigDecoder::Legacy).map_err(bad).map(LoadedCheckpoint::V2),
-            VERSION_V3 => Self::decode_v2(&mut c, ConfigDecoder::V3).map_err(bad).map(LoadedCheckpoint::V2),
+            VERSION_V1 => Self::decode_v1(&mut c)
+                .map_err(bad)
+                .map(LoadedCheckpoint::V1),
+            VERSION_V2 => Self::decode_v2(&mut c, ConfigDecoder::Legacy)
+                .map_err(bad)
+                .map(LoadedCheckpoint::V2),
+            VERSION_V3 => Self::decode_v2(&mut c, ConfigDecoder::V3)
+                .map_err(bad)
+                .map(LoadedCheckpoint::V2),
             _ => Err(bad("unsupported version")),
         }
     }
@@ -365,7 +378,12 @@ impl Checkpoint {
         if c.pos != c.buf.len() {
             return Err("trailing bytes");
         }
-        Ok(V1Checkpoint { step, config, params, chronology: LossChronology { per_step } })
+        Ok(V1Checkpoint {
+            step,
+            config,
+            params,
+            chronology: LossChronology { per_step },
+        })
     }
 
     fn decode_v2(c: &mut Cursor, cfg: ConfigDecoder) -> Result<Checkpoint, &'static str> {
@@ -395,7 +413,13 @@ impl Checkpoint {
         if c.pos != c.buf.len() {
             return Err("trailing bytes");
         }
-        Ok(Checkpoint { step, config, params, chron: ChronRef { first_step, count }, opt })
+        Ok(Checkpoint {
+            step,
+            config,
+            params,
+            chron: ChronRef { first_step, count },
+            opt,
+        })
     }
 
     /// Serialize to `path`, creating parent directories as needed (the
@@ -474,10 +498,15 @@ impl ChronologyLog {
         }
         if let Ok(meta) = std::fs::metadata(path) {
             if meta.len() > 0 {
-                return Err(bad("log already exists and is non-empty — resume instead of restarting"));
+                return Err(bad(
+                    "log already exists and is non-empty — resume instead of restarting",
+                ));
             }
         }
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
         let mut hdr = Vec::with_capacity(8);
         hdr.extend_from_slice(&LOG_MAGIC);
         hdr.extend_from_slice(&LOG_VERSION.to_le_bytes());
@@ -492,7 +521,10 @@ impl ChronologyLog {
     pub fn open_append(path: &Path) -> Result<Self, ChronologyError> {
         let bad = |why| ChronologyError::Corrupt(why);
         let mut head = [0u8; 8];
-        let mut file = std::fs::OpenOptions::new().append(true).read(true).open(path)?;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .read(true)
+            .open(path)?;
         use std::io::Read;
         file.read_exact(&mut head).map_err(ChronologyError::Io)?;
         if head[..4] != LOG_MAGIC {
@@ -615,7 +647,11 @@ impl CheckpointSchedule {
     /// configuration bug, and "every 0 steps" has no meaning).
     pub fn every(n_steps: u64) -> Self {
         assert!(n_steps >= 1, "checkpoint interval must be >= 1");
-        CheckpointSchedule { every: n_steps, resume_every: None, run_root: PathBuf::from(".") }
+        CheckpointSchedule {
+            every: n_steps,
+            resume_every: None,
+            run_root: PathBuf::from("."),
+        }
     }
 
     /// Additionally write resume-grade checkpoints (with AdamW moments)
@@ -657,12 +693,14 @@ impl CheckpointSchedule {
 
     /// `run-<seed>/step-<n>.dshk` under the run root.
     pub fn checkpoint_path(&self, seed: u64, completed_steps: u64) -> PathBuf {
-        self.run_dir(seed).join(format!("step-{completed_steps}.dshk"))
+        self.run_dir(seed)
+            .join(format!("step-{completed_steps}.dshk"))
     }
 
     /// `run-<seed>/resume-<n>.dshk` under the run root.
     pub fn resume_path(&self, seed: u64, completed_steps: u64) -> PathBuf {
-        self.run_dir(seed).join(format!("resume-{completed_steps}.dshk"))
+        self.run_dir(seed)
+            .join(format!("resume-{completed_steps}.dshk"))
     }
 
     /// `run-<seed>/chronology.dshl` — the run's sidecar log.
@@ -695,7 +733,10 @@ mod tests {
     }
 
     fn tern_config() -> TinyConfig {
-        TinyConfig { ternary: true, ..tiny_config() }
+        TinyConfig {
+            ternary: true,
+            ..tiny_config()
+        }
     }
 
     fn demo_records() -> Vec<StepRecord> {
@@ -704,7 +745,12 @@ mod tests {
             .map(|s| {
                 let per_position: Vec<f32> = (0..5).map(|_| rng.uniform(0.0, 4.0)).collect();
                 let loss = per_position.iter().sum::<f32>() / per_position.len() as f32;
-                StepRecord { step: s, batch_index: s * 7 + 1, loss, per_position }
+                StepRecord {
+                    step: s,
+                    batch_index: s * 7 + 1,
+                    loss,
+                    per_position,
+                }
             })
             .collect()
     }
@@ -717,7 +763,12 @@ mod tests {
     /// files decode unchanged (the fixture writer the compat gate consumes).
     /// The v1 config is the 7-field legacy layout — the ternary flag does
     /// not exist in v1/v2 bytes (they decode to the f32 path).
-    fn encode_v1(step: u64, config: &TinyConfig, params: &[f32], chronology: &LossChronology) -> Vec<u8> {
+    fn encode_v1(
+        step: u64,
+        config: &TinyConfig,
+        params: &[f32],
+        chronology: &LossChronology,
+    ) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"DSHK");
         b.extend_from_slice(&1u32.to_le_bytes());
@@ -748,7 +799,10 @@ mod tests {
         } else {
             std::env::temp_dir()
         };
-        let dir = base.join(format!("dashi-checkpoint-test-{tag}-{}", std::process::id()));
+        let dir = base.join(format!(
+            "dashi-checkpoint-test-{tag}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -765,7 +819,10 @@ mod tests {
             step: 10,
             config: tiny_config(),
             params: params.clone(),
-            chron: ChronRef { first_step: 0, count: 10 },
+            chron: ChronRef {
+                first_step: 0,
+                count: 10,
+            },
             opt: None,
         };
         let loaded = match Checkpoint::from_bytes(&model_only.to_bytes()).unwrap() {
@@ -773,7 +830,13 @@ mod tests {
             other => panic!("expected v2, got {other:?}"),
         };
         assert_eq!(loaded.step, 10);
-        assert_eq!(loaded.chron, ChronRef { first_step: 0, count: 10 });
+        assert_eq!(
+            loaded.chron,
+            ChronRef {
+                first_step: 0,
+                count: 10
+            }
+        );
         assert!(loaded.opt.is_none());
         for (a, b) in loaded.params.iter().zip(&params) {
             assert_eq!(a.to_bits(), b.to_bits());
@@ -784,8 +847,15 @@ mod tests {
             step: 10,
             config: tiny_config(),
             params: params.clone(),
-            chron: ChronRef { first_step: 0, count: 10 },
-            opt: Some(AdamWState { step_count: 10, m: m.clone(), v: v.clone() }),
+            chron: ChronRef {
+                first_step: 0,
+                count: 10,
+            },
+            opt: Some(AdamWState {
+                step_count: 10,
+                m: m.clone(),
+                v: v.clone(),
+            }),
         };
         let loaded = match Checkpoint::from_bytes(&resume_grade.to_bytes()).unwrap() {
             LoadedCheckpoint::V2(ck) => ck,
@@ -802,13 +872,18 @@ mod tests {
         }
         // the model-only and resume-grade files share their prefix: only the
         // has_opt tail differs, and by exactly the moments' bytes
-        assert_eq!(model_only.to_bytes().len() + 8 + params.len() * 8, resume_grade.to_bytes().len());
+        assert_eq!(
+            model_only.to_bytes().len() + 8 + params.len() * 8,
+            resume_grade.to_bytes().len()
+        );
     }
 
     #[test]
     fn v1_fixture_decodes_unchanged() {
         let params = demo_params();
-        let chronology = LossChronology { per_step: demo_records() };
+        let chronology = LossChronology {
+            per_step: demo_records(),
+        };
         let v1_bytes = encode_v1(3, &tiny_config(), &params, &chronology);
 
         let loaded = match Checkpoint::from_bytes(&v1_bytes).unwrap() {
@@ -856,7 +931,10 @@ mod tests {
             step: 4,
             config: tern_config(),
             params,
-            chron: ChronRef { first_step: 0, count: 4 },
+            chron: ChronRef {
+                first_step: 0,
+                count: 4,
+            },
             opt: None,
         };
         let loaded = match Checkpoint::from_bytes(&ck.to_bytes()).unwrap() {
@@ -870,7 +948,10 @@ mod tests {
             step: 4,
             config: tiny_config(),
             params: demo_params(),
-            chron: ChronRef { first_step: 0, count: 4 },
+            chron: ChronRef {
+                first_step: 0,
+                count: 4,
+            },
             opt: None,
         };
         let loaded = match Checkpoint::from_bytes(&ck.to_bytes()).unwrap() {
@@ -928,7 +1009,10 @@ mod tests {
             step: 3,
             config: tiny_config(),
             params: demo_params(),
-            chron: ChronRef { first_step: 0, count: 3 },
+            chron: ChronRef {
+                first_step: 0,
+                count: 3,
+            },
             opt: None,
         };
         ckpt.save(&path).unwrap();
@@ -994,12 +1078,21 @@ mod tests {
             step: 5,
             config: tiny_config(),
             params: params.clone(),
-            chron: ChronRef { first_step: 0, count: 5 },
-            opt: Some(AdamWState { step_count: 4, m: vec![0.0; params.len()], v: vec![0.0; params.len()] }),
+            chron: ChronRef {
+                first_step: 0,
+                count: 5,
+            },
+            opt: Some(AdamWState {
+                step_count: 4,
+                m: vec![0.0; params.len()],
+                v: vec![0.0; params.len()],
+            }),
         };
         assert!(matches!(
             Checkpoint::from_bytes(&lying.to_bytes()),
-            Err(CheckpointError::Corrupt("optimizer step_count disagrees with checkpoint step"))
+            Err(CheckpointError::Corrupt(
+                "optimizer step_count disagrees with checkpoint step"
+            ))
         ));
 
         // missing file
@@ -1018,8 +1111,15 @@ mod tests {
             step: 7,
             config: tiny_config(),
             params: params.clone(),
-            chron: ChronRef { first_step: 0, count: 7 },
-            opt: Some(AdamWState { step_count: 7, m: vec![0.25; params.len()], v: vec![0.5; params.len()] }),
+            chron: ChronRef {
+                first_step: 0,
+                count: 7,
+            },
+            opt: Some(AdamWState {
+                step_count: 7,
+                m: vec![0.25; params.len()],
+                v: vec![0.5; params.len()],
+            }),
         };
         let path = dir.join("resume-7.dshk");
         ck.save(&path).unwrap();
@@ -1035,7 +1135,10 @@ mod tests {
             step: 7,
             config: tiny_config(),
             params: params.clone(),
-            chron: ChronRef { first_step: 0, count: 7 },
+            chron: ChronRef {
+                first_step: 0,
+                count: 7,
+            },
             opt: None,
         };
         let mo_path = dir.join("step-7.dshk");
@@ -1067,7 +1170,11 @@ mod tests {
         short_resume.params.pop();
         // keep moment lengths consistent with the (short) param count
         let n = short_resume.params.len();
-        short_resume.opt = Some(AdamWState { step_count: 7, m: vec![0.0; n], v: vec![0.0; n] });
+        short_resume.opt = Some(AdamWState {
+            step_count: 7,
+            m: vec![0.0; n],
+            v: vec![0.0; n],
+        });
         short_resume.save(&dir.join("short-resume.dshk")).unwrap();
         assert!(matches!(
             Checkpoint::load_resume(&dir.join("short-resume.dshk")),
@@ -1093,7 +1200,9 @@ mod tests {
             PathBuf::from(format!("/nonexistent-root/run-{}/step-20.dshk", 0xD5_5EED))
         );
 
-        let resched = CheckpointSchedule::every(10).with_resume_every(5).with_run_root("/r");
+        let resched = CheckpointSchedule::every(10)
+            .with_resume_every(5)
+            .with_run_root("/r");
         assert_eq!(resched.resume_interval(), Some(5));
         assert!(resched.should_save_resume(10));
         assert!(!resched.should_save_resume(12));
@@ -1162,7 +1271,10 @@ mod tests {
         for r in &demo_records() {
             encode_record(&mut full_bytes, r);
         }
-        assert_eq!(std::fs::read(dir.join("chronology-2.dshl")).unwrap(), full_bytes);
+        assert_eq!(
+            std::fs::read(dir.join("chronology-2.dshl")).unwrap(),
+            full_bytes
+        );
         // the truncated log is exactly the first two records
         let mut two_record_bytes = Vec::new();
         two_record_bytes.extend_from_slice(b"DSHL");
@@ -1176,11 +1288,17 @@ mod tests {
         let mut bad = full_bytes.clone();
         bad[0] = b'X';
         std::fs::write(dir.join("bad-magic.dshl"), &bad).unwrap();
-        assert!(matches!(log_record_count(dir.join("bad-magic.dshl").as_path()), Err(ChronologyError::Corrupt("bad magic"))));
+        assert!(matches!(
+            log_record_count(dir.join("bad-magic.dshl").as_path()),
+            Err(ChronologyError::Corrupt("bad magic"))
+        ));
 
         let torn = &full_bytes[..full_bytes.len() - 3];
         std::fs::write(dir.join("torn.dshl"), torn).unwrap();
-        assert!(matches!(log_record_count(dir.join("torn.dshl").as_path()), Err(ChronologyError::Corrupt("truncated"))));
+        assert!(matches!(
+            log_record_count(dir.join("torn.dshl").as_path()),
+            Err(ChronologyError::Corrupt("truncated"))
+        ));
 
         // a non-contiguous record sequence (step fields out of order)
         let mut skip = Vec::new();
@@ -1194,7 +1312,9 @@ mod tests {
         std::fs::write(dir.join("skip.dshl"), &skip).unwrap();
         assert!(matches!(
             log_record_count(dir.join("skip.dshl").as_path()),
-            Err(ChronologyError::Corrupt("record steps not contiguous from 0"))
+            Err(ChronologyError::Corrupt(
+                "record steps not contiguous from 0"
+            ))
         ));
         let _ = std::fs::remove_dir_all(&dir);
     }

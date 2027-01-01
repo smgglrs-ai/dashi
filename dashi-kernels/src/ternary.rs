@@ -36,7 +36,13 @@
 /// an empty latent.
 pub fn ternarize(latent: &[f32], scale: &mut f32, codes: &mut [i8]) {
     assert!(!latent.is_empty(), "ternarize of an empty latent weight");
-    assert_eq!(latent.len(), codes.len(), "latent {} != codes {}", latent.len(), codes.len());
+    assert_eq!(
+        latent.len(),
+        codes.len(),
+        "latent {} != codes {}",
+        latent.len(),
+        codes.len()
+    );
     let mut abs_sum = 0.0f32;
     for &w in latent {
         abs_sum += w.abs();
@@ -46,7 +52,13 @@ pub fn ternarize(latent: &[f32], scale: &mut f32, codes: &mut [i8]) {
     *scale = if mean < 1e-5 { 1e-5 } else { mean };
     for i in 0..latent.len() {
         let c = (latent[i] / *scale).round();
-        let c = if c > 1.0 { 1.0 } else if c < -1.0 { -1.0 } else { c };
+        let c = if c > 1.0 {
+            1.0
+        } else if c < -1.0 {
+            -1.0
+        } else {
+            c
+        };
         codes[i] = c as i8;
     }
 }
@@ -69,7 +81,14 @@ pub fn ternarize(latent: &[f32], scale: &mut f32, codes: &mut [i8]) {
 pub fn ternary_accumulate(k: usize, x: &[f32], codes: &[i8], scale: f32, out: &mut [f32]) {
     let n = out.len();
     assert_eq!(x.len(), k, "x: {} elements, expected k={}", x.len(), k);
-    assert_eq!(codes.len(), n * k, "codes: {} elements, expected {}x{}", codes.len(), n, k);
+    assert_eq!(
+        codes.len(),
+        n * k,
+        "codes: {} elements, expected {}x{}",
+        codes.len(),
+        n,
+        k
+    );
     for i in 0..n {
         let mut acc = 0.0f32;
         let row = &codes[i * k..(i + 1) * k];
@@ -98,9 +117,28 @@ pub fn ternary_accumulate_transpose(
     scale: f32,
     d_x: &mut [f32],
 ) {
-    assert_eq!(d_y.len(), n, "d_y: {} elements, expected n={}", d_y.len(), n);
-    assert_eq!(codes.len(), n * k, "codes: {} elements, expected {}x{}", codes.len(), n, k);
-    assert_eq!(d_x.len(), k, "d_x: {} elements, expected k={}", d_x.len(), k);
+    assert_eq!(
+        d_y.len(),
+        n,
+        "d_y: {} elements, expected n={}",
+        d_y.len(),
+        n
+    );
+    assert_eq!(
+        codes.len(),
+        n * k,
+        "codes: {} elements, expected {}x{}",
+        codes.len(),
+        n,
+        k
+    );
+    assert_eq!(
+        d_x.len(),
+        k,
+        "d_x: {} elements, expected k={}",
+        d_x.len(),
+        k
+    );
     for j in 0..k {
         d_x[j] = 0.0;
     }
@@ -122,9 +160,22 @@ pub fn ternary_accumulate_transpose(
 /// the caller accumulates over timesteps/positions in their fixed order.
 /// `d_latent` is row-major `[m, k]`. Panics on shape mismatch.
 pub fn ternary_weight_grad(m: usize, k: usize, d_y: &[f32], x: &[f32], d_latent: &mut [f32]) {
-    assert_eq!(d_y.len(), m, "d_y: {} elements, expected m={}", d_y.len(), m);
+    assert_eq!(
+        d_y.len(),
+        m,
+        "d_y: {} elements, expected m={}",
+        d_y.len(),
+        m
+    );
     assert_eq!(x.len(), k, "x: {} elements, expected k={}", x.len(), k);
-    assert_eq!(d_latent.len(), m * k, "d_latent: {} elements, expected {}x{}", d_latent.len(), m, k);
+    assert_eq!(
+        d_latent.len(),
+        m * k,
+        "d_latent: {} elements, expected {}x{}",
+        d_latent.len(),
+        m,
+        k
+    );
     for i in 0..m {
         for j in 0..k {
             d_latent[i * k + j] = d_y[i] * x[j];
@@ -161,7 +212,11 @@ mod tests {
             // the quantizer's grid
             for i in 0..latent.len() {
                 let eff = codes[i] as f32 * scale;
-                assert!((eff - latent[i]).abs() <= 1.5 * scale + 1e-6, "element {i}: {eff} vs {}", latent[i]);
+                assert!(
+                    (eff - latent[i]).abs() <= 1.5 * scale + 1e-6,
+                    "element {i}: {eff} vs {}",
+                    latent[i]
+                );
             }
         }
         let zero = [0.0f32; 8];
@@ -185,7 +240,9 @@ mod tests {
     fn accumulate_matches_dequantized_linear_up_to_factored_scale() {
         let mut rng = dashi_data::SplitMix64::new(0x5CA1E);
         for (n, k) in [(1usize, 1usize), (3, 5), (8, 4)] {
-            let latent: Vec<f32> = (0..n * k).map(|_| rng.uniform(-0.5, 100.0) as f32).collect();
+            let latent: Vec<f32> = (0..n * k)
+                .map(|_| rng.uniform(-0.5, 100.0) as f32)
+                .collect();
             let x: Vec<f32> = (0..k).map(|_| rng.uniform(-2.0, 100.0) as f32).collect();
             let mut scale = 0.0f32;
             let mut codes = vec![0i8; n * k];
@@ -226,7 +283,9 @@ mod tests {
         // transpose kernel reproduces it BIT-EXACTLY (same reduction form).
         let mut rng = dashi_data::SplitMix64::new(0xAD1);
         let (n, k) = (5usize, 3usize);
-        let latent: Vec<f32> = (0..n * k).map(|_| rng.uniform(-1.0, 100.0) as f32).collect();
+        let latent: Vec<f32> = (0..n * k)
+            .map(|_| rng.uniform(-1.0, 100.0) as f32)
+            .collect();
         let x: Vec<f32> = (0..k).map(|_| rng.uniform(-2.0, 100.0) as f32).collect();
         let r: Vec<f32> = (0..n).map(|_| rng.uniform(-1.0, 100.0) as f32).collect();
         let mut scale = 0.0f32;
@@ -266,7 +325,8 @@ mod tests {
         let x = vec![1.0f32; 3];
         let codes = vec![1i8; 4];
         let mut out = vec![0.0f32; 2];
-        let result = std::panic::catch_unwind(move || ternary_accumulate(3, &x, &codes, 1.0, &mut out));
+        let result =
+            std::panic::catch_unwind(move || ternary_accumulate(3, &x, &codes, 1.0, &mut out));
         assert!(result.is_err());
     }
 }

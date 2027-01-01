@@ -97,7 +97,12 @@ impl LrSchedule {
     pub fn lr(&self, t: u64) -> f32 {
         match self {
             LrSchedule::Constant(lr) => *lr,
-            LrSchedule::Cosine { lr0, lr_min, warmup_steps, total_steps } => {
+            LrSchedule::Cosine {
+                lr0,
+                lr_min,
+                warmup_steps,
+                total_steps,
+            } => {
                 if t >= *total_steps {
                     return *lr_min;
                 }
@@ -109,7 +114,11 @@ impl LrSchedule {
                 let cos_half = (core::f32::consts::PI * progress).cos();
                 lr_min + 0.5 * (lr0 - lr_min) * (1.0 + cos_half)
             }
-            LrSchedule::Halving { lr0, lr_min, halve_every } => {
+            LrSchedule::Halving {
+                lr0,
+                lr_min,
+                halve_every,
+            } => {
                 if *halve_every == 0 || t < *halve_every {
                     return *lr0;
                 }
@@ -156,14 +165,23 @@ mod tests {
         };
         // t = 1..9 are the warmup ramp: lr = t/10 * lr0
         for t in 1..10u64 {
-            assert!((s.lr(t) - (t as f32 / 10.0)).abs() < 1e-7, "t={t} lr={}", s.lr(t));
+            assert!(
+                (s.lr(t) - (t as f32 / 10.0)).abs() < 1e-7,
+                "t={t} lr={}",
+                s.lr(t)
+            );
         }
         // t = warmup_steps is the FIRST full-lr0 step (cosine progress 0);
         // lr_min == 0.0 makes the boundary arithmetic exact here
         assert_eq!(s.lr(10).to_bits(), 1.0f32.to_bits());
         // no warmup: decay starts at the very first step (t=1 has progress
         // 1/total) — there is no full-lr0 step when warmup_steps == 0
-        let s0 = LrSchedule::Cosine { lr0: 1.0, lr_min: 0.0, warmup_steps: 0, total_steps: 100 };
+        let s0 = LrSchedule::Cosine {
+            lr0: 1.0,
+            lr_min: 0.0,
+            warmup_steps: 0,
+            total_steps: 100,
+        };
         let expected = 0.5f32 * (1.0f32 + (core::f32::consts::PI / 100.0f32).cos());
         assert!((s0.lr(1) - expected).abs() < 1e-7, "lr(1)={}", s0.lr(1));
         assert!(s0.lr(1) < 1.0);
@@ -196,7 +214,12 @@ mod tests {
     #[test]
     fn cosine_with_warmup_equals_total_steps_decays_from_the_boundary() {
         // warmup == total: every t < warmup is the ramp, t >= total clamps
-        let s = LrSchedule::Cosine { lr0: 2.0, lr_min: 0.5, warmup_steps: 4, total_steps: 4 };
+        let s = LrSchedule::Cosine {
+            lr0: 2.0,
+            lr_min: 0.5,
+            warmup_steps: 4,
+            total_steps: 4,
+        };
         assert!((s.lr(1) - 0.5).abs() < 1e-6);
         assert_eq!(s.lr(4).to_bits(), 0.5f32.to_bits());
         assert!(s.lr(1) > 0.0 && s.lr(3) < 2.0);
@@ -204,7 +227,11 @@ mod tests {
 
     #[test]
     fn halving_steps_at_the_configured_boundary() {
-        let s = LrSchedule::Halving { lr0: 1.0, lr_min: 0.0, halve_every: 10 };
+        let s = LrSchedule::Halving {
+            lr0: 1.0,
+            lr_min: 0.0,
+            halve_every: 10,
+        };
         for t in 1..10u64 {
             assert_eq!(s.lr(t).to_bits(), 1.0f32.to_bits(), "t={t}");
         }
@@ -217,7 +244,11 @@ mod tests {
 
     #[test]
     fn halving_floor_prevents_the_denormal_drift() {
-        let s = LrSchedule::Halving { lr0: 1.0, lr_min: 1e-8, halve_every: 1 };
+        let s = LrSchedule::Halving {
+            lr0: 1.0,
+            lr_min: 1e-8,
+            halve_every: 1,
+        };
         // deep past the subnormal range: floored at lr_min exactly
         assert_eq!(s.lr(400).to_bits(), 1e-8f32.to_bits());
         assert_eq!(s.lr(u64::MAX).to_bits(), 1e-8f32.to_bits());
@@ -229,7 +260,11 @@ mod tests {
         assert_eq!(s.lr(t).to_bits(), 1e-8f32.to_bits());
         // and with zero lr_min the deep tail is exactly 0.0 (hard zero at
         // k >= 127), never a drifting subnormal
-        let z = LrSchedule::Halving { lr0: 1.0, lr_min: 0.0, halve_every: 1 };
+        let z = LrSchedule::Halving {
+            lr0: 1.0,
+            lr_min: 0.0,
+            halve_every: 1,
+        };
         assert_eq!(z.lr(127).to_bits(), 0.0f32.to_bits());
         assert_eq!(z.lr(10_000).to_bits(), 0.0f32.to_bits());
     }
@@ -253,8 +288,17 @@ mod tests {
     fn lr_is_pure_in_the_step_count() {
         let scheds = [
             LrSchedule::Constant(1e-2),
-            LrSchedule::Cosine { lr0: 1e-2, lr_min: 1e-5, warmup_steps: 7, total_steps: 50 },
-            LrSchedule::Halving { lr0: 1e-2, lr_min: 1e-8, halve_every: 5 },
+            LrSchedule::Cosine {
+                lr0: 1e-2,
+                lr_min: 1e-5,
+                warmup_steps: 7,
+                total_steps: 50,
+            },
+            LrSchedule::Halving {
+                lr0: 1e-2,
+                lr_min: 1e-8,
+                halve_every: 5,
+            },
         ];
         for s in &scheds {
             for t in [0u64, 1, 2, 7, 8, 25, 49, 50, 51, 500] {
@@ -281,7 +325,12 @@ mod kani_proofs {
     fn cosine_lr_at_symbolic_step_is_finite() {
         let t: u64 = kani::any();
         kani::assume(t < 64);
-        let s = LrSchedule::Cosine { lr0: 1.0, lr_min: 1e-4, warmup_steps: 8, total_steps: 32 };
+        let s = LrSchedule::Cosine {
+            lr0: 1.0,
+            lr_min: 1e-4,
+            warmup_steps: 8,
+            total_steps: 32,
+        };
         let lr = s.lr(t);
         assert!(lr.is_finite());
     }
@@ -291,7 +340,11 @@ mod kani_proofs {
     fn halving_lr_at_symbolic_step_is_finite_and_floored() {
         let t: u64 = kani::any();
         kani::assume(t < 256);
-        let s = LrSchedule::Halving { lr0: 1.0, lr_min: 1e-8, halve_every: 3 };
+        let s = LrSchedule::Halving {
+            lr0: 1.0,
+            lr_min: 1e-8,
+            halve_every: 3,
+        };
         let lr = s.lr(t);
         assert!(lr.is_finite());
         assert!(lr >= 0.0);
@@ -308,8 +361,17 @@ mod kani_proofs {
     fn enum_dispatch_all_variants_no_panic() {
         let t: u64 = kani::any();
         let c = LrSchedule::Constant(0.5);
-        let cos = LrSchedule::Cosine { lr0: 1.0, lr_min: 0.0, warmup_steps: 4, total_steps: 16 };
-        let h = LrSchedule::Halving { lr0: 1.0, lr_min: 0.0, halve_every: 4 };
+        let cos = LrSchedule::Cosine {
+            lr0: 1.0,
+            lr_min: 0.0,
+            warmup_steps: 4,
+            total_steps: 16,
+        };
+        let h = LrSchedule::Halving {
+            lr0: 1.0,
+            lr_min: 0.0,
+            halve_every: 4,
+        };
         assert!(c.lr(t).is_finite());
         assert!(cos.lr(t).is_finite());
         assert!(h.lr(t).is_finite());

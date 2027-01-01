@@ -93,7 +93,13 @@ mod tests {
         let mut p_combined = vec![1.0f32, -1.0];
         let mut p_direct = p_combined.clone();
         let mut g = vec![0.5f32, -0.5];
-        dp_step(&mut p_combined, &mut g, &mut LocalCombine, &mut combined_opt).unwrap();
+        dp_step(
+            &mut p_combined,
+            &mut g,
+            &mut LocalCombine,
+            &mut combined_opt,
+        )
+        .unwrap();
         direct_opt.step(&mut p_direct, &g).unwrap();
         for (a, b) in p_combined.iter().zip(&p_direct) {
             assert_eq!(a.to_bits(), b.to_bits());
@@ -159,12 +165,19 @@ mod tests {
 
             // (a) gradients bit-equal to the order-faithful reference.
             for (r, (_, grads)) in results.iter().enumerate() {
-                assert_eq!(grads, &expected[r], "world {world} rank {r}: grads vs reference");
+                assert_eq!(
+                    grads, &expected[r],
+                    "world {world} rank {r}: grads vs reference"
+                );
             }
             // (b) parameters bit-identical across ranks.
             for (r, (params, _)) in results.iter().enumerate() {
                 for (a, b) in params.iter().zip(&results[0].0) {
-                    assert_eq!(a.to_bits(), b.to_bits(), "world {world} rank {r}: params diverged");
+                    assert_eq!(
+                        a.to_bits(),
+                        b.to_bits(),
+                        "world {world} rank {r}: params diverged"
+                    );
                 }
             }
             // (c) the optimizer consumed exactly the reference gradients.

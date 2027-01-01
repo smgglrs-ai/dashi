@@ -80,7 +80,9 @@ use dashi_kernels::linear::{linear_backward, linear_forward};
 use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
 use dashi_kernels::mlgru::{mlgru_backward, mlgru_forward};
 use dashi_kernels::rmsnorm::{rmsnorm_backward_f32, rmsnorm_forward_f32};
-use dashi_kernels::ternary::{ternary_accumulate, ternary_accumulate_transpose, ternary_weight_grad};
+use dashi_kernels::ternary::{
+    ternary_accumulate, ternary_accumulate_transpose, ternary_weight_grad,
+};
 
 use crate::param_store::{Init, ParamSpec, ParamStore};
 use crate::tiny::{add_into, mean_over_positions, QuantW};
@@ -202,28 +204,83 @@ impl TinyMLM {
         assert!(config.d_model >= 1, "d_model must be >= 1");
         assert!(config.n_layers >= 1, "n_layers must be >= 1");
         assert!(config.d_ff >= 1, "d_ff must be >= 1");
-        assert!(config.max_seq >= 2, "max_seq must allow a (input, target) pair");
+        assert!(
+            config.max_seq >= 2,
+            "max_seq must allow a (input, target) pair"
+        );
 
         let d = config.d_model;
         let f = config.d_ff;
-        let mut specs = vec![ParamSpec::new("tok_emb", vec![config.vocab, d], Init::Constant(0.02))];
+        let mut specs = vec![ParamSpec::new(
+            "tok_emb",
+            vec![config.vocab, d],
+            Init::Constant(0.02),
+        )];
         for l in 0..config.n_layers {
-            specs.push(ParamSpec::new(format!("l{l}.attn_norm"), vec![d], Init::FanIn(1)));
+            specs.push(ParamSpec::new(
+                format!("l{l}.attn_norm"),
+                vec![d],
+                Init::FanIn(1),
+            ));
             for g in ["f", "c", "g", "o"] {
-                specs.push(ParamSpec::new(format!("l{l}.mixer.w_{g}"), vec![d, d], Init::FanIn(d)));
-                specs.push(ParamSpec::new(format!("l{l}.mixer.gain_{g}"), vec![d], Init::FanIn(1)));
-                specs.push(ParamSpec::new(format!("l{l}.mixer.b_{g}"), vec![d], Init::Constant(0.0)));
+                specs.push(ParamSpec::new(
+                    format!("l{l}.mixer.w_{g}"),
+                    vec![d, d],
+                    Init::FanIn(d),
+                ));
+                specs.push(ParamSpec::new(
+                    format!("l{l}.mixer.gain_{g}"),
+                    vec![d],
+                    Init::FanIn(1),
+                ));
+                specs.push(ParamSpec::new(
+                    format!("l{l}.mixer.b_{g}"),
+                    vec![d],
+                    Init::Constant(0.0),
+                ));
             }
-            specs.push(ParamSpec::new(format!("l{l}.ffn_norm"), vec![d], Init::FanIn(1)));
-            specs.push(ParamSpec::new(format!("l{l}.ffn.w_gate"), vec![f, d], Init::FanIn(d)));
-            specs.push(ParamSpec::new(format!("l{l}.ffn.gain_gate"), vec![d], Init::FanIn(1)));
-            specs.push(ParamSpec::new(format!("l{l}.ffn.w_up"), vec![f, d], Init::FanIn(d)));
-            specs.push(ParamSpec::new(format!("l{l}.ffn.gain_up"), vec![d], Init::FanIn(1)));
-            specs.push(ParamSpec::new(format!("l{l}.ffn.w_down"), vec![d, f], Init::FanIn(f)));
-            specs.push(ParamSpec::new(format!("l{l}.ffn.gain_down"), vec![f], Init::FanIn(1)));
+            specs.push(ParamSpec::new(
+                format!("l{l}.ffn_norm"),
+                vec![d],
+                Init::FanIn(1),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.ffn.w_gate"),
+                vec![f, d],
+                Init::FanIn(d),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.ffn.gain_gate"),
+                vec![d],
+                Init::FanIn(1),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.ffn.w_up"),
+                vec![f, d],
+                Init::FanIn(d),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.ffn.gain_up"),
+                vec![d],
+                Init::FanIn(1),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.ffn.w_down"),
+                vec![d, f],
+                Init::FanIn(f),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.ffn.gain_down"),
+                vec![f],
+                Init::FanIn(1),
+            ));
         }
         specs.push(ParamSpec::new("final_norm", vec![d], Init::FanIn(1)));
-        specs.push(ParamSpec::new("lm_head", vec![config.vocab, d], Init::FanIn(d)));
+        specs.push(ParamSpec::new(
+            "lm_head",
+            vec![config.vocab, d],
+            Init::FanIn(d),
+        ));
 
         let params = ParamStore::from_specs(specs, config.seed);
         let next = |name: &str| params.index_of(name);
@@ -259,7 +316,14 @@ impl TinyMLM {
         }
         let final_norm = next("final_norm");
         let lm_head = next("lm_head");
-        TinyMLM { config, params, tok_emb, layers, final_norm, lm_head }
+        TinyMLM {
+            config,
+            params,
+            tok_emb,
+            layers,
+            final_norm,
+            lm_head,
+        }
     }
 
     pub fn config(&self) -> &TinyMLMConfig {
@@ -320,7 +384,11 @@ impl TinyMLM {
             self.config.max_seq
         );
         for &t in tokens {
-            assert!((t as usize) < self.config.vocab, "token {t} out of vocab {}", self.config.vocab);
+            assert!(
+                (t as usize) < self.config.vocab,
+                "token {t} out of vocab {}",
+                self.config.vocab
+            );
         }
         tokens.len()
     }
@@ -332,7 +400,13 @@ impl TinyMLM {
         let f = c.d_ff;
 
         let mut x = vec![0.0f32; t_len * d];
-        dashi_kernels::embedding::embedding_forward(tokens, self.params.view_at(self.tok_emb), c.vocab, d, &mut x);
+        dashi_kernels::embedding::embedding_forward(
+            tokens,
+            self.params.view_at(self.tok_emb),
+            c.vocab,
+            d,
+            &mut x,
+        );
 
         let mut layers = Vec::with_capacity(c.n_layers);
         for li in &self.layers {
@@ -341,7 +415,12 @@ impl TinyMLM {
 
             let mut n1 = vec![0.0f32; t_len * d];
             for t in 0..t_len {
-                rmsnorm_forward_f32(&x_in[t * d..(t + 1) * d], w_attn_norm, EPS, &mut n1[t * d..(t + 1) * d]);
+                rmsnorm_forward_f32(
+                    &x_in[t * d..(t + 1) * d],
+                    w_attn_norm,
+                    EPS,
+                    &mut n1[t * d..(t + 1) * d],
+                );
             }
 
             // quantize the mixer's four latents ONCE per forward
@@ -358,12 +437,45 @@ impl TinyMLM {
             let mut a_g = vec![0.0f32; t_len * d];
             for t in 0..t_len {
                 let n1_row = &n1[t * d..(t + 1) * d];
-                rmsnorm_forward_f32(n1_row, self.params.view_at(li.mixer.gain_f), EPS, &mut nf[t * d..(t + 1) * d]);
-                rmsnorm_forward_f32(n1_row, self.params.view_at(li.mixer.gain_c), EPS, &mut nc[t * d..(t + 1) * d]);
-                rmsnorm_forward_f32(n1_row, self.params.view_at(li.mixer.gain_g), EPS, &mut ng[t * d..(t + 1) * d]);
-                ternary_accumulate(d, &nf[t * d..(t + 1) * d], &q_f.codes, q_f.scale, &mut a_f[t * d..(t + 1) * d]);
-                ternary_accumulate(d, &nc[t * d..(t + 1) * d], &q_c.codes, q_c.scale, &mut a_c[t * d..(t + 1) * d]);
-                ternary_accumulate(d, &ng[t * d..(t + 1) * d], &q_g.codes, q_g.scale, &mut a_g[t * d..(t + 1) * d]);
+                rmsnorm_forward_f32(
+                    n1_row,
+                    self.params.view_at(li.mixer.gain_f),
+                    EPS,
+                    &mut nf[t * d..(t + 1) * d],
+                );
+                rmsnorm_forward_f32(
+                    n1_row,
+                    self.params.view_at(li.mixer.gain_c),
+                    EPS,
+                    &mut nc[t * d..(t + 1) * d],
+                );
+                rmsnorm_forward_f32(
+                    n1_row,
+                    self.params.view_at(li.mixer.gain_g),
+                    EPS,
+                    &mut ng[t * d..(t + 1) * d],
+                );
+                ternary_accumulate(
+                    d,
+                    &nf[t * d..(t + 1) * d],
+                    &q_f.codes,
+                    q_f.scale,
+                    &mut a_f[t * d..(t + 1) * d],
+                );
+                ternary_accumulate(
+                    d,
+                    &nc[t * d..(t + 1) * d],
+                    &q_c.codes,
+                    q_c.scale,
+                    &mut a_c[t * d..(t + 1) * d],
+                );
+                ternary_accumulate(
+                    d,
+                    &ng[t * d..(t + 1) * d],
+                    &q_g.codes,
+                    q_g.scale,
+                    &mut a_g[t * d..(t + 1) * d],
+                );
                 let b_f = self.params.view_at(li.mixer.b_f);
                 let b_c = self.params.view_at(li.mixer.b_c);
                 let b_g = self.params.view_at(li.mixer.b_g);
@@ -386,8 +498,19 @@ impl TinyMLM {
                 let b_o = self.params.view_at(li.mixer.b_o);
                 let mut o_row = vec![0.0f32; d];
                 for t in 0..t_len {
-                    rmsnorm_forward_f32(&op[t * d..(t + 1) * d], w_gain_o, EPS, &mut no[t * d..(t + 1) * d]);
-                    ternary_accumulate(d, &no[t * d..(t + 1) * d], &q_o.codes, q_o.scale, &mut o_row);
+                    rmsnorm_forward_f32(
+                        &op[t * d..(t + 1) * d],
+                        w_gain_o,
+                        EPS,
+                        &mut no[t * d..(t + 1) * d],
+                    );
+                    ternary_accumulate(
+                        d,
+                        &no[t * d..(t + 1) * d],
+                        &q_o.codes,
+                        q_o.scale,
+                        &mut o_row,
+                    );
                     // residual add: resid + block_out, residual first operand
                     for e in 0..d {
                         x_attn[t * d + e] = x_attn[t * d + e] + (o_row[e] + b_o[e]);
@@ -398,7 +521,12 @@ impl TinyMLM {
             let w_ffn_norm = self.params.view_at(li.ffn_norm);
             let mut n2 = vec![0.0f32; t_len * d];
             for t in 0..t_len {
-                rmsnorm_forward_f32(&x_attn[t * d..(t + 1) * d], w_ffn_norm, EPS, &mut n2[t * d..(t + 1) * d]);
+                rmsnorm_forward_f32(
+                    &x_attn[t * d..(t + 1) * d],
+                    w_ffn_norm,
+                    EPS,
+                    &mut n2[t * d..(t + 1) * d],
+                );
             }
 
             let q_gate = QuantW::of(self.params.view_at(li.ffn.w_gate));
@@ -411,10 +539,32 @@ impl TinyMLM {
             let mut up = vec![0.0f32; t_len * f];
             for t in 0..t_len {
                 let n2_row = &n2[t * d..(t + 1) * d];
-                rmsnorm_forward_f32(n2_row, self.params.view_at(li.ffn.gain_gate), EPS, &mut ngate[t * d..(t + 1) * d]);
-                rmsnorm_forward_f32(n2_row, self.params.view_at(li.ffn.gain_up), EPS, &mut nup[t * d..(t + 1) * d]);
-                ternary_accumulate(d, &ngate[t * d..(t + 1) * d], &q_gate.codes, q_gate.scale, &mut gt[t * f..(t + 1) * f]);
-                ternary_accumulate(d, &nup[t * d..(t + 1) * d], &q_up.codes, q_up.scale, &mut up[t * f..(t + 1) * f]);
+                rmsnorm_forward_f32(
+                    n2_row,
+                    self.params.view_at(li.ffn.gain_gate),
+                    EPS,
+                    &mut ngate[t * d..(t + 1) * d],
+                );
+                rmsnorm_forward_f32(
+                    n2_row,
+                    self.params.view_at(li.ffn.gain_up),
+                    EPS,
+                    &mut nup[t * d..(t + 1) * d],
+                );
+                ternary_accumulate(
+                    d,
+                    &ngate[t * d..(t + 1) * d],
+                    &q_gate.codes,
+                    q_gate.scale,
+                    &mut gt[t * f..(t + 1) * f],
+                );
+                ternary_accumulate(
+                    d,
+                    &nup[t * d..(t + 1) * d],
+                    &q_up.codes,
+                    q_up.scale,
+                    &mut up[t * f..(t + 1) * f],
+                );
             }
             let mut p = vec![0.0f32; t_len * f];
             silu_glu_forward(&gt, &up, &mut p);
@@ -426,8 +576,19 @@ impl TinyMLM {
                 let w_gain_down = self.params.view_at(li.ffn.gain_down);
                 let mut d_row = vec![0.0f32; d];
                 for t in 0..t_len {
-                    rmsnorm_forward_f32(&p[t * f..(t + 1) * f], w_gain_down, EPS, &mut nd[t * f..(t + 1) * f]);
-                    ternary_accumulate(f, &nd[t * f..(t + 1) * f], &q_down.codes, q_down.scale, &mut d_row);
+                    rmsnorm_forward_f32(
+                        &p[t * f..(t + 1) * f],
+                        w_gain_down,
+                        EPS,
+                        &mut nd[t * f..(t + 1) * f],
+                    );
+                    ternary_accumulate(
+                        f,
+                        &nd[t * f..(t + 1) * f],
+                        &q_down.codes,
+                        q_down.scale,
+                        &mut d_row,
+                    );
                     for e in 0..d {
                         x_out[t * d + e] = x_out[t * d + e] + d_row[e];
                     }
@@ -469,14 +630,30 @@ impl TinyMLM {
         let w_final = self.params.view_at(self.final_norm);
         let mut normed_f = vec![0.0f32; t_len * d];
         for t in 0..t_len {
-            rmsnorm_forward_f32(&x_final[t * d..(t + 1) * d], w_final, EPS, &mut normed_f[t * d..(t + 1) * d]);
+            rmsnorm_forward_f32(
+                &x_final[t * d..(t + 1) * d],
+                w_final,
+                EPS,
+                &mut normed_f[t * d..(t + 1) * d],
+            );
         }
         let w_lm = self.params.view_at(self.lm_head);
         let mut logits = vec![0.0f32; t_len * c.vocab];
         for t in 0..t_len {
-            linear_forward(c.vocab, d, &normed_f[t * d..(t + 1) * d], w_lm, &mut logits[t * c.vocab..(t + 1) * c.vocab]);
+            linear_forward(
+                c.vocab,
+                d,
+                &normed_f[t * d..(t + 1) * d],
+                w_lm,
+                &mut logits[t * c.vocab..(t + 1) * c.vocab],
+            );
         }
-        ForwardCache { layers, x_final, normed_f, logits }
+        ForwardCache {
+            layers,
+            x_final,
+            normed_f,
+            logits,
+        }
     }
 
     fn loss_from(&self, tokens: &[u32], cache: &ForwardCache) -> f32 {
@@ -525,7 +702,12 @@ impl TinyMLM {
             // the d_loss/P scaling is applied ONCE, here, not per position
             let d_ce = d_loss / positions as f32;
             for t in 0..positions {
-                softmax_ce_backward(&cache.logits[t * v..(t + 1) * v], tokens[t + 1], d_ce, &mut d_logits_row);
+                softmax_ce_backward(
+                    &cache.logits[t * v..(t + 1) * v],
+                    tokens[t + 1],
+                    d_ce,
+                    &mut d_logits_row,
+                );
                 linear_backward(
                     v,
                     d,
@@ -598,8 +780,21 @@ impl TinyMLM {
             for t in 0..t_len {
                 let d_row = &d_resid[t * d..(t + 1) * d];
                 // down BitLinear: adjoint through the forward's codes
-                ternary_accumulate_transpose(d, f, d_row, &lc.q_down.codes, lc.q_down.scale, &mut d_nd);
-                ternary_weight_grad(d, f, d_row, &lc.nd[t * f..(t + 1) * f], &mut d_w_scratch[..d * f]);
+                ternary_accumulate_transpose(
+                    d,
+                    f,
+                    d_row,
+                    &lc.q_down.codes,
+                    lc.q_down.scale,
+                    &mut d_nd,
+                );
+                ternary_weight_grad(
+                    d,
+                    f,
+                    d_row,
+                    &lc.nd[t * f..(t + 1) * f],
+                    &mut d_w_scratch[..d * f],
+                );
                 add_into(&mut grads, off_w_down, &d_w_scratch[..d * f]);
                 rmsnorm_backward_f32(
                     &lc.p[t * f..(t + 1) * f],
@@ -610,10 +805,29 @@ impl TinyMLM {
                     &mut d_gain_scratch[..f],
                 );
                 add_into(&mut grads, off_gain_down, &d_gain_scratch[..f]);
-                silu_glu_backward(&lc.gt[t * f..(t + 1) * f], &lc.up[t * f..(t + 1) * f], &d_p, &mut d_gt, &mut d_up);
+                silu_glu_backward(
+                    &lc.gt[t * f..(t + 1) * f],
+                    &lc.up[t * f..(t + 1) * f],
+                    &d_p,
+                    &mut d_gt,
+                    &mut d_up,
+                );
                 // gate BitLinear
-                ternary_accumulate_transpose(f, d, &d_gt, &lc.q_gate.codes, lc.q_gate.scale, &mut d_ngate);
-                ternary_weight_grad(f, d, &d_gt, &lc.ngate[t * d..(t + 1) * d], &mut d_w_scratch[..f * d]);
+                ternary_accumulate_transpose(
+                    f,
+                    d,
+                    &d_gt,
+                    &lc.q_gate.codes,
+                    lc.q_gate.scale,
+                    &mut d_ngate,
+                );
+                ternary_weight_grad(
+                    f,
+                    d,
+                    &d_gt,
+                    &lc.ngate[t * d..(t + 1) * d],
+                    &mut d_w_scratch[..f * d],
+                );
                 add_into(&mut grads, off_w_gate, &d_w_scratch[..f * d]);
                 rmsnorm_backward_f32(
                     &lc.n2[t * d..(t + 1) * d],
@@ -625,8 +839,21 @@ impl TinyMLM {
                 );
                 add_into(&mut grads, off_gain_gate, &d_gain_scratch[..d]);
                 // up BitLinear
-                ternary_accumulate_transpose(f, d, &d_up, &lc.q_up.codes, lc.q_up.scale, &mut d_nup);
-                ternary_weight_grad(f, d, &d_up, &lc.nup[t * d..(t + 1) * d], &mut d_w_scratch[..f * d]);
+                ternary_accumulate_transpose(
+                    f,
+                    d,
+                    &d_up,
+                    &lc.q_up.codes,
+                    lc.q_up.scale,
+                    &mut d_nup,
+                );
+                ternary_weight_grad(
+                    f,
+                    d,
+                    &d_up,
+                    &lc.nup[t * d..(t + 1) * d],
+                    &mut d_w_scratch[..f * d],
+                );
                 add_into(&mut grads, off_w_up, &d_w_scratch[..f * d]);
                 rmsnorm_backward_f32(
                     &lc.n2[t * d..(t + 1) * d],
@@ -665,8 +892,21 @@ impl TinyMLM {
                 let off_b_o = self.params.entry(li.mixer.b_o).offset;
                 for t in 0..t_len {
                     let d_o_row = &d_x_attn[t * d..(t + 1) * d];
-                    ternary_accumulate_transpose(d, d, d_o_row, &lc.q_o.codes, lc.q_o.scale, &mut d_no);
-                    ternary_weight_grad(d, d, d_o_row, &lc.no[t * d..(t + 1) * d], &mut d_w_scratch[..d * d]);
+                    ternary_accumulate_transpose(
+                        d,
+                        d,
+                        d_o_row,
+                        &lc.q_o.codes,
+                        lc.q_o.scale,
+                        &mut d_no,
+                    );
+                    ternary_weight_grad(
+                        d,
+                        d,
+                        d_o_row,
+                        &lc.no[t * d..(t + 1) * d],
+                        &mut d_w_scratch[..d * d],
+                    );
                     add_into(&mut grads, off_w_o, &d_w_scratch[..d * d]);
                     for e in 0..d {
                         grads[off_b_o + e] += d_o_row[e];
@@ -685,7 +925,10 @@ impl TinyMLM {
 
             // ---- the recurrence backward: state chain DESCENDING (forced
             // direction), producing the gate pre-activation adjoints ----
-            mlgru_backward(t_len, d, &lc.a_f, &lc.a_c, &lc.a_g, &lc.h, &d_op, &mut d_a_f, &mut d_a_c, &mut d_a_g);
+            mlgru_backward(
+                t_len, d, &lc.a_f, &lc.a_c, &lc.a_g, &lc.h, &d_op, &mut d_a_f, &mut d_a_c,
+                &mut d_a_g,
+            );
 
             // ---- f/c/g BitLinears + attn_norm + residual assembly,
             // positions ascending (the parameter accumulation order) ----
@@ -708,31 +951,91 @@ impl TinyMLM {
                 let d_a_c_row = &d_a_c[t * d..(t + 1) * d];
                 let d_a_g_row = &d_a_g[t * d..(t + 1) * d];
                 // f
-                ternary_accumulate_transpose(d, d, d_a_f_row, &lc.q_f.codes, lc.q_f.scale, &mut d_nf);
-                ternary_weight_grad(d, d, d_a_f_row, &lc.nf[t * d..(t + 1) * d], &mut d_w_scratch[..d * d]);
+                ternary_accumulate_transpose(
+                    d,
+                    d,
+                    d_a_f_row,
+                    &lc.q_f.codes,
+                    lc.q_f.scale,
+                    &mut d_nf,
+                );
+                ternary_weight_grad(
+                    d,
+                    d,
+                    d_a_f_row,
+                    &lc.nf[t * d..(t + 1) * d],
+                    &mut d_w_scratch[..d * d],
+                );
                 add_into(&mut grads, off_w_f, &d_w_scratch[..d * d]);
                 for e in 0..d {
                     grads[off_b_f + e] += d_a_f_row[e];
                 }
-                rmsnorm_backward_f32(&lc.n1[t * d..(t + 1) * d], gain_f, EPS, &d_nf, &mut d_f_x, &mut d_gain_scratch[..d]);
+                rmsnorm_backward_f32(
+                    &lc.n1[t * d..(t + 1) * d],
+                    gain_f,
+                    EPS,
+                    &d_nf,
+                    &mut d_f_x,
+                    &mut d_gain_scratch[..d],
+                );
                 add_into(&mut grads, off_gain_f, &d_gain_scratch[..d]);
                 // c
-                ternary_accumulate_transpose(d, d, d_a_c_row, &lc.q_c.codes, lc.q_c.scale, &mut d_nc);
-                ternary_weight_grad(d, d, d_a_c_row, &lc.nc[t * d..(t + 1) * d], &mut d_w_scratch[..d * d]);
+                ternary_accumulate_transpose(
+                    d,
+                    d,
+                    d_a_c_row,
+                    &lc.q_c.codes,
+                    lc.q_c.scale,
+                    &mut d_nc,
+                );
+                ternary_weight_grad(
+                    d,
+                    d,
+                    d_a_c_row,
+                    &lc.nc[t * d..(t + 1) * d],
+                    &mut d_w_scratch[..d * d],
+                );
                 add_into(&mut grads, off_w_c, &d_w_scratch[..d * d]);
                 for e in 0..d {
                     grads[off_b_c + e] += d_a_c_row[e];
                 }
-                rmsnorm_backward_f32(&lc.n1[t * d..(t + 1) * d], gain_c, EPS, &d_nc, &mut d_c_x, &mut d_gain_scratch[..d]);
+                rmsnorm_backward_f32(
+                    &lc.n1[t * d..(t + 1) * d],
+                    gain_c,
+                    EPS,
+                    &d_nc,
+                    &mut d_c_x,
+                    &mut d_gain_scratch[..d],
+                );
                 add_into(&mut grads, off_gain_c, &d_gain_scratch[..d]);
                 // g
-                ternary_accumulate_transpose(d, d, d_a_g_row, &lc.q_g.codes, lc.q_g.scale, &mut d_ng);
-                ternary_weight_grad(d, d, d_a_g_row, &lc.ng[t * d..(t + 1) * d], &mut d_w_scratch[..d * d]);
+                ternary_accumulate_transpose(
+                    d,
+                    d,
+                    d_a_g_row,
+                    &lc.q_g.codes,
+                    lc.q_g.scale,
+                    &mut d_ng,
+                );
+                ternary_weight_grad(
+                    d,
+                    d,
+                    d_a_g_row,
+                    &lc.ng[t * d..(t + 1) * d],
+                    &mut d_w_scratch[..d * d],
+                );
                 add_into(&mut grads, off_w_g, &d_w_scratch[..d * d]);
                 for e in 0..d {
                     grads[off_b_g + e] += d_a_g_row[e];
                 }
-                rmsnorm_backward_f32(&lc.n1[t * d..(t + 1) * d], gain_g, EPS, &d_ng, &mut d_g_x, &mut d_gain_scratch[..d]);
+                rmsnorm_backward_f32(
+                    &lc.n1[t * d..(t + 1) * d],
+                    gain_g,
+                    EPS,
+                    &d_ng,
+                    &mut d_g_x,
+                    &mut d_gain_scratch[..d],
+                );
                 add_into(&mut grads, off_gain_g, &d_gain_scratch[..d]);
                 // d_n1 = (d_f + d_c) + d_g, f/c/g order — fixed
                 for e in 0..d {
@@ -788,7 +1091,9 @@ mod tests {
 
     fn mlm_tokens(seed: u64, len: usize, vocab: u32) -> Vec<u32> {
         let mut rng = SplitMix64::new(seed);
-        (0..len).map(|_| (rng.next_u64() % vocab as u64) as u32).collect()
+        (0..len)
+            .map(|_| (rng.next_u64() % vocab as u64) as u32)
+            .collect()
     }
 
     #[test]
@@ -837,8 +1142,14 @@ mod tests {
             let off = model.params.offset_of(name);
             let len = model.params.view(name).len();
             let g = &grads[off..off + len];
-            assert!(g.iter().any(|x| x.abs() > 0.0), "{name} got all-zero gradient");
-            assert!(g.iter().all(|x| x.is_finite()), "{name} has non-finite gradient");
+            assert!(
+                g.iter().any(|x| x.abs() > 0.0),
+                "{name} got all-zero gradient"
+            );
+            assert!(
+                g.iter().all(|x| x.is_finite()),
+                "{name} has non-finite gradient"
+            );
         }
         assert!(grads.iter().all(|x| x.is_finite()));
     }
@@ -846,11 +1157,25 @@ mod tests {
     #[test]
     fn config_validation_panics() {
         let result = std::panic::catch_unwind(|| {
-            TinyMLM::new(TinyMLMConfig { vocab: 16, d_model: 0, n_layers: 1, d_ff: 4, max_seq: 8, seed: 1 })
+            TinyMLM::new(TinyMLMConfig {
+                vocab: 16,
+                d_model: 0,
+                n_layers: 1,
+                d_ff: 4,
+                max_seq: 8,
+                seed: 1,
+            })
         });
         assert!(result.is_err());
         let result = std::panic::catch_unwind(|| {
-            TinyMLM::new(TinyMLMConfig { vocab: 16, d_model: 8, n_layers: 1, d_ff: 4, max_seq: 1, seed: 1 })
+            TinyMLM::new(TinyMLMConfig {
+                vocab: 16,
+                d_model: 8,
+                n_layers: 1,
+                d_ff: 4,
+                max_seq: 1,
+                seed: 1,
+            })
         });
         assert!(result.is_err());
     }
@@ -967,7 +1292,14 @@ mod tests {
                     dp_step(&mut params, &mut grads, &mut combine, &mut opt).unwrap();
                 }
                 losses.push(loss.to_bits());
-                param_bits.push(model.params.data().iter().map(|x| x.to_bits()).collect::<Vec<u32>>());
+                param_bits.push(
+                    model
+                        .params
+                        .data()
+                        .iter()
+                        .map(|x| x.to_bits())
+                        .collect::<Vec<u32>>(),
+                );
             }
             (losses, param_bits)
         };

@@ -78,10 +78,34 @@ pub fn mlgru_backward(
     d_a_c: &mut [f32],
     d_a_g: &mut [f32],
 ) {
-    assert_eq!(d_op.len(), a_f.len(), "d_op {} != a_f {}", d_op.len(), a_f.len());
-    assert_eq!(d_a_f.len(), a_f.len(), "d_a_f {} != a_f {}", d_a_f.len(), a_f.len());
-    assert_eq!(d_a_c.len(), a_c.len(), "d_a_c {} != a_c {}", d_a_c.len(), a_c.len());
-    assert_eq!(d_a_g.len(), a_g.len(), "d_a_g {} != a_g {}", d_a_g.len(), a_g.len());
+    assert_eq!(
+        d_op.len(),
+        a_f.len(),
+        "d_op {} != a_f {}",
+        d_op.len(),
+        a_f.len()
+    );
+    assert_eq!(
+        d_a_f.len(),
+        a_f.len(),
+        "d_a_f {} != a_f {}",
+        d_a_f.len(),
+        a_f.len()
+    );
+    assert_eq!(
+        d_a_c.len(),
+        a_c.len(),
+        "d_a_c {} != a_c {}",
+        d_a_c.len(),
+        a_c.len()
+    );
+    assert_eq!(
+        d_a_g.len(),
+        a_g.len(),
+        "d_a_g {} != a_g {}",
+        d_a_g.len(),
+        a_g.len()
+    );
     checked_shape(t_len, d, a_f, a_c, a_g, h, d_op);
     let mut dh = vec![0.0f32; d]; // d_h_t once t is reached (descending)
     let mut carry = vec![0.0f32; d]; // f_{t+1} ⊙ d_h_{t+1}, the future's share of d_h_t
@@ -117,11 +141,42 @@ fn checked_shape(
 ) {
     assert!(t_len >= 1, "MLGRU needs at least one timestep");
     assert!(d >= 1, "MLGRU needs d >= 1");
-    assert_eq!(a_f.len(), t_len * d, "a_f: {} elements, expected {}x{}", a_f.len(), t_len, d);
-    assert_eq!(a_f.len(), a_c.len(), "a_f {} != a_c {}", a_f.len(), a_c.len());
-    assert_eq!(a_f.len(), a_g.len(), "a_f {} != a_g {}", a_f.len(), a_g.len());
-    assert_eq!(a_f.len(), h_out.len(), "a_f {} != h_out {}", a_f.len(), h_out.len());
-    assert_eq!(a_f.len(), op_out.len(), "a_f {} != op_out {}", a_f.len(), op_out.len());
+    assert_eq!(
+        a_f.len(),
+        t_len * d,
+        "a_f: {} elements, expected {}x{}",
+        a_f.len(),
+        t_len,
+        d
+    );
+    assert_eq!(
+        a_f.len(),
+        a_c.len(),
+        "a_f {} != a_c {}",
+        a_f.len(),
+        a_c.len()
+    );
+    assert_eq!(
+        a_f.len(),
+        a_g.len(),
+        "a_f {} != a_g {}",
+        a_f.len(),
+        a_g.len()
+    );
+    assert_eq!(
+        a_f.len(),
+        h_out.len(),
+        "a_f {} != h_out {}",
+        a_f.len(),
+        h_out.len()
+    );
+    assert_eq!(
+        a_f.len(),
+        op_out.len(),
+        "a_f {} != op_out {}",
+        a_f.len(),
+        op_out.len()
+    );
 }
 
 #[cfg(test)]
@@ -175,7 +230,12 @@ mod tests {
         mlgru_forward(T, 1, &a_f, &a_c, &a_g, &mut h, &mut op);
         let silu = |z: f32| silu_f32(z);
         for tt in 0..T {
-            assert!((h[tt] - silu(a_c[tt])).abs() < 1e-5, "t {tt}: {} vs {}", h[tt], silu(a_c[tt]));
+            assert!(
+                (h[tt] - silu(a_c[tt])).abs() < 1e-5,
+                "t {tt}: {} vs {}",
+                h[tt],
+                silu(a_c[tt])
+            );
         }
         assert!(op.iter().all(|x| *x == 0.0));
     }
@@ -195,7 +255,9 @@ mod tests {
         let mut d_a_f = vec![0.0f32; 1];
         let mut d_a_c = vec![0.0f32; 1];
         let mut d_a_g = vec![0.0f32; 1];
-        mlgru_backward(1, 1, &a_f, &a_c, &a_g, &h, &d_op, &mut d_a_f, &mut d_a_c, &mut d_a_g);
+        mlgru_backward(
+            1, 1, &a_f, &a_c, &a_g, &h, &d_op, &mut d_a_f, &mut d_a_c, &mut d_a_g,
+        );
         assert!(d_a_f[0].abs() < 1e-7);
         assert!((d_a_c[0] - 0.0625).abs() < 1e-6, "d_a_c {}", d_a_c[0]);
         assert!((d_a_g[0] - 0.5).abs() < 1e-6);
@@ -218,10 +280,22 @@ mod tests {
         mlgru_forward(t, d, &a_f, &a_c, &a_g, &mut h2, &mut op2);
         assert_eq!(h1, h2);
         assert_eq!(op1, op2);
-        let mut d1 = (vec![0.0f32; t * d], vec![0.0f32; t * d], vec![0.0f32; t * d]);
-        let mut d2 = (vec![0.0f32; t * d], vec![0.0f32; t * d], vec![0.0f32; t * d]);
-        mlgru_backward(t, d, &a_f, &a_c, &a_g, &h1, &d_op, &mut d1.0, &mut d1.1, &mut d1.2);
-        mlgru_backward(t, d, &a_f, &a_c, &a_g, &h1, &d_op, &mut d2.0, &mut d2.1, &mut d2.2);
+        let mut d1 = (
+            vec![0.0f32; t * d],
+            vec![0.0f32; t * d],
+            vec![0.0f32; t * d],
+        );
+        let mut d2 = (
+            vec![0.0f32; t * d],
+            vec![0.0f32; t * d],
+            vec![0.0f32; t * d],
+        );
+        mlgru_backward(
+            t, d, &a_f, &a_c, &a_g, &h1, &d_op, &mut d1.0, &mut d1.1, &mut d1.2,
+        );
+        mlgru_backward(
+            t, d, &a_f, &a_c, &a_g, &h1, &d_op, &mut d2.0, &mut d2.1, &mut d2.2,
+        );
         assert_eq!(d1.0, d2.0);
         assert_eq!(d1.1, d2.1);
         assert_eq!(d1.2, d2.2);
@@ -235,7 +309,9 @@ mod tests {
         let a_g = [0.0f32; 3];
         let mut h = vec![0.0f32; 4];
         let mut op = vec![0.0f32; 4];
-        let result = std::panic::catch_unwind(move || mlgru_forward(4, 1, &a_f, &a_c, &a_g, &mut h, &mut op));
+        let result = std::panic::catch_unwind(move || {
+            mlgru_forward(4, 1, &a_f, &a_c, &a_g, &mut h, &mut op)
+        });
         assert!(result.is_err());
     }
 }
@@ -363,8 +439,16 @@ mod kani_proofs {
         let mut d_a_f = vec![0.0f32; T * D];
         let mut d_a_c = vec![0.0f32; T * D];
         let mut d_a_g = vec![0.0f32; T * D];
-        mlgru_backward(T, D, &a_f, &a_c, &a_g, &h, &d_op, &mut d_a_f, &mut d_a_c, &mut d_a_g);
-        for x in h.iter().chain(&op).chain(&d_a_f).chain(&d_a_c).chain(&d_a_g) {
+        mlgru_backward(
+            T, D, &a_f, &a_c, &a_g, &h, &d_op, &mut d_a_f, &mut d_a_c, &mut d_a_g,
+        );
+        for x in h
+            .iter()
+            .chain(&op)
+            .chain(&d_a_f)
+            .chain(&d_a_c)
+            .chain(&d_a_g)
+        {
             assert!(x.is_finite());
         }
     }

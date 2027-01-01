@@ -65,7 +65,6 @@ pub mod kernels {
         select(lt_tile(x, neg87), zero, p)
     }
 
-
     /// RMSNorm forward, one program per row: the CPU reference
     /// ([`crate::rmsnorm::rmsnorm_forward_f32`]) op sequence verbatim —
     /// the j-ascending `ms += x_j·x_j` chain, `ms / n`, `1 / √(ms+eps)`
@@ -353,7 +352,12 @@ pub mod kernels {
         let lc: Tile<f32, { [1] }> = part_l.load([base + c]);
         let dc: Tile<f32, { [1] }> = part_d.load([pid]);
         let dl: Tile<f32, { [1] }> = broadcast_scalar(d_loss, shape![1]);
-        let p = divf(bitexact_exp_tile(lc - m), s, rounding::NearestEven, ftz::Disabled);
+        let p = divf(
+            bitexact_exp_tile(lc - m),
+            s,
+            rounding::NearestEven,
+            ftz::Disabled,
+        );
         d_logits.store(dl * (p - dc));
     }
 
@@ -619,7 +623,12 @@ pub mod kernels {
         let gt: Tile<f32, { [W] }> = part_gu.load([pid]);
         let ut: Tile<f32, { [W] }> = part_gu.load([blocks + pid]);
         let one: Tile<f32, { [W] }> = broadcast_scalar(1.0_f32, shape![W]);
-        let s = divf(one, one + bitexact_exp_tile_w(negf(gt)), rounding::NearestEven, ftz::Disabled);
+        let s = divf(
+            one,
+            one + bitexact_exp_tile_w(negf(gt)),
+            rounding::NearestEven,
+            ftz::Disabled,
+        );
         let sil = gt * s;
         h.store(sil * ut);
     }
@@ -652,7 +661,12 @@ pub mod kernels {
         let ut: Tile<f32, { [W] }> = part_gu.load([blocks + pid]);
         let dot: Tile<f32, { [W] }> = part_do.load([pid]);
         let one: Tile<f32, { [W] }> = broadcast_scalar(1.0_f32, shape![W]);
-        let s = divf(one, one + bitexact_exp_tile_w(negf(gt)), rounding::NearestEven, ftz::Disabled);
+        let s = divf(
+            one,
+            one + bitexact_exp_tile_w(negf(gt)),
+            rounding::NearestEven,
+            ftz::Disabled,
+        );
         let sp = s * (one + gt * (one - s));
         d_g.store(dot * ut * sp);
         d_u.store(dot * (gt * s));
@@ -691,10 +705,16 @@ impl CutileRung4 {
         eps: f32,
     ) -> Result<(), KernelError> {
         if d == 0 || rows == 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if out.size() < rows * d || x.size() < rows * d || w.size() < d {
-            return Err(KernelError::Shape { expected: rows * d, got: out.size() });
+            return Err(KernelError::Shape {
+                expected: rows * d,
+                got: out.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -733,10 +753,16 @@ impl CutileRung4 {
         eps: f32,
     ) -> Result<(), KernelError> {
         if d == 0 || rows == 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_x.size() < rows * d || d_w.size() < rows * d {
-            return Err(KernelError::Shape { expected: rows * d, got: d_x.size() });
+            return Err(KernelError::Shape {
+                expected: rows * d,
+                got: d_x.size(),
+            });
         }
         let stream = &self.stream;
         let mk_view = |t: &Tensor<f32>| -> Tensor<f32> {
@@ -777,10 +803,16 @@ impl CutileRung4 {
         d: usize,
     ) -> Result<(), KernelError> {
         if d == 0 || t == 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if out.size() < t * d || q.size() < t * d || k.size() < t * d || v.size() < t * d {
-            return Err(KernelError::Shape { expected: t * d, got: out.size() });
+            return Err(KernelError::Shape {
+                expected: t * d,
+                got: out.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -827,14 +859,20 @@ impl CutileRung4 {
     ) -> Result<(), KernelError> {
         let tokens = seqs * seq;
         if hd == 0 || tokens == 0 || heads == 0 || d_all != heads * hd {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if out.size() < tokens * d_all
             || q.size() < tokens * d_all
             || k.size() < tokens * d_all
             || v.size() < tokens * d_all
         {
-            return Err(KernelError::Shape { expected: tokens * d_all, got: out.size() });
+            return Err(KernelError::Shape {
+                expected: tokens * d_all,
+                got: out.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -876,10 +914,16 @@ impl CutileRung4 {
         v: usize,
     ) -> Result<(), KernelError> {
         if v == 0 || rows == 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if logits.size() < rows * v || target_logits.size() < rows || loss.size() < rows {
-            return Err(KernelError::Shape { expected: rows, got: loss.size() });
+            return Err(KernelError::Shape {
+                expected: rows,
+                got: loss.size(),
+            });
         }
         let stream = &self.stream;
         let loss_view: Tensor<f32> = unsafe {
@@ -915,10 +959,16 @@ impl CutileRung4 {
         v: usize,
     ) -> Result<(), KernelError> {
         if v == 0 || rows == 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_logits.size() < rows * v || logits.size() < rows * v || delta.size() < rows * v {
-            return Err(KernelError::Shape { expected: rows * v, got: d_logits.size() });
+            return Err(KernelError::Shape {
+                expected: rows * v,
+                got: d_logits.size(),
+            });
         }
         let stream = &self.stream;
         let dl_view: Tensor<f32> = unsafe {
@@ -956,10 +1006,16 @@ impl CutileRung4 {
         w_lane: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 || w_lane == 0 || k % w_lane != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if logits.size() < m * n || x.size() < m * k || w.size() < n * k {
-            return Err(KernelError::Shape { expected: m * n, got: logits.size() });
+            return Err(KernelError::Shape {
+                expected: m * n,
+                got: logits.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -997,10 +1053,16 @@ impl CutileRung4 {
         w_lane: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 || w_lane == 0 || k % w_lane != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_x.size() < m * k || w.size() < n * k || d_y.size() < m * n {
-            return Err(KernelError::Shape { expected: m * k, got: d_x.size() });
+            return Err(KernelError::Shape {
+                expected: m * k,
+                got: d_x.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -1041,10 +1103,16 @@ impl CutileRung4 {
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 || w_lane == 0 || seq == 0 || k % w_lane != 0 || m % seq != 0
         {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_w.size() < n * k || d_y.size() < m * n || x.size() < m * k {
-            return Err(KernelError::Shape { expected: n * k, got: d_w.size() });
+            return Err(KernelError::Shape {
+                expected: n * k,
+                got: d_w.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -1079,10 +1147,16 @@ impl CutileRung4 {
         w_lane: usize,
     ) -> Result<(), KernelError> {
         if n == 0 || w_lane == 0 || n % w_lane != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if h.size() < n || gu.size() < 2 * n {
-            return Err(KernelError::Shape { expected: n, got: h.size() });
+            return Err(KernelError::Shape {
+                expected: n,
+                got: h.size(),
+            });
         }
         let stream = &self.stream;
         let h_view: Tensor<f32> = unsafe {
@@ -1113,10 +1187,16 @@ impl CutileRung4 {
         w_lane: usize,
     ) -> Result<(), KernelError> {
         if n == 0 || w_lane == 0 || n % w_lane != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if dgu.size() < 2 * n || gu.size() < 2 * n || d_out.size() < n {
-            return Err(KernelError::Shape { expected: 2 * n, got: dgu.size() });
+            return Err(KernelError::Shape {
+                expected: 2 * n,
+                got: dgu.size(),
+            });
         }
         let stream = &self.stream;
         let dg_view = crate::cutile_ternary::slot_view_f32(dgu, 0, n);
@@ -1155,11 +1235,46 @@ pub fn attention_head_forward_bitexact(
     out: &mut [f32],
     probs_out: &mut [f32],
 ) {
-    assert_eq!(q.len(), t * d, "q: {} elements, expected {}x{}", q.len(), t, d);
-    assert_eq!(k.len(), t * d, "k: {} elements, expected {}x{}", k.len(), t, d);
-    assert_eq!(v.len(), t * d, "v: {} elements, expected {}x{}", v.len(), t, d);
-    assert_eq!(out.len(), t * d, "out: {} elements, expected {}x{}", out.len(), t, d);
-    assert_eq!(probs_out.len(), t * t, "probs: {} elements, expected {}x{}", probs_out.len(), t, t);
+    assert_eq!(
+        q.len(),
+        t * d,
+        "q: {} elements, expected {}x{}",
+        q.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        k.len(),
+        t * d,
+        "k: {} elements, expected {}x{}",
+        k.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        v.len(),
+        t * d,
+        "v: {} elements, expected {}x{}",
+        v.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        out.len(),
+        t * d,
+        "out: {} elements, expected {}x{}",
+        out.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        probs_out.len(),
+        t * t,
+        "probs: {} elements, expected {}x{}",
+        probs_out.len(),
+        t,
+        t
+    );
     assert!(t >= 1, "attention needs at least one token");
     assert!(d >= 1, "head dim must be >= 1");
     let scale = 1.0f32 / (d as f32).sqrt();
@@ -1180,8 +1295,7 @@ pub fn attention_head_forward_bitexact(
         }
         let mut denom = 0.0f32;
         for j in 0..=i {
-            probs_out[i * t + j] =
-                crate::cutile_ternary::bitexact_exp(probs_out[i * t + j] - m);
+            probs_out[i * t + j] = crate::cutile_ternary::bitexact_exp(probs_out[i * t + j] - m);
             denom += probs_out[i * t + j];
         }
         for j in 0..=i {
@@ -1238,7 +1352,11 @@ pub fn bitexact_ln(s: f32) -> f32 {
 /// GPU kernel ≡ this companion at ZERO delta.
 pub fn softmax_ce_forward_bitexact(logits: &[f32], target: usize, loss: &mut f32) {
     assert!(!logits.is_empty(), "softmax_ce of empty logits");
-    assert!(target < logits.len(), "target {target} out of range {}", logits.len());
+    assert!(
+        target < logits.len(),
+        "target {target} out of range {}",
+        logits.len()
+    );
     let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut s = 0.0f32;
     for &l in logits {
@@ -1259,8 +1377,18 @@ pub fn softmax_ce_backward_bitexact(
     d_logits: &mut [f32],
 ) {
     assert!(!logits.is_empty(), "softmax_ce of empty logits");
-    assert!(target < logits.len(), "target {target} out of range {}", logits.len());
-    assert_eq!(d_logits.len(), logits.len(), "d_logits: {} elements, expected {}", d_logits.len(), logits.len());
+    assert!(
+        target < logits.len(),
+        "target {target} out of range {}",
+        logits.len()
+    );
+    assert_eq!(
+        d_logits.len(),
+        logits.len(),
+        "d_logits: {} elements, expected {}",
+        d_logits.len(),
+        logits.len()
+    );
     let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut s = 0.0f32;
     for &l in logits {
@@ -1300,7 +1428,13 @@ pub fn silu_bitexact(z: f32) -> f32 {
 /// MLGRU keep them verbatim.
 pub fn silu_glu_forward_bitexact(g: &[f32], u: &[f32], out: &mut [f32]) {
     assert_eq!(g.len(), u.len(), "g.len {} != u.len {}", g.len(), u.len());
-    assert_eq!(g.len(), out.len(), "g.len {} != out.len {}", g.len(), out.len());
+    assert_eq!(
+        g.len(),
+        out.len(),
+        "g.len {} != out.len {}",
+        g.len(),
+        out.len()
+    );
     for i in 0..g.len() {
         out[i] = silu_bitexact(g[i]) * u[i];
     }
@@ -1321,9 +1455,27 @@ pub fn silu_glu_backward_bitexact(
     d_u: &mut [f32],
 ) {
     assert_eq!(g.len(), u.len(), "g.len {} != u.len {}", g.len(), u.len());
-    assert_eq!(g.len(), d_out.len(), "g.len {} != d_out.len {}", g.len(), d_out.len());
-    assert_eq!(g.len(), d_g.len(), "g.len {} != d_g.len {}", g.len(), d_g.len());
-    assert_eq!(g.len(), d_u.len(), "g.len {} != d_u.len {}", g.len(), d_u.len());
+    assert_eq!(
+        g.len(),
+        d_out.len(),
+        "g.len {} != d_out.len {}",
+        g.len(),
+        d_out.len()
+    );
+    assert_eq!(
+        g.len(),
+        d_g.len(),
+        "g.len {} != d_g.len {}",
+        g.len(),
+        d_g.len()
+    );
+    assert_eq!(
+        g.len(),
+        d_u.len(),
+        "g.len {} != d_u.len {}",
+        g.len(),
+        d_u.len()
+    );
     for i in 0..g.len() {
         let s = sigmoid_bitexact(g[i]);
         let silu_prime = s * (1.0 + g[i] * (1.0 - s));
@@ -1484,10 +1636,42 @@ pub fn attention_forward_bitexact(
 ) {
     assert!(n_heads >= 1, "n_heads must be >= 1, got {n_heads}");
     let total = t * n_heads * hd;
-    assert_eq!(q.len(), total, "q: {} elements, expected {}x{}x{}", q.len(), t, n_heads, hd);
-    assert_eq!(k.len(), total, "k: {} elements, expected {}x{}x{}", k.len(), t, n_heads, hd);
-    assert_eq!(v.len(), total, "v: {} elements, expected {}x{}x{}", v.len(), t, n_heads, hd);
-    assert_eq!(out.len(), total, "out: {} elements, expected {}x{}x{}", out.len(), t, n_heads, hd);
+    assert_eq!(
+        q.len(),
+        total,
+        "q: {} elements, expected {}x{}x{}",
+        q.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        k.len(),
+        total,
+        "k: {} elements, expected {}x{}x{}",
+        k.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        v.len(),
+        total,
+        "v: {} elements, expected {}x{}x{}",
+        v.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        out.len(),
+        total,
+        "out: {} elements, expected {}x{}x{}",
+        out.len(),
+        t,
+        n_heads,
+        hd
+    );
     let row_stride = n_heads * hd;
     for h in 0..n_heads {
         attention_core_forward_bitexact(t, hd, row_stride, h * hd, q, k, v, out);
@@ -1514,13 +1698,69 @@ pub fn attention_backward_bitexact(
 ) {
     assert!(n_heads >= 1, "n_heads must be >= 1, got {n_heads}");
     let total = t * n_heads * hd;
-    assert_eq!(q.len(), total, "q: {} elements, expected {}x{}x{}", q.len(), t, n_heads, hd);
-    assert_eq!(k.len(), total, "k: {} elements, expected {}x{}x{}", k.len(), t, n_heads, hd);
-    assert_eq!(v.len(), total, "v: {} elements, expected {}x{}x{}", v.len(), t, n_heads, hd);
-    assert_eq!(d_out.len(), total, "d_out: {} elements, expected {}x{}x{}", d_out.len(), t, n_heads, hd);
-    assert_eq!(dq.len(), total, "dq: {} elements, expected {}x{}x{}", dq.len(), t, n_heads, hd);
-    assert_eq!(dk.len(), total, "dk: {} elements, expected {}x{}x{}", dk.len(), t, n_heads, hd);
-    assert_eq!(dv.len(), total, "dv: {} elements, expected {}x{}x{}", dv.len(), t, n_heads, hd);
+    assert_eq!(
+        q.len(),
+        total,
+        "q: {} elements, expected {}x{}x{}",
+        q.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        k.len(),
+        total,
+        "k: {} elements, expected {}x{}x{}",
+        k.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        v.len(),
+        total,
+        "v: {} elements, expected {}x{}x{}",
+        v.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        d_out.len(),
+        total,
+        "d_out: {} elements, expected {}x{}x{}",
+        d_out.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        dq.len(),
+        total,
+        "dq: {} elements, expected {}x{}x{}",
+        dq.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        dk.len(),
+        total,
+        "dk: {} elements, expected {}x{}x{}",
+        dk.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        dv.len(),
+        total,
+        "dv: {} elements, expected {}x{}x{}",
+        dv.len(),
+        t,
+        n_heads,
+        hd
+    );
     let row_stride = n_heads * hd;
     for h in 0..n_heads {
         attention_core_backward_bitexact(t, hd, row_stride, h * hd, q, k, v, d_out, dq, dk, dv);

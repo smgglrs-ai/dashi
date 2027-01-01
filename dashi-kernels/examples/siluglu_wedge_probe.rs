@@ -29,12 +29,13 @@ fn main() {
         }
         v
     } else {
-        vec![
-            (
-                args.get(1).and_then(|a| a.parse().ok()).unwrap_or(16),
-                args.get(2).map(|s| s.as_str()).unwrap_or("stress").to_string(),
-            ),
-        ]
+        vec![(
+            args.get(1).and_then(|a| a.parse().ok()).unwrap_or(16),
+            args.get(2)
+                .map(|s| s.as_str())
+                .unwrap_or("stress")
+                .to_string(),
+        )]
     };
     for (w_lane, draw) in &combos {
         eprintln!("==== arm n={n} W={w_lane} draw={draw} ====");
@@ -77,13 +78,25 @@ fn run_arm(n: usize, w_lane: usize, draw: &str) {
     eprintln!("alloc h...");
     let h_dev = Arc::new(api::zeros::<f32>(&[n]).sync_on(&stream).expect("alloc h"));
     eprintln!("fwd launch 1...");
-    rung4.silu_glu_forward_wide_into(&h_dev, &gu_dev, n, w_lane).expect("fwd 1");
+    rung4
+        .silu_glu_forward_wide_into(&h_dev, &gu_dev, n, w_lane)
+        .expect("fwd 1");
     eprintln!("fwd D2H 1...");
-    let h1 = h_dev.clone().to_host_vec().sync_on(&stream).expect("D2H h 1");
+    let h1 = h_dev
+        .clone()
+        .to_host_vec()
+        .sync_on(&stream)
+        .expect("D2H h 1");
     eprintln!("fwd launch 2...");
-    rung4.silu_glu_forward_wide_into(&h_dev, &gu_dev, n, w_lane).expect("fwd 2");
+    rung4
+        .silu_glu_forward_wide_into(&h_dev, &gu_dev, n, w_lane)
+        .expect("fwd 2");
     eprintln!("fwd D2H 2...");
-    let _h2 = h_dev.clone().to_host_vec().sync_on(&stream).expect("D2H h 2");
+    let _h2 = h_dev
+        .clone()
+        .to_host_vec()
+        .sync_on(&stream)
+        .expect("D2H h 2");
     let mut mm = 0usize;
     for (a, b) in h1.iter().zip(h_cpu.iter()) {
         if a.to_bits() != b.to_bits() {
@@ -104,19 +117,31 @@ fn run_arm(n: usize, w_lane: usize, draw: &str) {
             .expect("H2D do"),
     );
     eprintln!("alloc dgu...");
-    let dgu_dev = Arc::new(api::zeros::<f32>(&[2 * n]).sync_on(&stream).expect("alloc dgu"));
+    let dgu_dev = Arc::new(
+        api::zeros::<f32>(&[2 * n])
+            .sync_on(&stream)
+            .expect("alloc dgu"),
+    );
     eprintln!("bwd launch 1...");
     rung4
         .silu_glu_backward_wide_into(&dgu_dev, &gu_dev, &do_dev, n, w_lane)
         .expect("bwd 1");
     eprintln!("bwd D2H 1...");
-    let dgu1 = dgu_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dgu 1");
+    let dgu1 = dgu_dev
+        .clone()
+        .to_host_vec()
+        .sync_on(&stream)
+        .expect("D2H dgu 1");
     eprintln!("bwd launch 2...");
     rung4
         .silu_glu_backward_wide_into(&dgu_dev, &gu_dev, &do_dev, n, w_lane)
         .expect("bwd 2");
     eprintln!("bwd D2H 2...");
-    let _dgu2 = dgu_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dgu 2");
+    let _dgu2 = dgu_dev
+        .clone()
+        .to_host_vec()
+        .sync_on(&stream)
+        .expect("D2H dgu 2");
     let mut mmg = 0usize;
     let mut mmu = 0usize;
     for (a, b) in dgu1[..n].iter().zip(dg_cpu.iter()) {

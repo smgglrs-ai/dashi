@@ -25,7 +25,10 @@ fn the_recorded_bin_fossil_stream_still_loads() {
         .unwrap();
     let dir = PathBuf::from(&dir);
     let n = std::fs::read_dir(&dir).unwrap().count();
-    assert!(n >= 100, "expected the full fossil stream, found {n} files in {dir:?}");
+    assert!(
+        n >= 100,
+        "expected the full fossil stream, found {n} files in {dir:?}"
+    );
     for step in [500u64, 20000, 37500, 42500, 60000] {
         let ck = dashi_exp::inspect::StreamCheckpoint::load_step(&dir, step)
             .unwrap_or_else(|e| panic!("fossil step {step}: {e}"));

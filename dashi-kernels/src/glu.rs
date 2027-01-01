@@ -25,7 +25,13 @@ pub fn silu_prime_f32(z: f32) -> f32 {
 /// `out[i] = silu(g[i]) · u[i]`. Panics on length mismatch.
 pub fn silu_glu_forward(g: &[f32], u: &[f32], out: &mut [f32]) {
     assert_eq!(g.len(), u.len(), "g.len {} != u.len {}", g.len(), u.len());
-    assert_eq!(g.len(), out.len(), "g.len {} != out.len {}", g.len(), out.len());
+    assert_eq!(
+        g.len(),
+        out.len(),
+        "g.len {} != out.len {}",
+        g.len(),
+        out.len()
+    );
     for i in 0..g.len() {
         out[i] = silu_f32(g[i]) * u[i];
     }
@@ -35,17 +41,29 @@ pub fn silu_glu_forward(g: &[f32], u: &[f32], out: &mut [f32]) {
 /// `silu'(z) = s·(1 + z·(1−s))`, `s = σ(z)` — silu recomputed through the
 /// same [`silu_f32`]/[`sigmoid_f32`] helpers as the forward. Panics on
 /// length mismatch.
-pub fn silu_glu_backward(
-    g: &[f32],
-    u: &[f32],
-    d_out: &[f32],
-    d_g: &mut [f32],
-    d_u: &mut [f32],
-) {
+pub fn silu_glu_backward(g: &[f32], u: &[f32], d_out: &[f32], d_g: &mut [f32], d_u: &mut [f32]) {
     assert_eq!(g.len(), u.len(), "g.len {} != u.len {}", g.len(), u.len());
-    assert_eq!(g.len(), d_out.len(), "g.len {} != d_out.len {}", g.len(), d_out.len());
-    assert_eq!(g.len(), d_g.len(), "g.len {} != d_g.len {}", g.len(), d_g.len());
-    assert_eq!(g.len(), d_u.len(), "g.len {} != d_u.len {}", g.len(), d_u.len());
+    assert_eq!(
+        g.len(),
+        d_out.len(),
+        "g.len {} != d_out.len {}",
+        g.len(),
+        d_out.len()
+    );
+    assert_eq!(
+        g.len(),
+        d_g.len(),
+        "g.len {} != d_g.len {}",
+        g.len(),
+        d_g.len()
+    );
+    assert_eq!(
+        g.len(),
+        d_u.len(),
+        "g.len {} != d_u.len {}",
+        g.len(),
+        d_u.len()
+    );
     for i in 0..g.len() {
         let silu_prime = silu_prime_f32(g[i]);
         d_g[i] = d_out[i] * u[i] * silu_prime;
@@ -97,9 +115,8 @@ mod tests {
         let d_out = vec![1.0f32; 3];
         let mut d_g = vec![0.0f32; 2];
         let mut d_u = vec![0.0f32; 2];
-        let result = std::panic::catch_unwind(move || {
-            silu_glu_backward(&g, &u, &d_out, &mut d_g, &mut d_u)
-        });
+        let result =
+            std::panic::catch_unwind(move || silu_glu_backward(&g, &u, &d_out, &mut d_g, &mut d_u));
         assert!(result.is_err());
     }
 }

@@ -18,6 +18,6 @@ pub mod rmsnorm_block;
 pub mod ternary;
 
 #[cfg(feature = "cutile")]
-pub mod cutile_ternary;
-#[cfg(feature = "cutile")]
 pub mod cutile_rung4;
+#[cfg(feature = "cutile")]
+pub mod cutile_ternary;

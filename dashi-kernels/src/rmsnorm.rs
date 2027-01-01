@@ -5,7 +5,13 @@
 /// Panics on length mismatch; `x` must be non-empty.
 pub fn rmsnorm_forward_f32(x: &[f32], w: &[f32], eps: f32, out: &mut [f32]) {
     assert_eq!(x.len(), w.len(), "x.len {} != w.len {}", x.len(), w.len());
-    assert_eq!(x.len(), out.len(), "x.len {} != out.len {}", x.len(), out.len());
+    assert_eq!(
+        x.len(),
+        out.len(),
+        "x.len {} != out.len {}",
+        x.len(),
+        out.len()
+    );
     assert!(!x.is_empty(), "rmsnorm of empty input");
     let n = x.len() as f32;
     let mut ms = 0.0f32;
@@ -31,9 +37,27 @@ pub fn rmsnorm_backward_f32(
     d_w: &mut [f32],
 ) {
     assert_eq!(x.len(), w.len(), "x.len {} != w.len {}", x.len(), w.len());
-    assert_eq!(x.len(), d_out.len(), "x.len {} != d_out.len {}", x.len(), d_out.len());
-    assert_eq!(x.len(), d_x.len(), "x.len {} != d_x.len {}", x.len(), d_x.len());
-    assert_eq!(x.len(), d_w.len(), "x.len {} != d_w.len {}", x.len(), d_w.len());
+    assert_eq!(
+        x.len(),
+        d_out.len(),
+        "x.len {} != d_out.len {}",
+        x.len(),
+        d_out.len()
+    );
+    assert_eq!(
+        x.len(),
+        d_x.len(),
+        "x.len {} != d_x.len {}",
+        x.len(),
+        d_x.len()
+    );
+    assert_eq!(
+        x.len(),
+        d_w.len(),
+        "x.len {} != d_w.len {}",
+        x.len(),
+        d_w.len()
+    );
     assert!(!x.is_empty(), "rmsnorm of empty input");
     let n = x.len();
     let nf = n as f32;

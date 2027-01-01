@@ -9,7 +9,12 @@
 /// target out of range.
 pub fn softmax_ce_forward(logits: &[f32], target: u32, loss: &mut f32) {
     assert!(!logits.is_empty(), "softmax_ce of empty logits");
-    assert!((target as usize) < logits.len(), "target {} out of range {}", target, logits.len());
+    assert!(
+        (target as usize) < logits.len(),
+        "target {} out of range {}",
+        target,
+        logits.len()
+    );
     let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut s = 0.0f32;
     for &l in logits {
@@ -23,8 +28,19 @@ pub fn softmax_ce_forward(logits: &[f32], target: u32, loss: &mut f32) {
 /// logits, a target out of range, or a `d_logits` length mismatch.
 pub fn softmax_ce_backward(logits: &[f32], target: u32, d_loss: f32, d_logits: &mut [f32]) {
     assert!(!logits.is_empty(), "softmax_ce of empty logits");
-    assert!((target as usize) < logits.len(), "target {} out of range {}", target, logits.len());
-    assert_eq!(d_logits.len(), logits.len(), "d_logits: {} elements, expected {}", d_logits.len(), logits.len());
+    assert!(
+        (target as usize) < logits.len(),
+        "target {} out of range {}",
+        target,
+        logits.len()
+    );
+    assert_eq!(
+        d_logits.len(),
+        logits.len(),
+        "d_logits: {} elements, expected {}",
+        d_logits.len(),
+        logits.len()
+    );
     let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut s = 0.0f32;
     for &l in logits {
@@ -94,9 +110,8 @@ mod tests {
     #[test]
     fn target_out_of_range_panics() {
         let mut loss = 0.0f32;
-        let result = std::panic::catch_unwind(move || {
-            softmax_ce_forward(&[1.0f32, 2.0], 2, &mut loss)
-        });
+        let result =
+            std::panic::catch_unwind(move || softmax_ce_forward(&[1.0f32, 2.0], 2, &mut loss));
         assert!(result.is_err());
     }
 
@@ -104,9 +119,8 @@ mod tests {
     fn backward_shapes_must_match() {
         let logits = vec![1.0f32, 2.0];
         let mut d_logits = vec![0.0f32; 3];
-        let result = std::panic::catch_unwind(move || {
-            softmax_ce_backward(&logits, 0, 1.0, &mut d_logits)
-        });
+        let result =
+            std::panic::catch_unwind(move || softmax_ce_backward(&logits, 0, 1.0, &mut d_logits));
         assert!(result.is_err());
     }
 }

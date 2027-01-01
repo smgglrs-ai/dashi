@@ -51,7 +51,14 @@ pub struct AdamWState {
 }
 
 impl AdamW {
-    pub fn new(param_count: usize, lr: f32, beta1: f32, beta2: f32, eps: f32, weight_decay: f32) -> Self {
+    pub fn new(
+        param_count: usize,
+        lr: f32,
+        beta1: f32,
+        beta2: f32,
+        eps: f32,
+        weight_decay: f32,
+    ) -> Self {
         assert!(param_count > 0);
         AdamW {
             lr,
@@ -101,7 +108,11 @@ impl AdamW {
     /// The exact state, cloned — the resume-grade checkpoint stores these
     /// bits verbatim (never f16/lossy: a rounded moment is a new trajectory).
     pub fn state(&self) -> AdamWState {
-        AdamWState { step_count: self.step_count, m: self.m.clone(), v: self.v.clone() }
+        AdamWState {
+            step_count: self.step_count,
+            m: self.m.clone(),
+            v: self.v.clone(),
+        }
     }
 
     /// Rebuild an optimizer mid-trajectory: hyperparameters from the run's
@@ -119,7 +130,14 @@ impl AdamW {
         eps: f32,
         weight_decay: f32,
     ) -> Self {
-        Self::from_state_with_schedule(state, LrSchedule::Constant(lr), beta1, beta2, eps, weight_decay)
+        Self::from_state_with_schedule(
+            state,
+            LrSchedule::Constant(lr),
+            beta1,
+            beta2,
+            eps,
+            weight_decay,
+        )
     }
 
     /// The scheduled resume: same contract as [`AdamW::from_state`], with
@@ -134,8 +152,15 @@ impl AdamW {
         eps: f32,
         weight_decay: f32,
     ) -> Self {
-        assert!(!state.m.is_empty(), "state must carry at least one parameter");
-        assert_eq!(state.m.len(), state.v.len(), "moment buffers must be equal-length");
+        assert!(
+            !state.m.is_empty(),
+            "state must carry at least one parameter"
+        );
+        assert_eq!(
+            state.m.len(),
+            state.v.len(),
+            "moment buffers must be equal-length"
+        );
         let lr = schedule.peak();
         AdamW {
             lr,
@@ -242,8 +267,9 @@ mod tests {
     #[test]
     fn from_state_resume_is_bit_identical_to_uninterrupted() {
         let mut rng = dashi_data::SplitMix64::new(0x5EED_2);
-        let grads: Vec<Vec<f32>> =
-            (0..20).map(|_| (0..4).map(|_| rng.uniform(-1.0, 2.0)).collect()).collect();
+        let grads: Vec<Vec<f32>> = (0..20)
+            .map(|_| (0..4).map(|_| rng.uniform(-1.0, 2.0)).collect())
+            .collect();
 
         let plain = {
             let mut opt = AdamW::new(4, 0.01, 0.9, 0.999, 1e-8, 0.01);
@@ -327,15 +353,20 @@ mod tests {
     #[test]
     fn from_state_with_schedule_resume_is_bit_identical_to_uninterrupted() {
         let mut rng = dashi_data::SplitMix64::new(0x5EED_3);
-        let grads: Vec<Vec<f32>> =
-            (0..20).map(|_| (0..4).map(|_| rng.uniform(-1.0, 2.0)).collect()).collect();
+        let grads: Vec<Vec<f32>> = (0..20)
+            .map(|_| (0..4).map(|_| rng.uniform(-1.0, 2.0)).collect())
+            .collect();
         let sched = LrSchedule::Cosine {
             lr0: 0.05,
             lr_min: 1e-4,
             warmup_steps: 5,
             total_steps: 40,
         };
-        let half = LrSchedule::Halving { lr0: 0.05, lr_min: 1e-6, halve_every: 4 };
+        let half = LrSchedule::Halving {
+            lr0: 0.05,
+            lr_min: 1e-6,
+            halve_every: 4,
+        };
 
         for schedule in [sched, half] {
             let plain = {
@@ -375,10 +406,21 @@ mod tests {
     #[test]
     fn resume_with_a_different_schedule_is_not_bit_identical() {
         let mut rng = dashi_data::SplitMix64::new(0x5EED_4);
-        let grads: Vec<Vec<f32>> =
-            (0..20).map(|_| (0..4).map(|_| rng.uniform(-1.0, 2.0)).collect()).collect();
-        let a = LrSchedule::Cosine { lr0: 0.05, lr_min: 1e-4, warmup_steps: 5, total_steps: 40 };
-        let b = LrSchedule::Cosine { lr0: 0.05, lr_min: 1e-4, warmup_steps: 6, total_steps: 40 };
+        let grads: Vec<Vec<f32>> = (0..20)
+            .map(|_| (0..4).map(|_| rng.uniform(-1.0, 2.0)).collect())
+            .collect();
+        let a = LrSchedule::Cosine {
+            lr0: 0.05,
+            lr_min: 1e-4,
+            warmup_steps: 5,
+            total_steps: 40,
+        };
+        let b = LrSchedule::Cosine {
+            lr0: 0.05,
+            lr_min: 1e-4,
+            warmup_steps: 6,
+            total_steps: 40,
+        };
 
         let run_tail = |sched: LrSchedule| {
             let mut opt = AdamW::with_schedule(4, sched, 0.9, 0.999, 1e-8, 0.01);

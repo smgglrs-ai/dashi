@@ -11,8 +11,8 @@
 pub mod branch;
 pub mod curv;
 pub mod fourier;
-pub mod grokking;
 pub mod gguf_export;
+pub mod grokking;
 pub mod inspect;
 pub mod svd;
 pub mod wnorm;
@@ -73,6 +73,7 @@ pub(crate) mod test_util {
 
     /// `<stem>-store/run-<seed>` — where a run's v2 artifacts live.
     pub(crate) fn store_dir_of(stem: &Path, cfg: &GrokConfig) -> PathBuf {
-        PathBuf::from(format!("{}-store", stem.to_string_lossy())).join(format!("run-{}", cfg.model_seed))
+        PathBuf::from(format!("{}-store", stem.to_string_lossy()))
+            .join(format!("run-{}", cfg.model_seed))
     }
 }

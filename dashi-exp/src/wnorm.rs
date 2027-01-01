@@ -166,7 +166,11 @@ pub struct StepStats {
 impl StepStats {
     pub fn csv_line(&self, lr: f32, wd: f32) -> String {
         let wd_step_l2 = lr as f64 * wd as f64 * self.lat_l2;
-        let ratio = if wd_step_l2 > 0.0 { Some(self.noise_l2 / wd_step_l2) } else { None };
+        let ratio = if wd_step_l2 > 0.0 {
+            Some(self.noise_l2 / wd_step_l2)
+        } else {
+            None
+        };
         format!(
             "{},{:.6},{:.6},{},{},{:.6},{:.6},{:.6},{:.6},{},{}\n",
             self.step,
@@ -243,8 +247,16 @@ pub fn step_stats(plan: &WnormPlan, step: u64) -> Result<StepStats, String> {
         f32_n,
         noise_l2,
         noise_rel: if lat_l2 > 0.0 { noise_l2 / lat_l2 } else { 0.0 },
-        mean_zero_frac: if quant_tensors > 0 { zero_acc / quant_tensors as f64 } else { 0.0 },
-        mean_scale: if quant_tensors > 0 { scale_acc / quant_tensors as f64 } else { 0.0 },
+        mean_zero_frac: if quant_tensors > 0 {
+            zero_acc / quant_tensors as f64
+        } else {
+            0.0
+        },
+        mean_scale: if quant_tensors > 0 {
+            scale_acc / quant_tensors as f64
+        } else {
+            0.0
+        },
         rows,
     })
 }
@@ -275,10 +287,21 @@ pub fn run_wnorm(plan: &WnormPlan) -> Result<WnormOutput, String> {
     summary.push_str("|---:|---:|---:|---:|---:|---:|---:|---:|\n");
     for s in &stats {
         let wd_step_l2 = plan.lr as f64 * plan.wd as f64 * s.lat_l2;
-        let ratio = if wd_step_l2 > 0.0 { format!("{:.1}", s.noise_l2 / wd_step_l2) } else { "—".into() };
+        let ratio = if wd_step_l2 > 0.0 {
+            format!("{:.1}", s.noise_l2 / wd_step_l2)
+        } else {
+            "—".into()
+        };
         summary.push_str(&format!(
             "| {} | {:.4} | {:.4} | {:.4} | {:.4} | {:.4} | {:.5} | {} |\n",
-            s.step, s.lat_l2, s.f32_l2, s.noise_l2, s.noise_rel, s.mean_zero_frac, s.mean_scale, ratio
+            s.step,
+            s.lat_l2,
+            s.f32_l2,
+            s.noise_l2,
+            s.noise_rel,
+            s.mean_zero_frac,
+            s.mean_scale,
+            ratio
         ));
     }
     summary.push_str("\n## Per-tensor detail at the last requested step\n\n");
@@ -290,19 +313,36 @@ pub fn run_wnorm(plan: &WnormPlan) -> Result<WnormOutput, String> {
             let optf = |v: &Option<f32>| v.map(|x| format!("{x:.5}")).unwrap_or_else(|| "—".into());
             summary.push_str(&format!(
                 "| {} | {} | {:.4} | {:.4} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
-                r.name, r.n, r.l2, r.rms, optf(&r.scale), opt(&r.q_l2), opt(&r.noise_l2),
-                opt(&r.noise_rel), opt(&r.noise_mae), opt(&r.zero_frac), opt(&r.plus_frac), opt(&r.minus_frac),
+                r.name,
+                r.n,
+                r.l2,
+                r.rms,
+                optf(&r.scale),
+                opt(&r.q_l2),
+                opt(&r.noise_l2),
+                opt(&r.noise_rel),
+                opt(&r.noise_mae),
+                opt(&r.zero_frac),
+                opt(&r.plus_frac),
+                opt(&r.minus_frac),
             ));
         }
     }
-    Ok(WnormOutput { tensors, steps, summary })
+    Ok(WnormOutput {
+        tensors,
+        steps,
+        summary,
+    })
 }
 
 pub fn write_outputs(plan: &WnormPlan, out_dir: &Path, tag: &str) -> Result<(), String> {
     let out = run_wnorm(plan)?;
     fs::create_dir_all(out_dir).map_err(|e| format!("mkdir {}: {e}", out_dir.display()))?;
-    fs::write(out_dir.join(format!("{tag}-wnorm-tensors.csv")), out.tensors)
-        .map_err(|e| format!("write tensors csv: {e}"))?;
+    fs::write(
+        out_dir.join(format!("{tag}-wnorm-tensors.csv")),
+        out.tensors,
+    )
+    .map_err(|e| format!("write tensors csv: {e}"))?;
     fs::write(out_dir.join(format!("{tag}-wnorm-steps.csv")), out.steps)
         .map_err(|e| format!("write steps csv: {e}"))?;
     fs::write(out_dir.join(format!("{tag}-wnorm-summary.md")), out.summary)
@@ -337,7 +377,10 @@ pub fn parse_steps(spec: &str) -> Result<Vec<u64>, String> {
     }
     let mut v = Vec::new();
     for part in spec.split(',') {
-        let s: u64 = part.trim().parse().map_err(|_| format!("bad step {part:?}"))?;
+        let s: u64 = part
+            .trim()
+            .parse()
+            .map_err(|_| format!("bad step {part:?}"))?;
         v.push(s);
     }
     if v.is_empty() {
@@ -353,7 +396,11 @@ mod tests {
 
     fn small_cfg(ternary: bool) -> GrokConfig {
         GrokConfig {
-            model: if ternary { ModelKind::TinyTernary } else { ModelKind::Tiny },
+            model: if ternary {
+                ModelKind::TinyTernary
+            } else {
+                ModelKind::Tiny
+            },
             p: 13,
             train_frac: 0.4,
             split_seed: 0x5EED_5411,
@@ -424,10 +471,25 @@ mod tests {
         assert_eq!(f.scale, None);
         assert_eq!(f.noise_l2, None);
         // the latent-classifier matches exactly the seven projections
-        for name in ["l0.wq", "l0.wk", "l0.wv", "l0.wo", "l0.w_gate", "l0.w_up", "l0.w_down"] {
+        for name in [
+            "l0.wq",
+            "l0.wk",
+            "l0.wv",
+            "l0.wo",
+            "l0.w_gate",
+            "l0.w_up",
+            "l0.w_down",
+        ] {
             assert!(is_latent_projection(name), "{name}");
         }
-        for name in ["tok_emb", "l0.attn_norm", "l0.attn_sub_norm", "l0.ffn_sub_norm", "final_norm", "lm_head"] {
+        for name in [
+            "tok_emb",
+            "l0.attn_norm",
+            "l0.attn_sub_norm",
+            "l0.ffn_sub_norm",
+            "final_norm",
+            "lm_head",
+        ] {
             assert!(!is_latent_projection(name), "{name}");
         }
     }

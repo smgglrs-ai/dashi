@@ -35,7 +35,10 @@ impl TrainableLayer for RmsNormBlock {
 
     fn forward_into(&self, x: &[f32], out: &mut Vec<f32>) -> Result<(), KernelError> {
         if x.len() != self.w.len() {
-            return Err(KernelError::Shape { expected: self.w.len(), got: x.len() });
+            return Err(KernelError::Shape {
+                expected: self.w.len(),
+                got: x.len(),
+            });
         }
         out.resize(self.w.len(), 0.0);
         rmsnorm_forward_f32(x, &self.w, self.eps, out);
@@ -50,10 +53,16 @@ impl TrainableLayer for RmsNormBlock {
         d_params: &mut Vec<f32>,
     ) -> Result<(), KernelError> {
         if x.len() != self.w.len() {
-            return Err(KernelError::Shape { expected: self.w.len(), got: x.len() });
+            return Err(KernelError::Shape {
+                expected: self.w.len(),
+                got: x.len(),
+            });
         }
         if d_out.len() != self.w.len() {
-            return Err(KernelError::Shape { expected: self.w.len(), got: d_out.len() });
+            return Err(KernelError::Shape {
+                expected: self.w.len(),
+                got: d_out.len(),
+            });
         }
         d_input.resize(self.w.len(), 0.0);
         d_params.resize(self.w.len(), 0.0);
@@ -86,7 +95,9 @@ mod tests {
         let block = RmsNormBlock::new(w.to_vec(), 1e-6);
         let mut d_input = Vec::new();
         let mut d_params = Vec::new();
-        block.backward_into(&x, &d_out, &mut d_input, &mut d_params).unwrap();
+        block
+            .backward_into(&x, &d_out, &mut d_input, &mut d_params)
+            .unwrap();
         let mut d_x_free = vec![0.0f32; 3];
         let mut d_w_free = vec![0.0f32; 3];
         rmsnorm_backward_f32(&x, &w, 1e-6, &d_out, &mut d_x_free, &mut d_w_free);
@@ -107,17 +118,26 @@ mod tests {
         let mut out = Vec::new();
         assert_eq!(
             block.forward_into(&[1.0, 2.0], &mut out),
-            Err(KernelError::Shape { expected: 3, got: 2 })
+            Err(KernelError::Shape {
+                expected: 3,
+                got: 2
+            })
         );
         let mut d_input = Vec::new();
         let mut d_params = Vec::new();
         assert_eq!(
             block.backward_into(&[1.0, 2.0], &[0.0; 3], &mut d_input, &mut d_params),
-            Err(KernelError::Shape { expected: 3, got: 2 })
+            Err(KernelError::Shape {
+                expected: 3,
+                got: 2
+            })
         );
         assert_eq!(
             block.backward_into(&[1.0, 2.0, 3.0], &[0.0; 2], &mut d_input, &mut d_params),
-            Err(KernelError::Shape { expected: 3, got: 2 })
+            Err(KernelError::Shape {
+                expected: 3,
+                got: 2
+            })
         );
     }
 }

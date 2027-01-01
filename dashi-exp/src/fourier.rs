@@ -57,7 +57,10 @@ pub struct DftTable {
 
 impl DftTable {
     pub fn new(p: usize) -> Self {
-        assert!(p >= 3 && p % 2 == 1, "the table assumes odd p (Z_p prime here)");
+        assert!(
+            p >= 3 && p % 2 == 1,
+            "the table assumes odd p (Z_p prime here)"
+        );
         let mut cos_tab = Vec::with_capacity(p);
         let mut sin_tab = Vec::with_capacity(p);
         for j in 0..p {
@@ -65,7 +68,11 @@ impl DftTable {
             cos_tab.push(theta.cos());
             sin_tab.push(theta.sin());
         }
-        DftTable { p, cos_tab, sin_tab }
+        DftTable {
+            p,
+            cos_tab,
+            sin_tab,
+        }
     }
 
     pub fn p(&self) -> usize {
@@ -146,7 +153,9 @@ pub fn aligned_wave(model: &TinyModel, a: u32, b: u32, p: u32) -> Vec<f32> {
     let v = (p + 1) as usize;
     let row = &logits[RESPONSE_POS * v..RESPONSE_POS * v + p as usize];
     let target = tokens[RESPONSE_POS + 1] as usize;
-    (0..p as usize).map(|d| row[(target + d) % p as usize]).collect()
+    (0..p as usize)
+        .map(|d| row[(target + d) % p as usize])
+        .collect()
 }
 
 /// The full analysis of one checkpoint: everything the CSVs and the
@@ -308,7 +317,12 @@ impl FourierPlan {
         cfg.steps = 60_000;
         let mut steps = vec![2000, 10000, 20000];
         steps.extend((60..=100).map(|i| i as u64 * 500));
-        FourierPlan { cfg, ckpt_dir: ckpt_dir.into(), steps, probe_n: FOURIER_PROBE_N }
+        FourierPlan {
+            cfg,
+            ckpt_dir: ckpt_dir.into(),
+            steps,
+            probe_n: FOURIER_PROBE_N,
+        }
     }
 }
 
@@ -323,8 +337,7 @@ pub struct FourierOutput {
 /// Smallest k in the ladder whose restricted loss is within `tol` of the
 /// full loss (the effective-complexity measure; k = bins when never met).
 pub fn k_star(ckpt: &CheckpointFourier, tol: f32) -> usize {
-    ckpt
-        .progress
+    ckpt.progress
         .iter()
         .find(|&&(_, l, _)| l <= ckpt.full_loss + tol)
         .map(|&(k, _, _)| k)
@@ -368,7 +381,11 @@ pub fn run_plan(plan: &FourierPlan) -> Result<FourierOutput, String> {
         }
         for (d, &w) in c.mean_wave.iter().enumerate() {
             let signed = d as i64;
-            let signed = if signed > plan.cfg.p as i64 / 2 { signed - plan.cfg.p as i64 } else { signed };
+            let signed = if signed > plan.cfg.p as i64 / 2 {
+                signed - plan.cfg.p as i64
+            } else {
+                signed
+            };
             waves.push_str(&format!("{},{},{},{:.6}\n", c.step, d, signed, w));
         }
     }
@@ -437,7 +454,10 @@ pub fn run_plan(plan: &FourierPlan) -> Result<FourierOutput, String> {
     for c in &ckpts {
         let mut order: Vec<usize> = (1..c.err_mag.len()).collect();
         order.sort_by(|&x, &y| {
-            c.err_mag[y].partial_cmp(&c.err_mag[x]).unwrap().then(x.cmp(&y))
+            c.err_mag[y]
+                .partial_cmp(&c.err_mag[x])
+                .unwrap()
+                .then(x.cmp(&y))
         });
         let top: Vec<String> = order[..5]
             .iter()
@@ -458,7 +478,13 @@ pub fn run_plan(plan: &FourierPlan) -> Result<FourierOutput, String> {
     }
     summary.push_str("```\n\n");
 
-    Ok(FourierOutput { modes, error_modes, progress, waves, summary })
+    Ok(FourierOutput {
+        modes,
+        error_modes,
+        progress,
+        waves,
+        summary,
+    })
 }
 
 /// The `fourier` subcommand: the replay gate first (bit-equality of the
@@ -475,11 +501,13 @@ pub fn write_outputs(
     fs::create_dir_all(out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
     let mut summary = out.summary;
     summary.insert_str(
-        summary.find("# Fourier decomposition").unwrap() + "# Fourier decomposition — grok-long readout\n\n".len(),
+        summary.find("# Fourier decomposition").unwrap()
+            + "# Fourier decomposition — grok-long readout\n\n".len(),
         &gate,
     );
     let write = |name: &str, text: &str| -> Result<(), String> {
-        fs::write(out_dir.join(name), text).map_err(|e| format!("write {}: {e}", out_dir.join(name).display()))
+        fs::write(out_dir.join(name), text)
+            .map_err(|e| format!("write {}: {e}", out_dir.join(name).display()))
     };
     write("fourier-modes.csv", &out.modes)?;
     write("fourier-error-modes.csv", &out.error_modes)?;
@@ -591,7 +619,11 @@ fn arm_stats(table: &DftTable, all_bins: &[Vec<(f32, f32)>], keep: &[usize]) -> 
         hist[am] += 1;
     }
     let n = all_bins.len() as f32;
-    ArmStats { acc: correct as f32 / n, ce: ce / n, hist }
+    ArmStats {
+        acc: correct as f32 / n,
+        ce: ce / n,
+        hist,
+    }
 }
 
 /// The argmax-error mass at the ±40/±41 lobes of the offset histogram
@@ -675,28 +707,46 @@ pub fn run_ablation(plan: &AblationPlan) -> Result<AblationOutput, String> {
         let mut rows = Vec::new();
         rows.push(("full", NO_TARGET, arm_stats(&table, &all_bins, &all)));
         for &t in plan.targets.iter().chain(std::iter::once(&ctrl)) {
-            rows.push(("drop", t, arm_stats(&table, &all_bins, &keep_all_except(bins, t))));
+            rows.push((
+                "drop",
+                t,
+                arm_stats(&table, &all_bins, &keep_all_except(bins, t)),
+            ));
         }
         rows.push(("best10", NO_TARGET, arm_stats(&table, &all_bins, &best)));
         for &t in plan.targets.iter().chain(std::iter::once(&ctrl)) {
             rows.push((
                 "best10drop",
                 t,
-                arm_stats(&table, &all_bins, &keep_best_excluding(&ranking, 10.min(bins), t)),
+                arm_stats(
+                    &table,
+                    &all_bins,
+                    &keep_best_excluding(&ranking, 10.min(bins), t),
+                ),
             ));
         }
         out_steps.push(StepArms {
             step,
             ctrl,
             rank_of_target,
-            raw: ArmStats { acc: raw_correct as f32 / n, ce: raw_ce / n, hist: raw_hist },
+            raw: ArmStats {
+                acc: raw_correct as f32 / n,
+                ce: raw_ce / n,
+                hist: raw_hist,
+            },
             rows,
         });
     }
 
     let mut table_csv = String::from("step,mode,target,rest_acc,rest_ce,lobe_mass\n");
     let mut offsets = String::from("step,mode,target,offset,share\n");
-    let target_label = |t: usize| if t == NO_TARGET { "none".to_string() } else { t.to_string() };
+    let target_label = |t: usize| {
+        if t == NO_TARGET {
+            "none".to_string()
+        } else {
+            t.to_string()
+        }
+    };
     for s in &out_steps {
         table_csv.push_str(&format!(
             "{},model,none,{:.6},{:.6},{:.6}\n",
@@ -718,13 +768,15 @@ pub fn run_ablation(plan: &AblationPlan) -> Result<AblationOutput, String> {
         }
         let hist_rows: Vec<(String, &ArmStats)> =
             std::iter::once((String::from("model:none"), &s.raw))
-            .chain(
-                s.rows
-                    .iter()
-                    .filter(|(mode, _, _)| *mode == "full" || *mode == "drop")
-                    .map(|(mode, target, st)| (format!("{mode}:{}", target_label(*target)), st)),
-            )
-            .collect();
+                .chain(
+                    s.rows
+                        .iter()
+                        .filter(|(mode, _, _)| *mode == "full" || *mode == "drop")
+                        .map(|(mode, target, st)| {
+                            (format!("{mode}:{}", target_label(*target)), st)
+                        }),
+                )
+                .collect();
         for (tag, st) in &hist_rows {
             let (mode, target) = tag.split_once(':').unwrap();
             for (off, &c) in st.hist.iter().enumerate() {
@@ -825,7 +877,11 @@ pub fn run_ablation(plan: &AblationPlan) -> Result<AblationOutput, String> {
         summary.push('\n');
     }
 
-    Ok(AblationOutput { table: table_csv, offsets, summary })
+    Ok(AblationOutput {
+        table: table_csv,
+        offsets,
+        summary,
+    })
 }
 
 /// The `ablate` subcommand: the replay gate first (shared with the
@@ -841,11 +897,13 @@ pub fn write_ablation_outputs(
     fs::create_dir_all(out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
     let mut summary = out.summary;
     summary.insert_str(
-        summary.find("# Bin-40 ablation").unwrap() + "# Bin-40 ablation — grok-long readout\n\n".len(),
+        summary.find("# Bin-40 ablation").unwrap()
+            + "# Bin-40 ablation — grok-long readout\n\n".len(),
         &gate,
     );
     let write = |name: &str, text: &str| -> Result<(), String> {
-        fs::write(out_dir.join(name), text).map_err(|e| format!("write {}: {e}", out_dir.join(name).display()))
+        fs::write(out_dir.join(name), text)
+            .map_err(|e| format!("write {}: {e}", out_dir.join(name).display()))
     };
     write("bin40-ablation.csv", &out.table)?;
     write("bin40-ablation-offsets.csv", &out.offsets)?;
@@ -940,11 +998,17 @@ mod tests {
     fn parseval_identity_holds_in_f32() {
         for p in [13usize, 97] {
             let t = DftTable::new(p);
-            let wave: Vec<f32> = (0..p).map(|s| ((s * s % 97) as f32).sin() + 0.25 * s as f32).collect();
+            let wave: Vec<f32> = (0..p)
+                .map(|s| ((s * s % 97) as f32).sin() + 0.25 * s as f32)
+                .collect();
             let bins = t.analyze(&wave);
             let time_energy: f32 = wave.iter().map(|x| x * x).sum();
             let freq_energy = bins[0].0 * bins[0].0
-                + 2.0 * bins[1..].iter().map(|&(re, im)| re * re + im * im).sum::<f32>();
+                + 2.0
+                    * bins[1..]
+                        .iter()
+                        .map(|&(re, im)| re * re + im * im)
+                        .sum::<f32>();
             assert!(
                 ((time_energy - freq_energy / p as f32) / time_energy).abs() < 1e-4,
                 "p={p}: time {time_energy} vs freq/p {}",
@@ -956,7 +1020,9 @@ mod tests {
     #[test]
     fn full_reconstruction_round_trips_within_f32_tolerance() {
         let t = DftTable::new(13);
-        let wave: Vec<f32> = (0..13).map(|s| ((s as f32) * 0.7).sin() * 4.0 - 1.0).collect();
+        let wave: Vec<f32> = (0..13)
+            .map(|s| ((s as f32) * 0.7).sin() * 4.0 - 1.0)
+            .collect();
         let bins = t.analyze(&wave);
         let all: Vec<usize> = (0..t.bins()).collect();
         let rec = t.reconstruct(&bins, &all);
@@ -1017,7 +1083,11 @@ mod tests {
         // restricted loss at full k reproduces the raw restricted CE
         let (k_last, l_last, _) = *c.progress.last().unwrap();
         assert_eq!(k_last, cfg.p as usize / 2 + 1);
-        assert!((l_last - c.full_loss).abs() < 0.05, "{l_last} vs {}", c.full_loss);
+        assert!(
+            (l_last - c.full_loss).abs() < 0.05,
+            "{l_last} vs {}",
+            c.full_loss
+        );
         // an untrained model is at chance: CE near ln(p) and beyond +0.25 never
         assert!(c.full_loss > ((cfg.p + 1) as f32).ln() - 1.0);
         // the offset distribution sums to the probe count
@@ -1057,7 +1127,9 @@ mod tests {
         assert_eq!(a.summary, b.summary);
         assert!(a.modes.starts_with("step,kind,k,power\n"));
         assert!(a.error_modes.starts_with("step,k,mag\n"));
-        assert!(a.progress.starts_with("step,k,rest_loss,rest_acc,full_loss\n"));
+        assert!(a
+            .progress
+            .starts_with("step,k,rest_loss,rest_acc,full_loss\n"));
         assert!(a.waves.starts_with("step,delta,offset,mean_logit\n"));
         // rows: steps x (2 kinds x bins + bins + bins + p)
         let bins = cfg.p as usize / 2 + 1;
@@ -1075,12 +1147,23 @@ mod tests {
         fs::write(dir.join("same.csv"), "chronology").unwrap();
         fs::write(dir.join("diff.csv"), "chronologz").unwrap();
         let out2 = dir.join("results2");
-        write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv"))).unwrap();
+        write_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("same.csv")),
+        )
+        .unwrap();
         assert!(fs::read_to_string(out2.join("fourier-summary.md"))
             .unwrap()
             .contains("REPLAY GATE: PASS"));
-        let err = write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("diff.csv")))
-            .unwrap_err();
+        let err = write_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("diff.csv")),
+        )
+        .unwrap_err();
         assert!(err.contains("REPLAY GATE: FAIL"), "{err}");
 
         // a missing checkpoint fails loudly, never silently
@@ -1095,7 +1178,11 @@ mod tests {
         let p = 97usize;
         let t = DftTable::new(p);
         let wave: Vec<f32> = (0..p)
-            .map(|s| ((s * 7 % p) as f32).sin() * 3.0 + ((s * 31 % p) as f32).cos() * 0.5 + s as f32 * 0.01)
+            .map(|s| {
+                ((s * 7 % p) as f32).sin() * 3.0
+                    + ((s * 31 % p) as f32).cos() * 0.5
+                    + s as f32 * 0.01
+            })
             .collect();
         let bins = t.analyze(&wave);
         let via_keep = t.reconstruct(&bins, &keep_all_except(t.bins(), 40));
@@ -1104,7 +1191,11 @@ mod tests {
         let all: Vec<usize> = (0..t.bins()).collect();
         let via_zero = t.reconstruct(&zeroed, &all);
         for (a, b) in via_keep.iter().zip(&via_zero) {
-            assert_eq!(a.to_bits(), b.to_bits(), "zeroing a bin must equal excluding it");
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "zeroing a bin must equal excluding it"
+            );
         }
     }
 
@@ -1167,7 +1258,10 @@ mod tests {
         assert_eq!(keep[..9], [24, 12, 7, 14, 15, 17, 3, 5, 9]);
         assert_eq!(keep[9], 11);
         // a target outside the top-k leaves the plain top-k unchanged
-        assert_eq!(keep_best_excluding(&ranking, 10, 11), ranking[..10].to_vec());
+        assert_eq!(
+            keep_best_excluding(&ranking, 10, 11),
+            ranking[..10].to_vec()
+        );
         // a k larger than the ranking takes everything but the target
         let all_but = keep_best_excluding(&ranking, 20, 12);
         assert_eq!(all_but.len(), 11);
@@ -1178,14 +1272,21 @@ mod tests {
     fn control_bin_is_deterministic_mid_power_and_excluded() {
         let power: Vec<f32> = (0..49).map(|k| ((k * 37 % 49) as f32) + 0.5).collect();
         let c = control_bin(&power, &[39, 40, 41]);
-        assert_eq!(c, control_bin(&power, &[39, 40, 41]), "control bin not pure");
+        assert_eq!(
+            c,
+            control_bin(&power, &[39, 40, 41]),
+            "control bin not pure"
+        );
         assert!(c != 39 && c != 40 && c != 41 && c > 0);
         let mut cands: Vec<f32> = (1..49)
             .filter(|k| ![39usize, 40, 41].contains(k))
             .map(|k| power[k])
             .collect();
         cands.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        assert!((power[c] - cands[(cands.len() - 1) / 2]).abs() < 1e-6, "not the median");
+        assert!(
+            (power[c] - cands[(cands.len() - 1) / 2]).abs() < 1e-6,
+            "not the median"
+        );
         // tiny-p guard: the draw must still exist when every low bin is a target
         let tiny: Vec<f32> = (0..7).map(|k| k as f32).collect();
         let tc = control_bin(&tiny, &[1, 2, 3]);
@@ -1218,22 +1319,32 @@ mod tests {
         assert_eq!(a.table, b.table);
         assert_eq!(a.offsets, b.offsets);
         assert_eq!(a.summary, b.summary);
-        assert!(a.table.starts_with("step,mode,target,rest_acc,rest_ce,lobe_mass\n"));
+        assert!(a
+            .table
+            .starts_with("step,mode,target,rest_acc,rest_ce,lobe_mass\n"));
         assert!(a.offsets.starts_with("step,mode,target,offset,share\n"));
         // per step: model + full + 4 drops + best10 + 4 best10drops = 11 rows
         assert_eq!(a.table.lines().count(), 1 + 3 * 11);
         // the offsets cover the model/full/drop arms, share sums to 1 per arm
-        for (step, mode, target) in [("10", "model", "none"), ("20", "drop", "2"), ("30", "full", "none")] {
+        for (step, mode, target) in [
+            ("10", "model", "none"),
+            ("20", "drop", "2"),
+            ("30", "full", "none"),
+        ] {
             let total: f32 = a
                 .offsets
                 .lines()
                 .skip(1)
                 .filter_map(|l| {
                     let f: Vec<&str> = l.split(',').collect();
-                    (f[0] == step && f[1] == mode && f[2] == target).then(|| f[4].parse::<f32>().unwrap())
+                    (f[0] == step && f[1] == mode && f[2] == target)
+                        .then(|| f[4].parse::<f32>().unwrap())
                 })
                 .sum();
-            assert!((total - 1.0).abs() < 1e-4, "{step} {mode} {target}: shares sum to {total}");
+            assert!(
+                (total - 1.0).abs() < 1e-4,
+                "{step} {mode} {target}: shares sum to {total}"
+            );
         }
 
         // write path + replay gate
@@ -1246,13 +1357,23 @@ mod tests {
         fs::write(dir.join("same.csv"), "chronology").unwrap();
         fs::write(dir.join("diff.csv"), "chronologz").unwrap();
         let out2 = dir.join("results2");
-        write_ablation_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")))
-            .unwrap();
+        write_ablation_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("same.csv")),
+        )
+        .unwrap();
         assert!(fs::read_to_string(out2.join("bin40-ablation-summary.md"))
             .unwrap()
             .contains("REPLAY GATE: PASS"));
-        let err = write_ablation_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("diff.csv")))
-            .unwrap_err();
+        let err = write_ablation_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("diff.csv")),
+        )
+        .unwrap_err();
         assert!(err.contains("REPLAY GATE: FAIL"), "{err}");
 
         // a missing checkpoint and an out-of-range target fail loudly

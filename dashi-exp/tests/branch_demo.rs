@@ -50,16 +50,26 @@ fn scratch_dir(tag: &str) -> PathBuf {
 /// gates run at). `wd` is the branch variable; `steps` the horizon.
 fn base_flags() -> Vec<String> {
     [
-        "--model", "tinymlm",
-        "--p", "13",
-        "--d-model", "16",
-        "--d-ff", "32",
-        "--n-layers", "1",
-        "--batch-size", "8",
-        "--eval-every", "10",
-        "--checkpoint-every", "10",
-        "--resume-every", "20",
-        "--lr", "0.01",
+        "--model",
+        "tinymlm",
+        "--p",
+        "13",
+        "--d-model",
+        "16",
+        "--d-ff",
+        "32",
+        "--n-layers",
+        "1",
+        "--batch-size",
+        "8",
+        "--eval-every",
+        "10",
+        "--checkpoint-every",
+        "10",
+        "--resume-every",
+        "20",
+        "--lr",
+        "0.01",
     ]
     .iter()
     .flat_map(|s| [s.to_string()])
@@ -68,7 +78,10 @@ fn base_flags() -> Vec<String> {
 
 fn run_exp(cwd: &Path, extra: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_dashi-exp"));
-    cmd.arg("run").args(base_flags()).args(extra).current_dir(cwd);
+    cmd.arg("run")
+        .args(base_flags())
+        .args(extra)
+        .current_dir(cwd);
     let out = cmd.output().expect("spawn dashi-exp");
     assert!(
         out.status.success(),
@@ -86,7 +99,10 @@ fn store_of(cwd: &Path, tag: &str) -> PathBuf {
     for entry in fs::read_dir(&root).unwrap() {
         let p = entry.unwrap().path();
         if p.is_dir() {
-            assert!(run_dir.replace(p).is_none(), "more than one run dir in {root:?}");
+            assert!(
+                run_dir.replace(p).is_none(),
+                "more than one run dir in {root:?}"
+            );
         }
     }
     run_dir.unwrap_or_else(|| panic!("no run dir under {root:?}"))
@@ -103,30 +119,48 @@ fn branch_demo_the_first_step_n_branch_experiment() {
     // 1. the plain 80-step reference (wd 0)
     run_exp(&cwd, &["--steps", "80", "--wd", "0", "--tag", "demo-plain"]);
     // 2. the parent: 40 steps at wd 0 — the branch point
-    run_exp(&cwd, &["--steps", "40", "--wd", "0", "--tag", "demo-parent"]);
+    run_exp(
+        &cwd,
+        &["--steps", "40", "--wd", "0", "--tag", "demo-parent"],
+    );
     let parent_store = store_of(&cwd, "demo-parent");
     let resume_path = parent_store.join("resume-40.dshk");
-    assert!(resume_path.is_file(), "the branch point is missing: {resume_path:?}");
+    assert!(
+        resume_path.is_file(),
+        "the branch point is missing: {resume_path:?}"
+    );
     let parent_manifest = stem_of(&cwd, "demo-parent").with_extension("manifest");
 
     // 3. the continuation (same config) — the correctness direction
     run_exp(
         &cwd,
         &[
-            "--steps", "80", "--wd", "0",
-            "--resume", resume_path.to_str().unwrap(),
-            "--parent-manifest", parent_manifest.to_str().unwrap(),
-            "--tag", "demo-cont",
+            "--steps",
+            "80",
+            "--wd",
+            "0",
+            "--resume",
+            resume_path.to_str().unwrap(),
+            "--parent-manifest",
+            parent_manifest.to_str().unwrap(),
+            "--tag",
+            "demo-cont",
         ],
     );
     // 4. the branch: wd 0 -> 0.1 at step 40
     run_exp(
         &cwd,
         &[
-            "--steps", "80", "--wd", "0.1",
-            "--resume", resume_path.to_str().unwrap(),
-            "--parent-manifest", parent_manifest.to_str().unwrap(),
-            "--tag", "demo-branch",
+            "--steps",
+            "80",
+            "--wd",
+            "0.1",
+            "--resume",
+            resume_path.to_str().unwrap(),
+            "--parent-manifest",
+            parent_manifest.to_str().unwrap(),
+            "--tag",
+            "demo-branch",
         ],
     );
 
@@ -158,12 +192,14 @@ fn branch_demo_the_first_step_n_branch_experiment() {
         );
     }
     // the eval records past the branch point: CSV data rows, bit for bit
-    let plain_records =
-        parse_records_csv(&fs::read_to_string(stem_of(&cwd, "demo-plain").with_extension("csv")).unwrap())
-            .unwrap();
-    let cont_records =
-        parse_records_csv(&fs::read_to_string(stem_of(&cwd, "demo-cont").with_extension("csv")).unwrap())
-            .unwrap();
+    let plain_records = parse_records_csv(
+        &fs::read_to_string(stem_of(&cwd, "demo-plain").with_extension("csv")).unwrap(),
+    )
+    .unwrap();
+    let cont_records = parse_records_csv(
+        &fs::read_to_string(stem_of(&cwd, "demo-cont").with_extension("csv")).unwrap(),
+    )
+    .unwrap();
     assert!(!cont_records.is_empty());
     assert_eq!(
         cont_records.iter().map(|r| r.step).collect::<Vec<_>>(),
@@ -172,29 +208,51 @@ fn branch_demo_the_first_step_n_branch_experiment() {
     );
     for c in &cont_records {
         let p = plain_records.iter().find(|r| r.step == c.step).unwrap();
-        assert_eq!(c.train_loss.to_bits(), p.train_loss.to_bits(), "step {}", c.step);
-        assert_eq!(c.train_acc.to_bits(), p.train_acc.to_bits(), "step {}", c.step);
-        assert_eq!(c.val_loss.to_bits(), p.val_loss.to_bits(), "step {}", c.step);
+        assert_eq!(
+            c.train_loss.to_bits(),
+            p.train_loss.to_bits(),
+            "step {}",
+            c.step
+        );
+        assert_eq!(
+            c.train_acc.to_bits(),
+            p.train_acc.to_bits(),
+            "step {}",
+            c.step
+        );
+        assert_eq!(
+            c.val_loss.to_bits(),
+            p.val_loss.to_bits(),
+            "step {}",
+            c.step
+        );
         assert_eq!(c.val_acc.to_bits(), p.val_acc.to_bits(), "step {}", c.step);
     }
 
     // ---- GATE (b): the branch manifest carries the parent citation ----
-    let m = dashi_model::manifest::RunManifest::load(&stem_of(&cwd, "demo-branch").with_extension("manifest"))
-        .unwrap();
+    let m = dashi_model::manifest::RunManifest::load(
+        &stem_of(&cwd, "demo-branch").with_extension("manifest"),
+    )
+    .unwrap();
     assert_eq!(m.resume_from, Some(40));
     assert_eq!(m.payload_get("kind"), Some("grok-branch"));
     assert_eq!(m.payload_get("parent_run"), Some("grok-demo-parent"));
     assert_eq!(m.payload_get("parent_step"), Some("40"));
     assert_eq!(
         m.payload_get("parent_fingerprint").map(|x| x.to_string()),
-        Some(format!("{:#018x}", dashi_data::fingerprint::host_class_fingerprint()))
+        Some(format!(
+            "{:#018x}",
+            dashi_data::fingerprint::host_class_fingerprint()
+        ))
     );
     assert!(m.payload_get("parent_config").unwrap().starts_with("p=13 "));
     assert!(m.payload_get("delta").unwrap().contains("wd: 0 -> 0.1"));
     assert_eq!(m.payload_get("family_root"), Some("grok-demo-branch"));
     // the continuation is a pure resume: empty delta, its own kind
-    let cm = dashi_model::manifest::RunManifest::load(&stem_of(&cwd, "demo-cont").with_extension("manifest"))
-        .unwrap();
+    let cm = dashi_model::manifest::RunManifest::load(
+        &stem_of(&cwd, "demo-cont").with_extension("manifest"),
+    )
+    .unwrap();
     assert_eq!(cm.payload_get("kind"), Some("grok-resume"));
     assert_eq!(cm.payload_get("delta"), Some("-"));
     assert_eq!(cm.payload_get("parent_run"), Some("grok-demo-parent"));
@@ -214,9 +272,10 @@ fn branch_demo_the_first_step_n_branch_experiment() {
         fs::read(cont_store.join("chronology.dshl")).unwrap(),
         "the wd branch is bit-identical to the parent's continuation (gate vacuous)"
     );
-    let branch_records =
-        parse_records_csv(&fs::read_to_string(stem_of(&cwd, "demo-branch").with_extension("csv")).unwrap())
-            .unwrap();
+    let branch_records = parse_records_csv(
+        &fs::read_to_string(stem_of(&cwd, "demo-branch").with_extension("csv")).unwrap(),
+    )
+    .unwrap();
     let mut diverged = false;
     for b in &branch_records {
         if let Some(c) = cont_records.iter().find(|r| r.step == b.step) {

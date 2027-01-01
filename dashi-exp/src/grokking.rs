@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use dashi_data::SplitMix64;
 use dashi_model::checkpoint::{
-    read_range, Checkpoint, CheckpointSchedule, ChronologyError, ChronologyLog, ChronRef,
+    read_range, Checkpoint, CheckpointSchedule, ChronRef, ChronologyError, ChronologyLog,
     LoadedCheckpoint,
 };
 use dashi_model::chronology::StepRecord;
@@ -83,7 +83,9 @@ impl ModelKind {
             "tiny" => Ok(ModelKind::Tiny),
             "tinymlm" => Ok(ModelKind::TinyMLM),
             "tiny-ternary" => Ok(ModelKind::TinyTernary),
-            _ => Err(format!("unknown model {s:?} (expected tiny|tinymlm|tiny-ternary)")),
+            _ => Err(format!(
+                "unknown model {s:?} (expected tiny|tinymlm|tiny-ternary)"
+            )),
         }
     }
 
@@ -143,7 +145,9 @@ impl SchedKind {
             "constant" => Ok(SchedKind::Constant),
             "cosine" => Ok(SchedKind::Cosine),
             "halving" => Ok(SchedKind::Halving),
-            _ => Err(format!("unknown lr schedule {s:?} (expected constant|cosine|halving)")),
+            _ => Err(format!(
+                "unknown lr schedule {s:?} (expected constant|cosine|halving)"
+            )),
         }
     }
 
@@ -287,9 +291,10 @@ impl GrokConfig {
             ModelKind::Tiny | ModelKind::TinyTernary => {
                 Ok(Box::new(TinyModel::from_params(self.tiny_config(), params)))
             }
-            ModelKind::TinyMLM => {
-                Ok(Box::new(TinyMLM::from_params(self.tinymlm_config(), params)))
-            }
+            ModelKind::TinyMLM => Ok(Box::new(TinyMLM::from_params(
+                self.tinymlm_config(),
+                params,
+            ))),
         }
     }
 
@@ -304,9 +309,11 @@ impl GrokConfig {
                 warmup_steps: self.warmup_steps,
                 total_steps: self.steps as u64,
             },
-            SchedKind::Halving => {
-                LrSchedule::Halving { lr0: self.lr, lr_min: self.lr_min, halve_every: self.halve_every }
-            }
+            SchedKind::Halving => LrSchedule::Halving {
+                lr0: self.lr,
+                lr_min: self.lr_min,
+                halve_every: self.halve_every,
+            },
         }
     }
 
@@ -376,7 +383,8 @@ pub fn encode(a: u32, b: u32, p: u32) -> [u32; SEQ_LEN] {
 pub fn pair_is_train(a: u32, b: u32, cfg: &GrokConfig) -> bool {
     let pair = a as u64 * cfg.p as u64 + b as u64;
     let h = mix(pair ^ mix(cfg.split_seed));
-    ((h >> 11) as f64) / ((1u64 << 53) as f64) < cfg.train_frac}
+    ((h >> 11) as f64) / ((1u64 << 53) as f64) < cfg.train_frac
+}
 
 /// The full deterministic dataset: train and val pair lists, both in
 /// ascending `(a, b)` order (a-major).
@@ -400,8 +408,15 @@ impl GrokData {
             }
         }
         assert!(!train_pairs.is_empty() && !val_pairs.is_empty());
-        assert_eq!(train_pairs.len() + val_pairs.len(), (cfg.p * cfg.p) as usize);
-        GrokData { train_pairs, val_pairs, cfg: cfg.clone() }
+        assert_eq!(
+            train_pairs.len() + val_pairs.len(),
+            (cfg.p * cfg.p) as usize
+        );
+        GrokData {
+            train_pairs,
+            val_pairs,
+            cfg: cfg.clone(),
+        }
     }
 
     /// The batch at `step`: B train pairs drawn in SplitMix64 order from a
@@ -508,7 +523,10 @@ pub fn eval_subset(model: &dyn Lm, pairs: &[(u32, u32)], p: u32) -> (f32, f32) {
             correct += 1;
         }
     }
-    (total_loss / pairs.len() as f32, correct as f32 / pairs.len() as f32)
+    (
+        total_loss / pairs.len() as f32,
+        correct as f32 / pairs.len() as f32,
+    )
 }
 
 /// The grokking signature analysis: memorization = first eval step with
@@ -530,7 +548,11 @@ pub fn analyze(records: &[EvalRecord]) -> GrokVerdict {
         verdict.memorization_step = Some(m.step);
         verdict.val_acc_at_memorization = Some(m.val_acc);
         if m.val_acc < MEMORIZE_VAL_ACC_BELOW {
-            if let Some(g) = records.iter().skip_while(|r| r.step < m.step).find(|r| r.val_acc >= GROK_VAL_ACC) {
+            if let Some(g) = records
+                .iter()
+                .skip_while(|r| r.step < m.step)
+                .find(|r| r.val_acc >= GROK_VAL_ACC)
+            {
                 verdict.generalization_step = Some(g.step);
                 verdict.signature_observed = true;
             }
@@ -568,7 +590,10 @@ pub struct RunResult {
 /// changes no recorded bit). `--no-gpu-offload` forces the CPU arm.
 /// Non-ternary models have nothing to offload — silent `None`.
 #[cfg(feature = "cutile")]
-fn build_offload(cfg: &GrokConfig, model: &dyn Lm) -> Option<dashi_model::tiny::gpu_offload::GpuOffload> {
+fn build_offload(
+    cfg: &GrokConfig,
+    model: &dyn Lm,
+) -> Option<dashi_model::tiny::gpu_offload::GpuOffload> {
     if cfg.gpu_offload == OffloadMode::Off || cfg.model != ModelKind::TinyTernary {
         return None;
     }
@@ -632,9 +657,11 @@ pub struct SegmentStart {
 /// branch semantics: a pure resume passes the parent's config (every
 /// recorded bit), a branch passes the delta-applied config.
 pub fn start_resumed(cfg: &GrokConfig, resume_path: &Path) -> Result<SegmentStart, String> {
-    let bytes = fs::read(resume_path).map_err(|e| format!("read {}: {e}", resume_path.display()))?;
+    let bytes =
+        fs::read(resume_path).map_err(|e| format!("read {}: {e}", resume_path.display()))?;
     let ck = match Checkpoint::from_bytes(&bytes)
-        .map_err(|e| format!("parse {}: {e}", resume_path.display()))? {
+        .map_err(|e| format!("parse {}: {e}", resume_path.display()))?
+    {
         LoadedCheckpoint::V2(ck) => ck,
         LoadedCheckpoint::V1(_) => {
             return Err(format!(
@@ -653,8 +680,7 @@ pub fn start_resumed(cfg: &GrokConfig, resume_path: &Path) -> Result<SegmentStar
         return Err(format!(
             "config steps {} must exceed the resume step {} — a segment continues, it \
              cannot stand still",
-            cfg.steps,
-            ck.step
+            cfg.steps, ck.step
         ));
     }
     let model = cfg.build_model_from(ck.params)?;
@@ -666,7 +692,11 @@ pub fn start_resumed(cfg: &GrokConfig, resume_path: &Path) -> Result<SegmentStar
         cfg.eps,
         cfg.weight_decay,
     );
-    Ok(SegmentStart { step: ck.step, model, opt })
+    Ok(SegmentStart {
+        step: ck.step,
+        model,
+        opt,
+    })
 }
 
 /// Continue a run from a loaded resume point to `cfg.steps` — the same
@@ -676,7 +706,11 @@ pub fn start_resumed(cfg: &GrokConfig, resume_path: &Path) -> Result<SegmentStar
 /// the config matches the parent, gated). The segment appends to the
 /// run's own sidecar, which `RunOutput::create_segment` seeded with the
 /// parent's records.
-pub fn run_resumed(cfg: &GrokConfig, start: SegmentStart, out: &mut Option<RunOutput>) -> RunResult {
+pub fn run_resumed(
+    cfg: &GrokConfig,
+    start: SegmentStart,
+    out: &mut Option<RunOutput>,
+) -> RunResult {
     let data = GrokData::new(cfg);
     assert!(
         data.train_pairs.len() >= cfg.batch,
@@ -688,7 +722,15 @@ pub fn run_resumed(cfg: &GrokConfig, start: SegmentStart, out: &mut Option<RunOu
     #[cfg(feature = "cutile")]
     let mut offload = build_offload(cfg, start.model.as_ref());
     #[cfg(feature = "cutile")]
-    let result = run_loop(cfg, &data, start.step, start.model, &mut opt, out, offload.as_mut());
+    let result = run_loop(
+        cfg,
+        &data,
+        start.step,
+        start.model,
+        &mut opt,
+        out,
+        offload.as_mut(),
+    );
     #[cfg(not(feature = "cutile"))]
     let result = run_loop(cfg, &data, start.step, start.model, &mut opt, out);
     result
@@ -734,8 +776,7 @@ fn run_loop(
     mut model: Box<dyn Lm>,
     opt: &mut AdamW,
     out: &mut Option<RunOutput>,
-    #[cfg(feature = "cutile")]
-    mut offload: Option<&mut dashi_model::tiny::gpu_offload::GpuOffload>,
+    #[cfg(feature = "cutile")] mut offload: Option<&mut dashi_model::tiny::gpu_offload::GpuOffload>,
 ) -> RunResult {
     let n_params = model.param_count();
     let mut combine = LocalCombine;
@@ -770,8 +811,10 @@ fn run_loop(
         #[cfg(feature = "cutile")]
         let batch_loss_sum = match offload.as_deref_mut() {
             Some(off) => {
-                let seqs: Vec<Vec<u32>> =
-                    batch.iter().map(|&(a, b)| encode(a, b, cfg.p).to_vec()).collect();
+                let seqs: Vec<Vec<u32>> = batch
+                    .iter()
+                    .map(|&(a, b)| encode(a, b, cfg.p).to_vec())
+                    .collect();
                 let tiny = model
                     .as_ref()
                     .as_any()
@@ -805,7 +848,11 @@ fn run_loop(
         }
     }
     let verdict = analyze(&records);
-    RunResult { records, step_losses, verdict }
+    RunResult {
+        records,
+        step_losses,
+        verdict,
+    }
 }
 
 /// The rung-3 offload det-gate driver (dashi #4, behind the `cutile`
@@ -865,8 +912,10 @@ fn detgate_loop(
                 acc
             }
             Some(off) => {
-                let seqs: Vec<Vec<u32>> =
-                    batch.iter().map(|&(a, b)| encode(a, b, cfg.p).to_vec()).collect();
+                let seqs: Vec<Vec<u32>> = batch
+                    .iter()
+                    .map(|&(a, b)| encode(a, b, cfg.p).to_vec())
+                    .collect();
                 let (loss_sum, grads) = off.batch_step(model, &seqs, d_loss);
                 grad_acc.copy_from_slice(&grads);
                 loss_sum
@@ -884,7 +933,15 @@ fn detgate_loop(
     let verdict = analyze(&records);
     let params = model.params_data().to_vec();
     let opt_state = opt.state();
-    (RunResult { records, step_losses, verdict }, params, opt_state)
+    (
+        RunResult {
+            records,
+            step_losses,
+            verdict,
+        },
+        params,
+        opt_state,
+    )
 }
 
 /// The rung-3 det-gate (dashi #4): the offload switch's EXIT CRITERION —
@@ -962,8 +1019,10 @@ pub fn det_gate_gpu(cfg: &GrokConfig) -> bool {
     {
         let warm = TinyModel::new(cfg.tiny_config());
         let first = data.train_batch(0);
-        let seqs: Vec<Vec<u32>> =
-            first.iter().map(|&(a, b)| encode(a, b, cfg.p).to_vec()).collect();
+        let seqs: Vec<Vec<u32>> = first
+            .iter()
+            .map(|&(a, b)| encode(a, b, cfg.p).to_vec())
+            .collect();
         let _ = offload.batch_step(&warm, &seqs, 1.0 / cfg.batch as f32);
     }
     let t0 = Instant::now();
@@ -991,7 +1050,10 @@ pub fn det_gate_gpu(cfg: &GrokConfig) -> bool {
             && x.val_loss.to_bits() == y.val_loss.to_bits()
             && x.val_acc.to_bits() == y.val_acc.to_bits();
         if !same {
-            println!("det-gate-gpu: driver-vs-production eval record diverged at step {}", x.step);
+            println!(
+                "det-gate-gpu: driver-vs-production eval record diverged at step {}",
+                x.step
+            );
             ok = false;
             break;
         }
@@ -1022,7 +1084,10 @@ pub fn det_gate_gpu(cfg: &GrokConfig) -> bool {
             && x.val_acc.to_bits() == y.val_acc.to_bits();
         if !same {
             rec_div = true;
-            println!("det-gate-gpu: offload-vs-cpu eval record diverged at step {}", x.step);
+            println!(
+                "det-gate-gpu: offload-vs-cpu eval record diverged at step {}",
+                x.step
+            );
             break;
         }
     }
@@ -1037,7 +1102,10 @@ pub fn det_gate_gpu(cfg: &GrokConfig) -> bool {
     }
     if param_mm != 0 {
         ok = false;
-        println!("det-gate-gpu: final weights diverged at {param_mm}/{} elements", params_b.len());
+        println!(
+            "det-gate-gpu: final weights diverged at {param_mm}/{} elements",
+            params_b.len()
+        );
     }
     let opt_same = opt_state_c.step_count == opt_state_b.step_count
         && opt_state_c.m.len() == opt_state_b.m.len()
@@ -1111,9 +1179,14 @@ pub fn parse_records_csv(text: &str) -> Result<Vec<EvalRecord>, String> {
         if f.len() != 5 {
             return Err(format!("bad line: {line:?}"));
         }
-        let step: usize = f[0].trim().parse().map_err(|_| format!("bad step: {line:?}"))?;
+        let step: usize = f[0]
+            .trim()
+            .parse()
+            .map_err(|_| format!("bad step: {line:?}"))?;
         let num = |s: &str| -> Result<f32, String> {
-            s.trim().parse::<f32>().map_err(|_| format!("bad number: {line:?}"))
+            s.trim()
+                .parse::<f32>()
+                .map_err(|_| format!("bad number: {line:?}"))
         };
         records.push(EvalRecord {
             step,
@@ -1167,7 +1240,11 @@ impl RunOutput {
     /// stance: the branch is a new root that SHARES the parent's line).
     /// The recorded fossil streams are read-only: the parent's own files
     /// are never touched.
-    pub fn create_segment(stem: &Path, cfg: &GrokConfig, parent: &ParentProvenance) -> io::Result<Self> {
+    pub fn create_segment(
+        stem: &Path,
+        cfg: &GrokConfig,
+        parent: &ParentProvenance,
+    ) -> io::Result<Self> {
         if cfg.steps as u64 <= parent.step {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -1180,7 +1257,11 @@ impl RunOutput {
         Self::create_with(stem, cfg, Some(parent))
     }
 
-    fn create_with(stem: &Path, cfg: &GrokConfig, parent: Option<&ParentProvenance>) -> io::Result<Self> {
+    fn create_with(
+        stem: &Path,
+        cfg: &GrokConfig,
+        parent: Option<&ParentProvenance>,
+    ) -> io::Result<Self> {
         if let Some(parent_dir) = stem.parent() {
             fs::create_dir_all(parent_dir)?;
         }
@@ -1215,21 +1296,35 @@ impl RunOutput {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "run".into());
-        let mut manifest = dashi_model::manifest::RunManifest::new(
-            tag.clone(),
-            parent.map(|p| p.step),
-        )
-        .payload("kind", parent.map(|p| p.kind()).unwrap_or("grok"))
-        .payload("config", one_line.clone())
-        .payload("dataset_hash", format!("{:#018x}", dashi_data::fingerprint::fnv1a64(&dbuf)))
-        .payload("config_hash", format!("{:#018x}", dashi_data::fingerprint::fnv1a64(one_line.as_bytes())));
+        let mut manifest =
+            dashi_model::manifest::RunManifest::new(tag.clone(), parent.map(|p| p.step))
+                .payload("kind", parent.map(|p| p.kind()).unwrap_or("grok"))
+                .payload("config", one_line.clone())
+                .payload(
+                    "dataset_hash",
+                    format!("{:#018x}", dashi_data::fingerprint::fnv1a64(&dbuf)),
+                )
+                .payload(
+                    "config_hash",
+                    format!(
+                        "{:#018x}",
+                        dashi_data::fingerprint::fnv1a64(one_line.as_bytes())
+                    ),
+                );
         if let Some(p) = parent {
             manifest = manifest
                 .payload("parent_run", p.run.clone())
                 .payload("parent_step", p.step.to_string())
                 .payload("parent_fingerprint", format!("{:#018x}", p.fingerprint))
                 .payload("parent_config", p.config_line.clone())
-                .payload("delta", if p.delta.is_empty() { "-".to_string() } else { p.delta.clone() });
+                .payload(
+                    "delta",
+                    if p.delta.is_empty() {
+                        "-".to_string()
+                    } else {
+                        p.delta.clone()
+                    },
+                );
             if p.kind() == "grok-branch" {
                 // the branch is a NEW experiment identity — a new family
                 // root in the trajectory DAG
@@ -1267,7 +1362,12 @@ impl RunOutput {
         writeln!(
             self.log,
             "[eval {:>6}] train_loss={:.6} train_acc={:.4} val_loss={:.6} val_acc={:.4} (+{:.1}s)",
-            rec.step, rec.train_loss, rec.train_acc, rec.val_loss, rec.val_acc, elapsed.as_secs_f32()
+            rec.step,
+            rec.train_loss,
+            rec.train_acc,
+            rec.val_loss,
+            rec.val_acc,
+            elapsed.as_secs_f32()
         )
         .expect("log write");
         self.log.flush().expect("log flush");
@@ -1290,20 +1390,30 @@ impl RunOutput {
             step: completed,
             config: self.cfg.tiny_config(),
             params: params.to_vec(),
-            chron: ChronRef { first_step: 0, count: completed },
+            chron: ChronRef {
+                first_step: 0,
+                count: completed,
+            },
             opt: None,
         };
         if self.sched.should_save(completed) {
             let path = self.sched.checkpoint_path(self.cfg.model_seed, completed);
             base.save(&path).expect("checkpoint write");
-            writeln!(self.log, "[checkpoint {:>6}] {}", completed, path.display()).expect("log write");
+            writeln!(self.log, "[checkpoint {:>6}] {}", completed, path.display())
+                .expect("log write");
         }
         if self.sched.should_save_resume(completed) {
             let mut ck = base.clone();
             ck.opt = Some(opt.state());
             let path = self.sched.resume_path(self.cfg.model_seed, completed);
             ck.save(&path).expect("resume checkpoint write");
-            writeln!(self.log, "[resume-ckpt {:>6}] {}", completed, path.display()).expect("log write");
+            writeln!(
+                self.log,
+                "[resume-ckpt {:>6}] {}",
+                completed,
+                path.display()
+            )
+            .expect("log write");
         }
         self.log.flush().expect("log flush");
     }
@@ -1383,7 +1493,10 @@ mod tests {
             }
             assert!(seen.iter().all(|&s| s), "some pair in neither split");
             let frac = data.train_pairs.len() as f64 / (cfg.p * cfg.p) as f64;
-            assert!((frac - cfg.train_frac).abs() < 0.05, "train fraction {frac}");
+            assert!(
+                (frac - cfg.train_frac).abs() < 0.05,
+                "train fraction {frac}"
+            );
         }
     }
 
@@ -1412,13 +1525,17 @@ mod tests {
     fn batches_are_train_only_deterministic_and_step_pure() {
         let cfg = GrokConfig::default();
         let data = GrokData::new(&cfg);
-        let train: std::collections::HashSet<(u32, u32)> = data.train_pairs.iter().copied().collect();
+        let train: std::collections::HashSet<(u32, u32)> =
+            data.train_pairs.iter().copied().collect();
         for step in [0usize, 1, 12345] {
             let b1 = data.train_batch(step);
             let b2 = data.train_batch(step);
             assert_eq!(b1, b2, "batch at step {step} not pure");
             assert_eq!(b1.len(), cfg.batch);
-            assert!(b1.iter().all(|p| train.contains(p)), "non-train pair in batch");
+            assert!(
+                b1.iter().all(|p| train.contains(p)),
+                "non-train pair in batch"
+            );
         }
         assert_ne!(data.train_batch(0), data.train_batch(1));
     }
@@ -1429,14 +1546,22 @@ mod tests {
         cfg.batch = 512;
         let data = GrokData::new(&cfg);
         let small_data = GrokData::new(&GrokConfig::default());
-        let train: std::collections::HashSet<(u32, u32)> = data.train_pairs.iter().copied().collect();
+        let train: std::collections::HashSet<(u32, u32)> =
+            data.train_pairs.iter().copied().collect();
         for step in [0usize, 1, 777, 5300] {
             let b1 = data.train_batch(step);
             let b2 = data.train_batch(step);
             assert_eq!(b1, b2, "B=512 batch at step {step} not pure");
             assert_eq!(b1.len(), 512);
-            assert!(b1.iter().all(|p| train.contains(p)), "non-train pair in batch");
-            assert_eq!(&b1[..64], &small_data.train_batch(step)[..], "prefix property broke");
+            assert!(
+                b1.iter().all(|p| train.contains(p)),
+                "non-train pair in batch"
+            );
+            assert_eq!(
+                &b1[..64],
+                &small_data.train_batch(step)[..],
+                "prefix property broke"
+            );
         }
     }
 
@@ -1477,14 +1602,23 @@ mod tests {
                 *m /= b as f32;
             }
 
-            let max_diff = acc.iter().zip(&mean).fold(0.0f32, |d, (&x, &y)| d.max((x - y).abs()));
-            let scale = mean.iter().fold(0.0f32, |s: f32, &x| s.max(x.abs())).max(1e-12);
+            let max_diff = acc
+                .iter()
+                .zip(&mean)
+                .fold(0.0f32, |d, (&x, &y)| d.max((x - y).abs()));
+            let scale = mean
+                .iter()
+                .fold(0.0f32, |s: f32, &x| s.max(x.abs()))
+                .max(1e-12);
             assert!(
                 max_diff / scale < 1e-5,
                 "B={b}: accumulated grad != mean of per-pair grads (max_diff {max_diff}, scale {scale})"
             );
             assert!(loss_sum.is_finite(), "B={b}: non-finite mean batch loss");
-            assert!(acc.iter().all(|g| g.is_finite()), "B={b}: non-finite accumulated grad");
+            assert!(
+                acc.iter().all(|g| g.is_finite()),
+                "B={b}: non-finite accumulated grad"
+            );
         }
     }
 
@@ -1513,7 +1647,10 @@ mod tests {
         let model = TinyModel::new(cfg.tiny_config());
         let (loss, acc) = eval_subset(&model, &data.val_pairs, cfg.p);
         let ln_vocab = ((cfg.p + 1) as f32).ln();
-        assert!((loss - ln_vocab).abs() < 0.5, "init loss {loss} vs ln(vocab) {ln_vocab}");
+        assert!(
+            (loss - ln_vocab).abs() < 0.5,
+            "init loss {loss} vs ln(vocab) {ln_vocab}"
+        );
         assert!(acc < 0.5, "init accuracy {acc} far above chance");
     }
 
@@ -1554,8 +1691,16 @@ mod tests {
             r.step_losses[0].to_bits(),
             r.step_losses[cfg.steps - 1].to_bits()
         );
-        assert_eq!(r.step_losses[0].to_bits(), 0x4033_4c62, "first loss bits drifted");
-        assert_eq!(r.step_losses[cfg.steps - 1].to_bits(), 0x4008_b79e, "final loss bits drifted");
+        assert_eq!(
+            r.step_losses[0].to_bits(),
+            0x4033_4c62,
+            "first loss bits drifted"
+        );
+        assert_eq!(
+            r.step_losses[cfg.steps - 1].to_bits(),
+            0x4008_b79e,
+            "final loss bits drifted"
+        );
     }
 
     #[test]
@@ -1583,7 +1728,11 @@ mod tests {
         assert!(last < first, "no loss decrease: first {first}, last {last}");
         assert!(r1.step_losses.iter().all(|l| l.is_finite()));
         // init at chance: response-position accuracy near 1/vocab
-        assert!(r1.records[0].val_acc < 0.5, "init acc {} far above chance", r1.records[0].val_acc);
+        assert!(
+            r1.records[0].val_acc < 0.5,
+            "init acc {} far above chance",
+            r1.records[0].val_acc
+        );
     }
 
     /// The ternary weight path through the REAL harness: same task, same
@@ -1612,7 +1761,11 @@ mod tests {
         let last = r1.step_losses.iter().rev().take(5).sum::<f32>() / 5.0;
         assert!(last < first, "no loss decrease: first {first}, last {last}");
         assert!(r1.step_losses.iter().all(|l| l.is_finite()));
-        assert!(r1.records[0].val_acc < 0.5, "init acc {} far above chance", r1.records[0].val_acc);
+        assert!(
+            r1.records[0].val_acc < 0.5,
+            "init acc {} far above chance",
+            r1.records[0].val_acc
+        );
     }
 
     /// The ternary trajectory is a DIFFERENT experiment from the f32 one
@@ -1624,7 +1777,10 @@ mod tests {
         tern.model = ModelKind::TinyTernary;
         let f32r = run(&small_cfg(), &mut None);
         let ternr = run(&tern, &mut None);
-        assert_ne!(f32r.step_losses[0].to_bits(), ternr.step_losses[0].to_bits());
+        assert_ne!(
+            f32r.step_losses[0].to_bits(),
+            ternr.step_losses[0].to_bits()
+        );
     }
 
     /// The default arm's identity is UNTOUCHED: one_line() byte-identical
@@ -1634,7 +1790,10 @@ mod tests {
     fn default_model_one_line_has_no_model_field() {
         let cfg = GrokConfig::default();
         let line = cfg.one_line();
-        assert!(!line.contains(" model="), "default one_line grew a model field: {line}");
+        assert!(
+            !line.contains(" model="),
+            "default one_line grew a model field: {line}"
+        );
         let mut mlm = cfg.clone();
         mlm.model = ModelKind::TinyMLM;
         assert!(mlm.one_line().ends_with("model=tinymlm"));
@@ -1646,10 +1805,16 @@ mod tests {
         assert!(!cfg.tiny_config().ternary);
         // and the param vector is a different shape: the ternary manifest
         // is longer (the two sub-norm gains per layer)
-        assert_ne!(tern.build_model().param_count(), cfg.build_model().param_count());
+        assert_ne!(
+            tern.build_model().param_count(),
+            cfg.build_model().param_count()
+        );
         // the kind round-trips through its string (the branch machinery
         // compares config-line model fields)
-        assert_eq!(ModelKind::parse("tiny-ternary").unwrap(), ModelKind::TinyTernary);
+        assert_eq!(
+            ModelKind::parse("tiny-ternary").unwrap(),
+            ModelKind::TinyTernary
+        );
         assert!(ModelKind::parse("ternary").is_err());
     }
 
@@ -1660,36 +1825,54 @@ mod tests {
     fn default_schedule_one_line_is_unchanged_and_scheduled_arms_record_theirs() {
         let cfg = GrokConfig::default();
         let line = cfg.one_line();
-        assert!(!line.contains("lr_schedule="), "default one_line grew a schedule field: {line}");
-        assert!(!line.contains("lr_min="), "default one_line grew lr_min: {line}");
+        assert!(
+            !line.contains("lr_schedule="),
+            "default one_line grew a schedule field: {line}"
+        );
+        assert!(
+            !line.contains("lr_min="),
+            "default one_line grew lr_min: {line}"
+        );
 
         let mut cos = cfg.clone();
         cos.lr_schedule = SchedKind::Cosine;
         cos.lr_min = 1e-5;
         cos.warmup_steps = 750;
         let l = cos.one_line();
-        assert!(l.contains(" lr_schedule=cosine lr_min=0.00001 warmup=750"), "{l}");
+        assert!(
+            l.contains(" lr_schedule=cosine lr_min=0.00001 warmup=750"),
+            "{l}"
+        );
         assert!(l.ends_with("warmup=750"));
 
         let mut hlv = cfg.clone();
         hlv.lr_schedule = SchedKind::Halving;
         hlv.halve_every = 10_000;
         let l = hlv.one_line();
-        assert!(l.contains(" lr_schedule=halving lr_min=0.00000001 halve_every=10000"), "{l}");
+        assert!(
+            l.contains(" lr_schedule=halving lr_min=0.00000001 halve_every=10000"),
+            "{l}"
+        );
         assert!(l.ends_with("halve_every=10000"));
 
         // lr_schedule() builds the dashi-opt schedule from the fields
-        assert_eq!(cos.lr_schedule(), LrSchedule::Cosine {
-            lr0: cos.lr,
-            lr_min: 1e-5,
-            warmup_steps: 750,
-            total_steps: cos.steps as u64,
-        });
-        assert_eq!(hlv.lr_schedule(), LrSchedule::Halving {
-            lr0: hlv.lr,
-            lr_min: 1e-8,
-            halve_every: 10_000,
-        });
+        assert_eq!(
+            cos.lr_schedule(),
+            LrSchedule::Cosine {
+                lr0: cos.lr,
+                lr_min: 1e-5,
+                warmup_steps: 750,
+                total_steps: cos.steps as u64,
+            }
+        );
+        assert_eq!(
+            hlv.lr_schedule(),
+            LrSchedule::Halving {
+                lr0: hlv.lr,
+                lr_min: 1e-8,
+                halve_every: 10_000,
+            }
+        );
         assert_eq!(cfg.lr_schedule(), LrSchedule::Constant(cfg.lr));
     }
 
@@ -1723,7 +1906,10 @@ mod tests {
                 break;
             }
         }
-        assert!(differs, "cosine arm identical to the constant arm (gate vacuous)");
+        assert!(
+            differs,
+            "cosine arm identical to the constant arm (gate vacuous)"
+        );
     }
 
     #[test]
@@ -1798,11 +1984,11 @@ mod tests {
             assert_eq!(a.step, b.step);
         }
 
-        let with_comments = format!(
-            "# a comment line\n# another\n{}",
-            records_csv(&r1.records)
+        let with_comments = format!("# a comment line\n# another\n{}", records_csv(&r1.records));
+        assert_eq!(
+            parse_records_csv(&with_comments).unwrap().len(),
+            r1.records.len()
         );
-        assert_eq!(parse_records_csv(&with_comments).unwrap().len(), r1.records.len());
         assert_eq!(parse_records_csv("").unwrap(), Vec::<EvalRecord>::new());
         assert!(parse_records_csv("0,1.0,0.5\n").is_err());
         assert!(parse_records_csv("0,1.0,0.5,2.0,0.5,x").is_err());
@@ -1832,24 +2018,38 @@ mod tests {
         let chron = dashi_model::checkpoint::read_range(&log_path, 0, cfg.steps as u64).unwrap();
         for (rec, &l) in chron.records().iter().zip(&result.step_losses) {
             assert_eq!(rec.loss.to_bits(), l.to_bits(), "step {}", rec.step);
-            assert_eq!(rec.batch_index, rec.step, "the batch is a pure function of the step");
+            assert_eq!(
+                rec.batch_index, rec.step,
+                "the batch is a pure function of the step"
+            );
             assert!(rec.per_position.is_empty());
         }
 
         // dense model-only checkpoints per checkpoint_every
         for step in [15u64, 30] {
-            let loaded = match dashi_model::checkpoint::Checkpoint::load(&store.join(format!("step-{step}.dshk"))).unwrap() {
+            let loaded = match dashi_model::checkpoint::Checkpoint::load(
+                &store.join(format!("step-{step}.dshk")),
+            )
+            .unwrap()
+            {
                 dashi_model::checkpoint::LoadedCheckpoint::V2(ck) => ck,
                 other => panic!("expected v2, got {other:?}"),
             };
             assert_eq!(loaded.step, step);
             assert!(loaded.opt.is_none());
-            assert_eq!(loaded.chron, dashi_model::checkpoint::ChronRef { first_step: 0, count: step });
+            assert_eq!(
+                loaded.chron,
+                dashi_model::checkpoint::ChronRef {
+                    first_step: 0,
+                    count: step
+                }
+            );
             assert!(loaded.params.iter().all(|x| x.is_finite()));
         }
 
         // resume-grade checkpoints per resume_every, moments as exact bits
-        let rp = dashi_model::checkpoint::Checkpoint::load_resume(&store.join("resume-30.dshk")).unwrap();
+        let rp = dashi_model::checkpoint::Checkpoint::load_resume(&store.join("resume-30.dshk"))
+            .unwrap();
         assert_eq!(rp.step, 30);
         assert_eq!(rp.opt_state.step_count, 30);
         assert_eq!(rp.opt_state.m.len(), rp.model.params.param_count());
@@ -1941,9 +2141,14 @@ mod tests {
         let resume_path = store_b.join("resume-40.dshk");
         assert!(resume_path.is_file(), "missing {resume_path:?}");
 
-        let prov = ParentProvenance::load(&plain_cfg, &resume_path, &stem_b.with_extension("manifest"))
-            .unwrap();
-        assert_eq!(prov.delta, "", "same config modulo steps is a pure resume: {}", prov.delta);
+        let prov =
+            ParentProvenance::load(&plain_cfg, &resume_path, &stem_b.with_extension("manifest"))
+                .unwrap();
+        assert_eq!(
+            prov.delta, "",
+            "same config modulo steps is a pure resume: {}",
+            prov.delta
+        );
         assert_eq!(prov.kind(), "grok-resume");
         let start = start_resumed(&plain_cfg, &resume_path).unwrap();
         assert_eq!(start.step, 40);
@@ -1959,7 +2164,10 @@ mod tests {
             assert_eq!(a.to_bits(), b.to_bits());
         }
         // the segment's eval records are exactly the plain run's records past 40
-        assert_eq!(seg.records.iter().map(|r| r.step).collect::<Vec<_>>(), vec![50, 60, 70, 80]);
+        assert_eq!(
+            seg.records.iter().map(|r| r.step).collect::<Vec<_>>(),
+            vec![50, 60, 70, 80]
+        );
         for (a, b) in plain.records.iter().skip(5).zip(&seg.records) {
             assert_eq!(a.step, b.step);
             assert_eq!(a.train_loss.to_bits(), b.train_loss.to_bits());
@@ -2022,8 +2230,12 @@ mod tests {
         let store_b = crate::test_util::store_dir_of(&stem_b, &parent_cfg);
         let resume_path = store_b.join("resume-40.dshk");
 
-        let prov = ParentProvenance::load(&branch_cfg, &resume_path, &stem_b.with_extension("manifest"))
-            .unwrap();
+        let prov = ParentProvenance::load(
+            &branch_cfg,
+            &resume_path,
+            &stem_b.with_extension("manifest"),
+        )
+        .unwrap();
         assert_eq!(prov.kind(), "grok-branch");
         assert!(prov.delta.contains("wd: 0 -> 0.1"), "delta: {}", prov.delta);
         let start = start_resumed(&branch_cfg, &resume_path).unwrap();
@@ -2037,13 +2249,19 @@ mod tests {
         // bit-identical — the branch is a new root sharing the parent's line
         let parent_bytes = std::fs::read(store_b.join("chronology.dshl")).unwrap();
         let branch_bytes = std::fs::read(store_d.join("chronology.dshl")).unwrap();
-        assert!(branch_bytes.len() > parent_bytes.len(), "branch sidecar shorter than the parent's");
+        assert!(
+            branch_bytes.len() > parent_bytes.len(),
+            "branch sidecar shorter than the parent's"
+        );
         assert_eq!(
             &branch_bytes[..parent_bytes.len()],
             &parent_bytes[..],
             "the branch's sidecar prefix is not the parent's, byte-identical"
         );
-        assert_eq!(dashi_model::checkpoint::log_record_count(&store_d.join("chronology.dshl")).unwrap(), 80);
+        assert_eq!(
+            dashi_model::checkpoint::log_record_count(&store_d.join("chronology.dshl")).unwrap(),
+            80
+        );
 
         // (b) anti-vacuity: the branch's tail DIVERGES from the parent's
         // continuation (the plain run's tail)
@@ -2055,23 +2273,33 @@ mod tests {
                 break;
             }
         }
-        assert!(diverged, "wd 0 -> 0.1 branch is bit-identical to the parent's continuation (gate vacuous)");
+        assert!(
+            diverged,
+            "wd 0 -> 0.1 branch is bit-identical to the parent's continuation (gate vacuous)"
+        );
         assert_ne!(
             std::fs::read(store_a.join("chronology.dshl")).unwrap(),
             std::fs::read(store_d.join("chronology.dshl")).unwrap()
         );
 
         // (c) the manifest carries the full citation
-        let m = dashi_model::manifest::RunManifest::load(&stem_d.with_extension("manifest")).unwrap();
+        let m =
+            dashi_model::manifest::RunManifest::load(&stem_d.with_extension("manifest")).unwrap();
         assert_eq!(m.resume_from, Some(40));
         assert_eq!(m.payload_get("kind"), Some("grok-branch"));
         assert_eq!(m.payload_get("parent_run"), Some("parent"));
         assert_eq!(m.payload_get("parent_step"), Some("40"));
         assert_eq!(
             m.payload_get("parent_fingerprint").map(|x| x.to_string()),
-            Some(format!("{:#018x}", dashi_data::fingerprint::host_class_fingerprint()))
+            Some(format!(
+                "{:#018x}",
+                dashi_data::fingerprint::host_class_fingerprint()
+            ))
         );
-        assert_eq!(m.payload_get("parent_config"), Some(parent_cfg.one_line()).as_deref());
+        assert_eq!(
+            m.payload_get("parent_config"),
+            Some(parent_cfg.one_line()).as_deref()
+        );
         assert!(m.payload_get("delta").unwrap().contains("wd: 0 -> 0.1"));
         assert_eq!(m.payload_get("family_root"), Some("branch"));
         let _ = std::fs::remove_dir_all(&dir);

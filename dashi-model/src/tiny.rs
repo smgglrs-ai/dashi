@@ -39,7 +39,9 @@ use dashi_kernels::glu::{silu_glu_backward, silu_glu_forward};
 use dashi_kernels::linear::{linear_backward, linear_forward};
 use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
 use dashi_kernels::rmsnorm::{rmsnorm_backward_f32, rmsnorm_forward_f32};
-use dashi_kernels::ternary::{ternary_accumulate, ternary_accumulate_transpose, ternary_weight_grad};
+use dashi_kernels::ternary::{
+    ternary_accumulate, ternary_accumulate_transpose, ternary_weight_grad,
+};
 
 use crate::param_store::{Init, ParamSpec, ParamStore};
 
@@ -64,7 +66,16 @@ const EPS: f32 = 1e-6;
 /// byte-identically on feature-off builds, and byte-comparisons across
 /// the two identities are meaningless by declaration.
 #[cfg_attr(not(feature = "cutile"), allow(unused_variables))]
-fn attn_fwd(ternary: bool, t: usize, heads: usize, hd: usize, q: &[f32], k: &[f32], v: &[f32], out: &mut [f32]) {
+fn attn_fwd(
+    ternary: bool,
+    t: usize,
+    heads: usize,
+    hd: usize,
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    out: &mut [f32],
+) {
     #[cfg(feature = "cutile")]
     if ternary {
         dashi_kernels::cutile_rung4::attention_forward_bitexact(t, heads, hd, q, k, v, out);
@@ -90,7 +101,9 @@ fn attn_bwd(
 ) {
     #[cfg(feature = "cutile")]
     if ternary {
-        dashi_kernels::cutile_rung4::attention_backward_bitexact(t, heads, hd, q, k, v, d_out, dq, dk, dv);
+        dashi_kernels::cutile_rung4::attention_backward_bitexact(
+            t, heads, hd, q, k, v, d_out, dq, dk, dv,
+        );
         return;
     }
     attention_backward(t, heads, hd, q, k, v, d_out, dq, dk, dv);
@@ -314,7 +327,10 @@ impl TinyModel {
         assert!(config.n_heads >= 1, "n_heads must be >= 1");
         assert!(config.n_layers >= 1, "n_layers must be >= 1");
         assert!(config.d_ff >= 1, "d_ff must be >= 1");
-        assert!(config.max_seq >= 2, "max_seq must allow a (input, target) pair");
+        assert!(
+            config.max_seq >= 2,
+            "max_seq must allow a (input, target) pair"
+        );
         assert!(
             config.d_model % config.n_heads == 0,
             "d_model {} not divisible by n_heads {}",
@@ -331,26 +347,78 @@ impl TinyModel {
         // b1.58 sub-norms (each adjacent to the projection it feeds —
         // the placement tempura's forward_bitnet_decode reads); it is a
         // NEW model identity, not a variation of the f32 one.
-        let mut specs = vec![ParamSpec::new("tok_emb", vec![config.vocab, d], Init::Constant(0.02))];
+        let mut specs = vec![ParamSpec::new(
+            "tok_emb",
+            vec![config.vocab, d],
+            Init::Constant(0.02),
+        )];
         for l in 0..config.n_layers {
-            specs.push(ParamSpec::new(format!("l{l}.attn_norm"), vec![d], Init::FanIn(1)));
-            specs.push(ParamSpec::new(format!("l{l}.wq"), vec![d, d], Init::FanIn(d)));
-            specs.push(ParamSpec::new(format!("l{l}.wk"), vec![d, d], Init::FanIn(d)));
-            specs.push(ParamSpec::new(format!("l{l}.wv"), vec![d, d], Init::FanIn(d)));
+            specs.push(ParamSpec::new(
+                format!("l{l}.attn_norm"),
+                vec![d],
+                Init::FanIn(1),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.wq"),
+                vec![d, d],
+                Init::FanIn(d),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.wk"),
+                vec![d, d],
+                Init::FanIn(d),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.wv"),
+                vec![d, d],
+                Init::FanIn(d),
+            ));
             if config.ternary {
-                specs.push(ParamSpec::new(format!("l{l}.attn_sub_norm"), vec![d], Init::FanIn(1)));
+                specs.push(ParamSpec::new(
+                    format!("l{l}.attn_sub_norm"),
+                    vec![d],
+                    Init::FanIn(1),
+                ));
             }
-            specs.push(ParamSpec::new(format!("l{l}.wo"), vec![d, d], Init::FanIn(d)));
-            specs.push(ParamSpec::new(format!("l{l}.ffn_norm"), vec![d], Init::FanIn(1)));
-            specs.push(ParamSpec::new(format!("l{l}.w_gate"), vec![f, d], Init::FanIn(d)));
-            specs.push(ParamSpec::new(format!("l{l}.w_up"), vec![f, d], Init::FanIn(d)));
+            specs.push(ParamSpec::new(
+                format!("l{l}.wo"),
+                vec![d, d],
+                Init::FanIn(d),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.ffn_norm"),
+                vec![d],
+                Init::FanIn(1),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.w_gate"),
+                vec![f, d],
+                Init::FanIn(d),
+            ));
+            specs.push(ParamSpec::new(
+                format!("l{l}.w_up"),
+                vec![f, d],
+                Init::FanIn(d),
+            ));
             if config.ternary {
-                specs.push(ParamSpec::new(format!("l{l}.ffn_sub_norm"), vec![f], Init::FanIn(1)));
+                specs.push(ParamSpec::new(
+                    format!("l{l}.ffn_sub_norm"),
+                    vec![f],
+                    Init::FanIn(1),
+                ));
             }
-            specs.push(ParamSpec::new(format!("l{l}.w_down"), vec![d, f], Init::FanIn(f)));
+            specs.push(ParamSpec::new(
+                format!("l{l}.w_down"),
+                vec![d, f],
+                Init::FanIn(f),
+            ));
         }
         specs.push(ParamSpec::new("final_norm", vec![d], Init::FanIn(1)));
-        specs.push(ParamSpec::new("lm_head", vec![config.vocab, d], Init::FanIn(d)));
+        specs.push(ParamSpec::new(
+            "lm_head",
+            vec![config.vocab, d],
+            Init::FanIn(d),
+        ));
 
         let params = ParamStore::from_specs(specs, config.seed);
         let next = |name: &str| params.index_of(name);
@@ -373,7 +441,14 @@ impl TinyModel {
         }
         let final_norm = next("final_norm");
         let lm_head = next("lm_head");
-        TinyModel { config, params, tok_emb, layers, final_norm, lm_head }
+        TinyModel {
+            config,
+            params,
+            tok_emb,
+            layers,
+            final_norm,
+            lm_head,
+        }
     }
 
     pub fn config(&self) -> &TinyConfig {
@@ -452,18 +527,28 @@ impl TinyModel {
         // the identity seam: the ternary model's inspection surface reads
         // the SAME row-softmax the forward ran
         #[cfg(feature = "cutile")]
-        let row_probs: fn(usize, usize, usize, &[f32], &[f32], usize, f32, &mut [f32]) = if c.ternary {
-            dashi_kernels::cutile_rung4::attention_row_probs_bitexact
-        } else {
-            dashi_kernels::attention::attention_row_probs
-        };
+        let row_probs: fn(usize, usize, usize, &[f32], &[f32], usize, f32, &mut [f32]) =
+            if c.ternary {
+                dashi_kernels::cutile_rung4::attention_row_probs_bitexact
+            } else {
+                dashi_kernels::attention::attention_row_probs
+            };
         #[cfg(not(feature = "cutile"))]
         let row_probs: fn(usize, usize, usize, &[f32], &[f32], usize, f32, &mut [f32]) =
             dashi_kernels::attention::attention_row_probs;
         (0..probe.t_len)
             .map(|i| {
                 let mut row = vec![0.0f32; probe.t_len];
-                row_probs(hd, row_stride, offset, &lp.q, &lp.k, i, scale, &mut row[..=i]);
+                row_probs(
+                    hd,
+                    row_stride,
+                    offset,
+                    &lp.q,
+                    &lp.k,
+                    i,
+                    scale,
+                    &mut row[..=i],
+                );
                 row
             })
             .collect()
@@ -511,7 +596,11 @@ impl TinyModel {
     /// computed from the per-position vector by the shared reduction, so it
     /// is bit-identical to [`TinyModel::loss_and_backward`]'s loss on the
     /// same inputs. The capture path's entry ([`crate::train::train_with_capture`]).
-    pub fn loss_per_position_and_backward(&self, tokens: &[u32], d_loss: f32) -> (Vec<f32>, f32, Vec<f32>) {
+    pub fn loss_per_position_and_backward(
+        &self,
+        tokens: &[u32],
+        d_loss: f32,
+    ) -> (Vec<f32>, f32, Vec<f32>) {
         let cache = self.forward_cached(tokens);
         let per_position = self.per_position_from(tokens, &cache);
         let loss = mean_over_positions(&per_position);
@@ -528,7 +617,11 @@ impl TinyModel {
             self.config.max_seq
         );
         for &t in tokens {
-            assert!((t as usize) < self.config.vocab, "token {t} out of vocab {}", self.config.vocab);
+            assert!(
+                (t as usize) < self.config.vocab,
+                "token {t} out of vocab {}",
+                self.config.vocab
+            );
         }
         tokens.len()
     }
@@ -541,7 +634,13 @@ impl TinyModel {
         let hd = d / c.n_heads;
 
         let mut x = vec![0.0f32; t_len * d];
-        embedding_forward(tokens, self.params.view_at(self.tok_emb), c.vocab, d, &mut x);
+        embedding_forward(
+            tokens,
+            self.params.view_at(self.tok_emb),
+            c.vocab,
+            d,
+            &mut x,
+        );
 
         let ternary = c.ternary;
         let mut layers = Vec::with_capacity(c.n_layers);
@@ -552,7 +651,12 @@ impl TinyModel {
 
             let mut normed1 = vec![0.0f32; t_len * d];
             for t in 0..t_len {
-                rmsnorm_forward_f32(&x_in[t * d..(t + 1) * d], w_norm, EPS, &mut normed1[t * d..(t + 1) * d]);
+                rmsnorm_forward_f32(
+                    &x_in[t * d..(t + 1) * d],
+                    w_norm,
+                    EPS,
+                    &mut normed1[t * d..(t + 1) * d],
+                );
             }
             // the ternary path quantizes each latent ONCE per forward
             // (pure function of the params: re-running the forward
@@ -581,9 +685,27 @@ impl TinyModel {
             for t in 0..t_len {
                 let n1_row = &normed1[t * d..(t + 1) * d];
                 if let Some(tc) = &tern {
-                    ternary_accumulate(d, n1_row, &tc.q_wq.codes, tc.q_wq.scale, &mut q[t * d..(t + 1) * d]);
-                    ternary_accumulate(d, n1_row, &tc.q_wk.codes, tc.q_wk.scale, &mut k[t * d..(t + 1) * d]);
-                    ternary_accumulate(d, n1_row, &tc.q_wv.codes, tc.q_wv.scale, &mut v[t * d..(t + 1) * d]);
+                    ternary_accumulate(
+                        d,
+                        n1_row,
+                        &tc.q_wq.codes,
+                        tc.q_wq.scale,
+                        &mut q[t * d..(t + 1) * d],
+                    );
+                    ternary_accumulate(
+                        d,
+                        n1_row,
+                        &tc.q_wk.codes,
+                        tc.q_wk.scale,
+                        &mut k[t * d..(t + 1) * d],
+                    );
+                    ternary_accumulate(
+                        d,
+                        n1_row,
+                        &tc.q_wv.codes,
+                        tc.q_wv.scale,
+                        &mut v[t * d..(t + 1) * d],
+                    );
                 } else {
                     linear_forward(d, d, n1_row, wq, &mut q[t * d..(t + 1) * d]);
                     linear_forward(d, d, n1_row, wk, &mut k[t * d..(t + 1) * d]);
@@ -601,8 +723,19 @@ impl TinyModel {
             if let (Some(tc), Some(i_sub)) = (&mut tern, li.attn_sub_norm) {
                 let w_sub = self.params.view_at(i_sub);
                 for t in 0..t_len {
-                    rmsnorm_forward_f32(&attn_raw[t * d..(t + 1) * d], w_sub, EPS, &mut tc.n_o[t * d..(t + 1) * d]);
-                    ternary_accumulate(d, &tc.n_o[t * d..(t + 1) * d], &tc.q_wo.codes, tc.q_wo.scale, &mut row_out);
+                    rmsnorm_forward_f32(
+                        &attn_raw[t * d..(t + 1) * d],
+                        w_sub,
+                        EPS,
+                        &mut tc.n_o[t * d..(t + 1) * d],
+                    );
+                    ternary_accumulate(
+                        d,
+                        &tc.n_o[t * d..(t + 1) * d],
+                        &tc.q_wo.codes,
+                        tc.q_wo.scale,
+                        &mut row_out,
+                    );
                     // residual add: resid + block_out, residual first operand
                     for e in 0..d {
                         x_attn[t * d + e] = x_attn[t * d + e] + row_out[e];
@@ -621,7 +754,12 @@ impl TinyModel {
             let w_ffn_norm = self.params.view_at(li.ffn_norm);
             let mut normed2 = vec![0.0f32; t_len * d];
             for t in 0..t_len {
-                rmsnorm_forward_f32(&x_attn[t * d..(t + 1) * d], w_ffn_norm, EPS, &mut normed2[t * d..(t + 1) * d]);
+                rmsnorm_forward_f32(
+                    &x_attn[t * d..(t + 1) * d],
+                    w_ffn_norm,
+                    EPS,
+                    &mut normed2[t * d..(t + 1) * d],
+                );
             }
             let w_gate = self.params.view_at(li.w_gate);
             let w_up = self.params.view_at(li.w_up);
@@ -630,8 +768,20 @@ impl TinyModel {
             for t in 0..t_len {
                 let n2_row = &normed2[t * d..(t + 1) * d];
                 if let Some(tc) = &tern {
-                    ternary_accumulate(d, n2_row, &tc.q_gate.codes, tc.q_gate.scale, &mut g[t * f..(t + 1) * f]);
-                    ternary_accumulate(d, n2_row, &tc.q_up.codes, tc.q_up.scale, &mut u[t * f..(t + 1) * f]);
+                    ternary_accumulate(
+                        d,
+                        n2_row,
+                        &tc.q_gate.codes,
+                        tc.q_gate.scale,
+                        &mut g[t * f..(t + 1) * f],
+                    );
+                    ternary_accumulate(
+                        d,
+                        n2_row,
+                        &tc.q_up.codes,
+                        tc.q_up.scale,
+                        &mut u[t * f..(t + 1) * f],
+                    );
                 } else {
                     linear_forward(f, d, n2_row, w_gate, &mut g[t * f..(t + 1) * f]);
                     linear_forward(f, d, n2_row, w_up, &mut u[t * f..(t + 1) * f]);
@@ -646,8 +796,19 @@ impl TinyModel {
             if let (Some(tc), Some(i_sub)) = (&mut tern, li.ffn_sub_norm) {
                 let w_sub = self.params.view_at(i_sub);
                 for t in 0..t_len {
-                    rmsnorm_forward_f32(&h[t * f..(t + 1) * f], w_sub, EPS, &mut tc.n_d[t * f..(t + 1) * f]);
-                    ternary_accumulate(f, &tc.n_d[t * f..(t + 1) * f], &tc.q_down.codes, tc.q_down.scale, &mut ffn_out);
+                    rmsnorm_forward_f32(
+                        &h[t * f..(t + 1) * f],
+                        w_sub,
+                        EPS,
+                        &mut tc.n_d[t * f..(t + 1) * f],
+                    );
+                    ternary_accumulate(
+                        f,
+                        &tc.n_d[t * f..(t + 1) * f],
+                        &tc.q_down.codes,
+                        tc.q_down.scale,
+                        &mut ffn_out,
+                    );
                     for e in 0..d {
                         x_out[t * d + e] = x_out[t * d + e] + ffn_out[e];
                     }
@@ -662,7 +823,21 @@ impl TinyModel {
                 }
             }
 
-            layers.push(LayerCache { x_in, normed1, q, k, v, attn_raw, x_attn, normed2, g, u, h, x_out: x_out.clone(), tern });
+            layers.push(LayerCache {
+                x_in,
+                normed1,
+                q,
+                k,
+                v,
+                attn_raw,
+                x_attn,
+                normed2,
+                g,
+                u,
+                h,
+                x_out: x_out.clone(),
+                tern,
+            });
             x = x_out;
         }
 
@@ -670,14 +845,30 @@ impl TinyModel {
         let w_final = self.params.view_at(self.final_norm);
         let mut normed_f = vec![0.0f32; t_len * d];
         for t in 0..t_len {
-            rmsnorm_forward_f32(&x_final[t * d..(t + 1) * d], w_final, EPS, &mut normed_f[t * d..(t + 1) * d]);
+            rmsnorm_forward_f32(
+                &x_final[t * d..(t + 1) * d],
+                w_final,
+                EPS,
+                &mut normed_f[t * d..(t + 1) * d],
+            );
         }
         let w_lm = self.params.view_at(self.lm_head);
         let mut logits = vec![0.0f32; t_len * c.vocab];
         for t in 0..t_len {
-            linear_forward(c.vocab, d, &normed_f[t * d..(t + 1) * d], w_lm, &mut logits[t * c.vocab..(t + 1) * c.vocab]);
+            linear_forward(
+                c.vocab,
+                d,
+                &normed_f[t * d..(t + 1) * d],
+                w_lm,
+                &mut logits[t * c.vocab..(t + 1) * c.vocab],
+            );
         }
-        ForwardCache { layers, x_final, normed_f, logits }
+        ForwardCache {
+            layers,
+            x_final,
+            normed_f,
+            logits,
+        }
     }
 
     /// Per-position losses from a forward cache — the ONE computation both
@@ -694,7 +885,12 @@ impl TinyModel {
         let mut out = Vec::with_capacity(positions);
         let mut l = 0.0f32;
         for t in 0..positions {
-            ce_fwd(self.config.ternary, &cache.logits[t * v..(t + 1) * v], tokens[t + 1], &mut l);
+            ce_fwd(
+                self.config.ternary,
+                &cache.logits[t * v..(t + 1) * v],
+                tokens[t + 1],
+                &mut l,
+            );
             out.push(l);
         }
         out
@@ -706,7 +902,11 @@ impl TinyModel {
     }
 
     fn backward_from(&self, tokens: &[u32], d_loss: f32, cache: &ForwardCache) -> Vec<f32> {
-        assert!(tokens.len() >= 2, "backward needs at least one (input, target) pair, got {} tokens", tokens.len());
+        assert!(
+            tokens.len() >= 2,
+            "backward needs at least one (input, target) pair, got {} tokens",
+            tokens.len()
+        );
         let t_len = tokens.len();
         let c = &self.config;
         let d = c.d_model;
@@ -731,7 +931,13 @@ impl TinyModel {
             // the d_loss/P scaling is applied ONCE, here, not per position
             let d_ce = d_loss / positions as f32;
             for t in 0..positions {
-                ce_bwd(c.ternary, &cache.logits[t * v..(t + 1) * v], tokens[t + 1], d_ce, &mut d_logits_row);
+                ce_bwd(
+                    c.ternary,
+                    &cache.logits[t * v..(t + 1) * v],
+                    tokens[t + 1],
+                    d_ce,
+                    &mut d_logits_row,
+                );
                 linear_backward(
                     v,
                     d,
@@ -804,8 +1010,21 @@ impl TinyModel {
                 if let (Some(tc), Some(i_sub)) = (lc.tern.as_ref(), li.ffn_sub_norm) {
                     let w_sub = self.params.view_at(i_sub);
                     let d_row = &d_resid[t * d..(t + 1) * d];
-                    ternary_accumulate_transpose(d, f, d_row, &tc.q_down.codes, tc.q_down.scale, &mut d_nd);
-                    ternary_weight_grad(d, f, d_row, &tc.n_d[t * f..(t + 1) * f], &mut d_w_lin[..d * f]);
+                    ternary_accumulate_transpose(
+                        d,
+                        f,
+                        d_row,
+                        &tc.q_down.codes,
+                        tc.q_down.scale,
+                        &mut d_nd,
+                    );
+                    ternary_weight_grad(
+                        d,
+                        f,
+                        d_row,
+                        &tc.n_d[t * f..(t + 1) * f],
+                        &mut d_w_lin[..d * f],
+                    );
                     add_into(&mut grads, off_down, &d_w_lin[..d * f]);
                     rmsnorm_backward_f32(
                         &lc.h[t * f..(t + 1) * f],
@@ -837,11 +1056,37 @@ impl TinyModel {
                     &mut d_u,
                 );
                 if let Some(tc) = lc.tern.as_ref() {
-                    ternary_accumulate_transpose(f, d, &d_g, &tc.q_gate.codes, tc.q_gate.scale, &mut dg_x);
-                    ternary_weight_grad(f, d, &d_g, &lc.normed2[t * d..(t + 1) * d], &mut d_w_lin[..f * d]);
+                    ternary_accumulate_transpose(
+                        f,
+                        d,
+                        &d_g,
+                        &tc.q_gate.codes,
+                        tc.q_gate.scale,
+                        &mut dg_x,
+                    );
+                    ternary_weight_grad(
+                        f,
+                        d,
+                        &d_g,
+                        &lc.normed2[t * d..(t + 1) * d],
+                        &mut d_w_lin[..f * d],
+                    );
                     add_into(&mut grads, off_gate, &d_w_lin[..f * d]);
-                    ternary_accumulate_transpose(f, d, &d_u, &tc.q_up.codes, tc.q_up.scale, &mut du_x);
-                    ternary_weight_grad(f, d, &d_u, &lc.normed2[t * d..(t + 1) * d], &mut d_w_lin[..f * d]);
+                    ternary_accumulate_transpose(
+                        f,
+                        d,
+                        &d_u,
+                        &tc.q_up.codes,
+                        tc.q_up.scale,
+                        &mut du_x,
+                    );
+                    ternary_weight_grad(
+                        f,
+                        d,
+                        &d_u,
+                        &lc.normed2[t * d..(t + 1) * d],
+                        &mut d_w_lin[..f * d],
+                    );
                     add_into(&mut grads, off_up, &d_w_lin[..f * d]);
                 } else {
                     linear_backward(
@@ -896,8 +1141,21 @@ impl TinyModel {
                 if let (Some(tc), Some(i_sub)) = (lc.tern.as_ref(), li.attn_sub_norm) {
                     let w_sub = self.params.view_at(i_sub);
                     let d_row = &d_x_attn[t * d..(t + 1) * d];
-                    ternary_accumulate_transpose(d, d, d_row, &tc.q_wo.codes, tc.q_wo.scale, &mut d_no);
-                    ternary_weight_grad(d, d, d_row, &tc.n_o[t * d..(t + 1) * d], &mut d_w_lin[..d * d]);
+                    ternary_accumulate_transpose(
+                        d,
+                        d,
+                        d_row,
+                        &tc.q_wo.codes,
+                        tc.q_wo.scale,
+                        &mut d_no,
+                    );
+                    ternary_weight_grad(
+                        d,
+                        d,
+                        d_row,
+                        &tc.n_o[t * d..(t + 1) * d],
+                        &mut d_w_lin[..d * d],
+                    );
                     add_into(&mut grads, off_wo, &d_w_lin[..d * d]);
                     rmsnorm_backward_f32(
                         &lc.attn_raw[t * d..(t + 1) * d],
@@ -921,7 +1179,19 @@ impl TinyModel {
                     add_into(&mut grads, off_wo, &d_w_lin[..d * d]);
                 }
             }
-            attn_bwd(c.ternary, t_len, c.n_heads, hd, &lc.q, &lc.k, &lc.v, &d_attn_raw, &mut dq, &mut dk, &mut dv);
+            attn_bwd(
+                c.ternary,
+                t_len,
+                c.n_heads,
+                hd,
+                &lc.q,
+                &lc.k,
+                &lc.v,
+                &d_attn_raw,
+                &mut dq,
+                &mut dk,
+                &mut dv,
+            );
             // residual path first: d_x_in starts as the full d_x_attn
             let mut d_x_in = d_x_attn;
             for t in 0..t_len {
@@ -930,21 +1200,66 @@ impl TinyModel {
                 let dv_row = &dv[t * d..(t + 1) * d];
                 if let Some(tc) = lc.tern.as_ref() {
                     let n1_row = &lc.normed1[t * d..(t + 1) * d];
-                    ternary_accumulate_transpose(d, d, dq_row, &tc.q_wq.codes, tc.q_wq.scale, &mut dq_x);
+                    ternary_accumulate_transpose(
+                        d,
+                        d,
+                        dq_row,
+                        &tc.q_wq.codes,
+                        tc.q_wq.scale,
+                        &mut dq_x,
+                    );
                     ternary_weight_grad(d, d, dq_row, n1_row, &mut d_w_lin[..d * d]);
                     add_into(&mut grads, off_q, &d_w_lin[..d * d]);
-                    ternary_accumulate_transpose(d, d, dk_row, &tc.q_wk.codes, tc.q_wk.scale, &mut dk_x);
+                    ternary_accumulate_transpose(
+                        d,
+                        d,
+                        dk_row,
+                        &tc.q_wk.codes,
+                        tc.q_wk.scale,
+                        &mut dk_x,
+                    );
                     ternary_weight_grad(d, d, dk_row, n1_row, &mut d_w_lin[..d * d]);
                     add_into(&mut grads, off_k, &d_w_lin[..d * d]);
-                    ternary_accumulate_transpose(d, d, dv_row, &tc.q_wv.codes, tc.q_wv.scale, &mut dv_x);
+                    ternary_accumulate_transpose(
+                        d,
+                        d,
+                        dv_row,
+                        &tc.q_wv.codes,
+                        tc.q_wv.scale,
+                        &mut dv_x,
+                    );
                     ternary_weight_grad(d, d, dv_row, n1_row, &mut d_w_lin[..d * d]);
                     add_into(&mut grads, off_v, &d_w_lin[..d * d]);
                 } else {
-                    linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wq, dq_row, &mut dq_x, &mut d_w_lin[..d * d]);
+                    linear_backward(
+                        d,
+                        d,
+                        &lc.normed1[t * d..(t + 1) * d],
+                        wq,
+                        dq_row,
+                        &mut dq_x,
+                        &mut d_w_lin[..d * d],
+                    );
                     add_into(&mut grads, off_q, &d_w_lin[..d * d]);
-                    linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wk, dk_row, &mut dk_x, &mut d_w_lin[..d * d]);
+                    linear_backward(
+                        d,
+                        d,
+                        &lc.normed1[t * d..(t + 1) * d],
+                        wk,
+                        dk_row,
+                        &mut dk_x,
+                        &mut d_w_lin[..d * d],
+                    );
                     add_into(&mut grads, off_k, &d_w_lin[..d * d]);
-                    linear_backward(d, d, &lc.normed1[t * d..(t + 1) * d], wv, dv_row, &mut dv_x, &mut d_w_lin[..d * d]);
+                    linear_backward(
+                        d,
+                        d,
+                        &lc.normed1[t * d..(t + 1) * d],
+                        wv,
+                        dv_row,
+                        &mut dv_x,
+                        &mut d_w_lin[..d * d],
+                    );
                     add_into(&mut grads, off_v, &d_w_lin[..d * d]);
                 }
                 // d_normed1 = (d_q + d_k) + d_v, q/k/v order — fixed
@@ -970,7 +1285,13 @@ impl TinyModel {
         // ---- embedding: the kernel zeroes the target region and
         // scatter-adds positions ascending — the spec's accumulation order.
         let emb = self.params.entry(self.tok_emb);
-        embedding_backward(tokens, &d_resid, c.vocab, d, &mut grads[emb.offset..emb.offset + c.vocab * d]);
+        embedding_backward(
+            tokens,
+            &d_resid,
+            c.vocab,
+            d,
+            &mut grads[emb.offset..emb.offset + c.vocab * d],
+        );
         grads
     }
 }
@@ -1015,12 +1336,17 @@ mod tests {
     }
 
     fn tern_config() -> TinyConfig {
-        TinyConfig { ternary: true, ..tiny_config() }
+        TinyConfig {
+            ternary: true,
+            ..tiny_config()
+        }
     }
 
     fn tiny_tokens(seed: u64, len: usize, vocab: u32) -> Vec<u32> {
         let mut rng = SplitMix64::new(seed);
-        (0..len).map(|_| (rng.next_u64() % vocab as u64) as u32).collect()
+        (0..len)
+            .map(|_| (rng.next_u64() % vocab as u64) as u32)
+            .collect()
     }
 
     #[test]
@@ -1058,12 +1384,26 @@ mod tests {
         let model = TinyModel::new(tiny_config());
         let tokens = tiny_tokens(7, 12, 16);
         let grads = model.backward(&tokens, 1.0);
-        for name in ["tok_emb", "l0.attn_norm", "l0.wq", "l0.wo", "l0.ffn_norm", "l0.w_gate", "l0.w_down", "l1.wv", "final_norm", "lm_head"] {
+        for name in [
+            "tok_emb",
+            "l0.attn_norm",
+            "l0.wq",
+            "l0.wo",
+            "l0.ffn_norm",
+            "l0.w_gate",
+            "l0.w_down",
+            "l1.wv",
+            "final_norm",
+            "lm_head",
+        ] {
             let g = model.params.view(name);
             let off = model.params.offset_of(name);
             let norm: f32 = g.iter().map(|x| x.abs()).sum();
             assert!(norm > 0.0, "{name} got all-zero gradient");
-            assert!(g.iter().all(|x| x.is_finite()), "{name} has non-finite gradient");
+            assert!(
+                g.iter().all(|x| x.is_finite()),
+                "{name} has non-finite gradient"
+            );
             let _ = off;
         }
         assert!(grads.iter().all(|x| x.is_finite()));
@@ -1072,7 +1412,16 @@ mod tests {
     #[test]
     fn config_validation_panics() {
         let result = std::panic::catch_unwind(|| {
-            TinyModel::new(TinyConfig { vocab: 16, d_model: 30, n_heads: 4, n_layers: 1, d_ff: 4, max_seq: 8, seed: 1, ternary: false })
+            TinyModel::new(TinyConfig {
+                vocab: 16,
+                d_model: 30,
+                n_heads: 4,
+                n_layers: 1,
+                d_ff: 4,
+                max_seq: 8,
+                seed: 1,
+                ternary: false,
+            })
         });
         assert!(result.is_err());
     }
@@ -1149,7 +1498,10 @@ mod tests {
         for &l in &per {
             total += l;
         }
-        assert_eq!((total / per.len() as f32).to_bits(), model.loss(&tokens).to_bits());
+        assert_eq!(
+            (total / per.len() as f32).to_bits(),
+            model.loss(&tokens).to_bits()
+        );
     }
 
     #[test]
@@ -1204,7 +1556,11 @@ mod tests {
             assert_eq!(lp.x_attn.len(), lp.x_in.len());
             assert_eq!(lp.x_out.len(), lp.x_in.len());
             if l + 1 < probe.layers.len() {
-                assert_eq!(lp.x_out, probe.layers[l + 1].x_in, "layer {l} output != next input");
+                assert_eq!(
+                    lp.x_out,
+                    probe.layers[l + 1].x_in,
+                    "layer {l} output != next input"
+                );
             } else {
                 assert_eq!(lp.x_out, probe.x_final, "last layer output != x_final");
             }
@@ -1216,7 +1572,10 @@ mod tests {
         let model = TinyModel::new(tiny_config());
         let tokens = tiny_tokens(0xCE, 9, 16);
         let probe = model.forward_probe(&tokens);
-        let (n_heads, hd) = (tiny_config().n_heads, tiny_config().d_model / tiny_config().n_heads);
+        let (n_heads, hd) = (
+            tiny_config().n_heads,
+            tiny_config().d_model / tiny_config().n_heads,
+        );
         for layer in 0..tiny_config().n_layers {
             for head in 0..n_heads {
                 let probs = model.attention_probs(&probe, layer, head);
@@ -1226,7 +1585,10 @@ mod tests {
                 for (i, row) in probs.iter().enumerate() {
                     let sum: f32 = row[..=i].iter().sum();
                     assert!((sum - 1.0).abs() < 1e-5, "row {i} sums to {sum}");
-                    assert!(row[i + 1..].iter().all(|&x| x == 0.0), "row {i} has mass past the diagonal");
+                    assert!(
+                        row[i + 1..].iter().all(|&x| x == 0.0),
+                        "row {i} has mass past the diagonal"
+                    );
                     assert!(row[..=i].iter().all(|x| x.is_finite()));
                 }
                 // the probs must reproduce the attention output: attn_row_i =
@@ -1236,7 +1598,8 @@ mod tests {
                     for e in 0..hd {
                         let mut acc = 0.0f32;
                         for j in 0..=i {
-                            acc += probs[i][j] * probe.layers[layer].v[j * n_heads * hd + head * hd + e];
+                            acc += probs[i][j]
+                                * probe.layers[layer].v[j * n_heads * hd + head * hd + e];
                         }
                         let want = probe.layers[layer].attn_raw[i * n_heads * hd + head * hd + e];
                         assert!(
@@ -1275,16 +1638,36 @@ mod tests {
         let d = tiny_config().d_model;
         let f = tiny_config().d_ff;
         let n = tiny_config().n_layers;
-        assert_eq!(tern.params.param_count(), f32m.params.param_count() + n * (d + f));
-        for name in ["l0.attn_sub_norm", "l1.attn_sub_norm", "l0.ffn_sub_norm", "l1.ffn_sub_norm"] {
-            assert_eq!(tern.params.view(name).len(), if name.contains("ffn_sub") { f } else { d });
+        assert_eq!(
+            tern.params.param_count(),
+            f32m.params.param_count() + n * (d + f)
+        );
+        for name in [
+            "l0.attn_sub_norm",
+            "l1.attn_sub_norm",
+            "l0.ffn_sub_norm",
+            "l1.ffn_sub_norm",
+        ] {
+            assert_eq!(
+                tern.params.view(name).len(),
+                if name.contains("ffn_sub") { f } else { d }
+            );
         }
         // the f32 manifest carries no sub-norm entries (names, not
         // lookups — index_of panics on absence, which is the f32 path's
         // behavior for these names)
-        let f32_names: Vec<&str> = f32m.params.manifest().iter().map(|e| e.name.as_str()).collect();
+        let f32_names: Vec<&str> = f32m
+            .params
+            .manifest()
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert!(!f32_names.iter().any(|&n| n.ends_with("sub_norm")));
-        assert!(tern.params.manifest().iter().any(|e| e.name == "l0.attn_sub_norm"));
+        assert!(tern
+            .params
+            .manifest()
+            .iter()
+            .any(|e| e.name == "l0.attn_sub_norm"));
         // the ternary model resolves the f32 names too — same weights,
         // same order, with the sub-norms interleaved
         assert_eq!(tern.params.view("l0.wq").len(), d * d);
@@ -1341,8 +1724,14 @@ mod tests {
             let off = model.params.offset_of(name);
             let len = model.params.view(name).len();
             let g = &grads[off..off + len];
-            assert!(g.iter().any(|x| x.abs() > 0.0), "{name} got all-zero gradient");
-            assert!(g.iter().all(|x| x.is_finite()), "{name} has non-finite gradient");
+            assert!(
+                g.iter().any(|x| x.abs() > 0.0),
+                "{name} got all-zero gradient"
+            );
+            assert!(
+                g.iter().all(|x| x.is_finite()),
+                "{name} has non-finite gradient"
+            );
         }
         assert!(grads.iter().all(|x| x.is_finite()));
     }
@@ -1457,7 +1846,14 @@ mod tests {
                     dp_step(&mut params, &mut grads, &mut combine, &mut opt).unwrap();
                 }
                 losses.push(loss.to_bits());
-                param_bits.push(model.params.data().iter().map(|x| x.to_bits()).collect::<Vec<u32>>());
+                param_bits.push(
+                    model
+                        .params
+                        .data()
+                        .iter()
+                        .map(|x| x.to_bits())
+                        .collect::<Vec<u32>>(),
+                );
             }
             (losses, param_bits)
         };
@@ -1475,7 +1871,8 @@ mod tests {
         assert_eq!(model.forward(&tokens), rebuilt.forward(&tokens));
         // the f32 manifest cannot swallow a ternary parameter vector
         let tern_params = model.params.data().to_vec();
-        let result = std::panic::catch_unwind(move || TinyModel::from_params(tiny_config(), tern_params));
+        let result =
+            std::panic::catch_unwind(move || TinyModel::from_params(tiny_config(), tern_params));
         assert!(result.is_err());
     }
 

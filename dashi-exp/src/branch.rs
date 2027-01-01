@@ -13,7 +13,7 @@
 //! exist); across runs a DAG emerges. Step-1 branches are today's
 //! config-sweep arms (each a fresh family root by construction); the
 //! step-N branch is the scientific instrument: "branch from checkpoint X,
-    //! change one variable" — e.g. from the grok-long step-37.5k
+//! change one variable" — e.g. from the grok-long step-37.5k
 //! pre-transition fossil.
 //!
 //! The delta convention: every `one_line()` field that differs between
@@ -78,7 +78,10 @@ impl ParentProvenance {
         let config_line = m
             .payload_get("config")
             .ok_or_else(|| {
-                format!("{} carries no config line — incomplete provenance", parent_manifest.display())
+                format!(
+                    "{} carries no config line — incomplete provenance",
+                    parent_manifest.display()
+                )
             })?
             .to_string();
 
@@ -99,7 +102,8 @@ impl ParentProvenance {
         let bytes = std::fs::read(resume_path)
             .map_err(|e| format!("read {}: {e}", resume_path.display()))?;
         let ck = match Checkpoint::from_bytes(&bytes)
-            .map_err(|e| format!("parse {}: {e}", resume_path.display()))? {
+            .map_err(|e| format!("parse {}: {e}", resume_path.display()))?
+        {
             LoadedCheckpoint::V2(ck) => ck,
             LoadedCheckpoint::V1(_) => {
                 return Err(format!(
@@ -169,7 +173,9 @@ fn config_model_kind(config_line: &str) -> &'static str {
 /// the same formatter, so equal fields are equal strings.
 pub fn config_delta(parent_line: &str, segment_line: &str) -> String {
     fn fields(line: &str) -> Vec<(&str, &str)> {
-        line.split_whitespace().filter_map(|f| f.split_once('=')).collect()
+        line.split_whitespace()
+            .filter_map(|f| f.split_once('='))
+            .collect()
     }
     let old = fields(parent_line);
     let new = fields(segment_line);
@@ -204,7 +210,11 @@ mod tests {
     fn delta_reports_changed_fields_and_excludes_steps() {
         let parent = "p=13 B=8 steps=40 lr=0.01 wd=0 eval_every=10";
         let same_longer = "p=13 B=8 steps=80 lr=0.01 wd=0 eval_every=10";
-        assert_eq!(config_delta(parent, same_longer), "", "steps alone is not a delta");
+        assert_eq!(
+            config_delta(parent, same_longer),
+            "",
+            "steps alone is not a delta"
+        );
 
         let branch = "p=13 B=8 steps=80 lr=0.01 wd=0.1 eval_every=10 model=tinymlm";
         let d = config_delta(parent, branch);
@@ -221,7 +231,10 @@ mod tests {
     fn model_kind_reads_the_optional_field() {
         assert_eq!(config_model_kind("p=97 wd=0.1"), "tiny");
         assert_eq!(config_model_kind("p=97 wd=0.1 model=tinymlm"), "tinymlm");
-        assert_eq!(config_model_kind("p=97 wd=0.1 model=tiny-ternary"), "tiny-ternary");
+        assert_eq!(
+            config_model_kind("p=97 wd=0.1 model=tiny-ternary"),
+            "tiny-ternary"
+        );
     }
 
     /// The ternary parent regression: a tiny-ternary parent's config line
@@ -293,7 +306,8 @@ mod tests {
         assert!(err.contains("different architecture"), "{err}");
 
         // missing manifest fails closed (the BOM discipline)
-        let err = ParentProvenance::load(&seg_cfg, &resume_path, &dir.join("nope.manifest")).unwrap_err();
+        let err =
+            ParentProvenance::load(&seg_cfg, &resume_path, &dir.join("nope.manifest")).unwrap_err();
         assert!(err.contains("parent manifest"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }

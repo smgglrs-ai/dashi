@@ -64,10 +64,12 @@ fn main() {
         eprintln!("bad resume_every");
         std::process::exit(2);
     });
-    let fnum = |i: usize, name: &str| f32::from_str(&parse(i, name)).unwrap_or_else(|_| {
-        eprintln!("bad {name}");
-        std::process::exit(2);
-    });
+    let fnum = |i: usize, name: &str| {
+        f32::from_str(&parse(i, name)).unwrap_or_else(|_| {
+            eprintln!("bad {name}");
+            std::process::exit(2);
+        })
+    };
     let tp = TrainParams {
         lr: fnum(8, "lr"),
         beta1: fnum(9, "beta1"),
@@ -75,11 +77,13 @@ fn main() {
         eps: fnum(11, "eps"),
         weight_decay: fnum(12, "wd"),
         schedule: if args.len() == 14 {
-            Some(dashi_model::train::parse_schedule_line(&parse(13, "schedule-line"))
-                .unwrap_or_else(|e| {
-                    eprintln!("bad schedule-line: {e}");
-                    std::process::exit(2);
-                }))
+            Some(
+                dashi_model::train::parse_schedule_line(&parse(13, "schedule-line"))
+                    .unwrap_or_else(|e| {
+                        eprintln!("bad schedule-line: {e}");
+                        std::process::exit(2);
+                    }),
+            )
         } else {
             None
         },
@@ -92,7 +96,10 @@ fn main() {
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
             l.split_whitespace()
-                .map(|t| t.parse::<u32>().unwrap_or_else(|_| panic!("bad token {t:?}")))
+                .map(|t| {
+                    t.parse::<u32>()
+                        .unwrap_or_else(|_| panic!("bad token {t:?}"))
+                })
                 .collect()
         })
         .collect();

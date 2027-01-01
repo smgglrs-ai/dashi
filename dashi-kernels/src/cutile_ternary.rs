@@ -328,8 +328,6 @@ pub mod kernels {
         d_latent.store(acc);
     }
 
-
-
     /// Batched ternary accumulate, WIDE (order-preserving coalescing, the
     /// extract form): one program per output element (the rung-1 grid),
     /// but the operands load as W-wide tiles and the serial j-ascending
@@ -555,10 +553,16 @@ impl CutileTernary {
         k: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if out.size() < m * n || x.size() < m * k || codes.size() < n * k {
-            return Err(KernelError::Shape { expected: m * n, got: out.size() });
+            return Err(KernelError::Shape {
+                expected: m * n,
+                got: out.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -599,10 +603,16 @@ impl CutileTernary {
         k: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_x.size() < m * k || d_y.size() < m * n || codes.size() < n * k {
-            return Err(KernelError::Shape { expected: m * k, got: d_x.size() });
+            return Err(KernelError::Shape {
+                expected: m * k,
+                got: d_x.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -642,10 +652,16 @@ impl CutileTernary {
         k: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_latent.size() < n * k || d_y.size() < m * n || x.size() < m * k {
-            return Err(KernelError::Shape { expected: n * k, got: d_latent.size() });
+            return Err(KernelError::Shape {
+                expected: n * k,
+                got: d_latent.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -685,10 +701,16 @@ impl CutileTernary {
         len: usize,
     ) -> Result<(), KernelError> {
         if len == 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if scale_out.size() < 1 || codes.size() < len || latent.size() < len {
-            return Err(KernelError::Shape { expected: len, got: codes.size() });
+            return Err(KernelError::Shape {
+                expected: len,
+                got: codes.size(),
+            });
         }
         let stream = &self.stream;
         let mk_scale_view = || -> Tensor<f32> {
@@ -741,10 +763,16 @@ impl CutileTernary {
         w: usize,
     ) -> Result<(), KernelError> {
         if len == 0 || w == 0 || len % w != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if scale_out.size() < 1 || codes.size() < len || latent.size() < len {
-            return Err(KernelError::Shape { expected: len, got: codes.size() });
+            return Err(KernelError::Shape {
+                expected: len,
+                got: codes.size(),
+            });
         }
         let stream = &self.stream;
         let mk_scale_view = || -> Tensor<f32> {
@@ -813,10 +841,16 @@ impl CutileTernary {
         w: usize,
     ) -> Result<(), KernelError> {
         if len == 0 || w == 0 || len % w != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if scale_out.size() < 1 || codes.size() < len || latent.size() < len {
-            return Err(KernelError::Shape { expected: len, got: codes.size() });
+            return Err(KernelError::Shape {
+                expected: len,
+                got: codes.size(),
+            });
         }
         let mk_scale_view = || -> Tensor<f32> {
             unsafe {
@@ -877,10 +911,16 @@ impl CutileTernary {
         w: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_x.size() < m * k || d_y.size() < m * n || codes.size() < n * k {
-            return Err(KernelError::Shape { expected: m * k, got: d_x.size() });
+            return Err(KernelError::Shape {
+                expected: m * k,
+                got: d_x.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -921,10 +961,16 @@ impl CutileTernary {
         w: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_x.size() < m * k || d_y.size() < m * n || codes.size() < n * k {
-            return Err(KernelError::Shape { expected: m * k, got: d_x.size() });
+            return Err(KernelError::Shape {
+                expected: m * k,
+                got: d_x.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -963,10 +1009,16 @@ impl CutileTernary {
         w: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_latent.size() < n * k || d_y.size() < m * n || x.size() < m * k {
-            return Err(KernelError::Shape { expected: n * k, got: d_latent.size() });
+            return Err(KernelError::Shape {
+                expected: n * k,
+                got: d_latent.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -1010,10 +1062,16 @@ impl CutileTernary {
         w: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 || w == 0 || seq == 0 || k % w != 0 || m % seq != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if d_latent.size() < n * k || d_y.size() < m * n || x.size() < m * k {
-            return Err(KernelError::Shape { expected: n * k, got: d_latent.size() });
+            return Err(KernelError::Shape {
+                expected: n * k,
+                got: d_latent.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -1045,7 +1103,10 @@ impl CutileTernary {
         n: usize,
     ) -> Result<(), KernelError> {
         if n == 0 || out.size() < n || x.size() < n {
-            return Err(KernelError::Shape { expected: n, got: out.size() });
+            return Err(KernelError::Shape {
+                expected: n,
+                got: out.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -1061,7 +1122,6 @@ impl CutileTernary {
             .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
     }
-
 
     /// The WIDE forward accumulate (order-preserving coalescing, the
     /// extract form): bit-identical to looping
@@ -1080,10 +1140,16 @@ impl CutileTernary {
         w: usize,
     ) -> Result<(), KernelError> {
         if k == 0 || m == 0 || n == 0 || w == 0 || k % w != 0 {
-            return Err(KernelError::Shape { expected: 1, got: 0 });
+            return Err(KernelError::Shape {
+                expected: 1,
+                got: 0,
+            });
         }
         if out.size() < m * n || x.size() < m * k || codes.size() < n * k {
-            return Err(KernelError::Shape { expected: m * n, got: out.size() });
+            return Err(KernelError::Shape {
+                expected: m * n,
+                got: out.size(),
+            });
         }
         let stream = &self.stream;
         let out_view: Tensor<f32> = unsafe {
@@ -1181,4 +1247,3 @@ pub fn bitexact_exp(x: f32) -> f32 {
     p = p * p;
     p
 }
-

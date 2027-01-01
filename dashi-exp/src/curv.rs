@@ -38,9 +38,14 @@ pub fn parse_csv(text: &str) -> Result<Vec<EvalRow>, String> {
         if f.len() != 5 {
             return Err(format!("bad data row ({} fields): {line:?}", f.len()));
         }
-        let step: u64 = f[0].trim().parse().map_err(|_| format!("bad step {line:?}"))?;
+        let step: u64 = f[0]
+            .trim()
+            .parse()
+            .map_err(|_| format!("bad step {line:?}"))?;
         let num = |i: usize| -> Result<f32, String> {
-            f[i].trim().parse::<f32>().map_err(|_| format!("bad field {line:?}"))
+            f[i].trim()
+                .parse::<f32>()
+                .map_err(|_| format!("bad field {line:?}"))
         };
         let row = EvalRow {
             step,
@@ -81,7 +86,13 @@ impl CurvRow {
         let opt = |v: &Option<f64>| v.map(|x| format!("{x:.6}")).unwrap_or_default();
         format!(
             "{},{},{:.6},{},{},{:.6},{}\n",
-            self.step, self.rel, self.val_acc, opt(&self.d_acc), opt(&self.d2_acc), self.val_ce, opt(&self.d_ce),
+            self.step,
+            self.rel,
+            self.val_acc,
+            opt(&self.d_acc),
+            opt(&self.d2_acc),
+            self.val_ce,
+            opt(&self.d_ce),
         )
     }
 }
@@ -91,7 +102,11 @@ pub const CURV_HEADER: &str = "step,rel,val_acc,d_acc,d2_acc,val_ce,d_ce\n";
 /// Curvature over [center - half, center + half], with per-interval
 /// differences (the recorded eval cadence — 250 for every grok arm — is
 /// the interval unit; mixed cadences are refused).
-pub fn curvature(rows: &[EvalRow], center: u64, half: u64) -> Result<(Vec<CurvRow>, String), String> {
+pub fn curvature(
+    rows: &[EvalRow],
+    center: u64,
+    half: u64,
+) -> Result<(Vec<CurvRow>, String), String> {
     if rows.len() < 2 {
         return Err("need at least two eval rows".into());
     }
@@ -136,13 +151,13 @@ pub fn curvature(rows: &[EvalRow], center: u64, half: u64) -> Result<(Vec<CurvRo
     }
     // window summary: the curvature peak (max |d2|), the largest single
     // climb, and the CE trend
-    let peak = out.iter().filter_map(|r| r.d2_acc.map(|d| (d.abs(), r))).fold(
-        None::<(f64, &CurvRow)>,
-        |best, (d, r)| match best {
+    let peak = out
+        .iter()
+        .filter_map(|r| r.d2_acc.map(|d| (d.abs(), r)))
+        .fold(None::<(f64, &CurvRow)>, |best, (d, r)| match best {
             Some((bd, _)) if bd >= d => best,
             _ => Some((d, r)),
-        },
-    );
+        });
     let max_climb = out.iter().filter_map(|r| r.d_acc.map(|d| (d, r))).fold(
         None::<(f64, &CurvRow)>,
         |best, (d, r)| match best {
@@ -207,7 +222,13 @@ mod tests {
         // a mini S-curve: flat 0.40, climb to 0.95, flat; CE mirrors it
         (0..=10)
             .map(|i| {
-                let acc = if i < 4 { 0.40 } else if i < 8 { 0.40 + 0.14 * (i - 4) as f32 } else { 0.95 };
+                let acc = if i < 4 {
+                    0.40
+                } else if i < 8 {
+                    0.40 + 0.14 * (i - 4) as f32
+                } else {
+                    0.95
+                };
                 let ce = 2.5 - 2.0 * (acc - 0.4);
                 EvalRow {
                     step: i as u64 * 250,
@@ -222,13 +243,16 @@ mod tests {
 
     #[test]
     fn parse_rejects_garbage_and_orders() {
-        let rows = parse_csv("# c\nstep,train_loss,train_acc,val_loss,val_acc\n0,1,2,3,4\n250,1,2,3,5\n").unwrap();
+        let rows =
+            parse_csv("# c\nstep,train_loss,train_acc,val_loss,val_acc\n0,1,2,3,4\n250,1,2,3,5\n")
+                .unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].val_acc, 5.0);
         assert!(parse_csv("step,train_loss,train_acc,val_loss,val_acc\n").is_err());
         assert!(parse_csv("no header\n0,1,2,3,4\n").is_err());
         assert!(
-            parse_csv("step,train_loss,train_acc,val_loss,val_acc\n250,1,2,3,4\n0,1,2,3,4\n").is_err(),
+            parse_csv("step,train_loss,train_acc,val_loss,val_acc\n250,1,2,3,4\n0,1,2,3,4\n")
+                .is_err(),
             "non-ascending steps refused"
         );
         assert!(parse_csv("step,train_loss,train_acc,val_loss,val_acc\n0,1,2,3\n").is_err());

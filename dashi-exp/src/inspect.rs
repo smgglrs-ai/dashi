@@ -74,16 +74,21 @@ impl StreamCheckpoint {
             let loaded = dashi_model::checkpoint::Checkpoint::from_bytes(bytes)
                 .map_err(|e| format!("DSHK parse: {e}"))?;
             return match loaded {
-                dashi_model::checkpoint::LoadedCheckpoint::V2(ck) => {
-                    Ok(StreamCheckpoint { step: ck.step, params: ck.params })
-                }
-                dashi_model::checkpoint::LoadedCheckpoint::V1(v1) => {
-                    Ok(StreamCheckpoint { step: v1.step, params: v1.params })
-                }
+                dashi_model::checkpoint::LoadedCheckpoint::V2(ck) => Ok(StreamCheckpoint {
+                    step: ck.step,
+                    params: ck.params,
+                }),
+                dashi_model::checkpoint::LoadedCheckpoint::V1(v1) => Ok(StreamCheckpoint {
+                    step: v1.step,
+                    params: v1.params,
+                }),
             };
         }
         if bytes.len() < 16 {
-            return Err(format!("{} bytes, shorter than the 16-byte header", bytes.len()));
+            return Err(format!(
+                "{} bytes, shorter than the 16-byte header",
+                bytes.len()
+            ));
         }
         let step = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
         let n = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
@@ -114,10 +119,18 @@ impl StreamCheckpoint {
     /// magic dispatch, so a directory may mix them freely.
     pub fn load_step(ckpt_dir: &Path, step: u64) -> Result<Self, String> {
         let bin = ckpt_dir.join(format!("step-{step:06}.bin"));
-        let path = if bin.is_file() { bin } else { ckpt_dir.join(format!("step-{step}.dshk")) };
+        let path = if bin.is_file() {
+            bin
+        } else {
+            ckpt_dir.join(format!("step-{step}.dshk"))
+        };
         let ck = StreamCheckpoint::load(&path)?;
         if ck.step != step {
-            return Err(format!("{}: header says step {}, requested {step}", path.display(), ck.step));
+            return Err(format!(
+                "{}: header says step {}, requested {step}",
+                path.display(),
+                ck.step
+            ));
         }
         Ok(ck)
     }
@@ -330,7 +343,13 @@ impl DeltaRow {
     pub fn csv_line(&self) -> String {
         format!(
             "{},{},{},{},{:.9},{:.9},{:.9}",
-            self.from_step, self.to_step, self.scope, self.site, self.abs_delta, self.rel_delta, self.share
+            self.from_step,
+            self.to_step,
+            self.scope,
+            self.site,
+            self.abs_delta,
+            self.rel_delta,
+            self.share
         )
     }
 }
@@ -349,14 +368,21 @@ pub fn layers_csv(rows: &[DeltaRow]) -> String {
 /// `l{L}.ffn` = after the FFN). `scope` = `all` (every position) or `resp`
 /// (the response position only).
 fn site_acts(probe: &dashi_model::tiny::ProbeCache, site: &str, resp_only: bool) -> Vec<f32> {
-    let d = probe.layers.first().map(|l| l.x_in.len() / probe.t_len).unwrap_or(0);
+    let d = probe
+        .layers
+        .first()
+        .map(|l| l.x_in.len() / probe.t_len)
+        .unwrap_or(0);
     let positions: Vec<usize> = if resp_only {
         vec![RESPONSE_POS]
     } else {
         (0..probe.t_len).collect()
     };
     let slice = |v: &[f32]| -> Vec<f32> {
-        positions.iter().flat_map(|&t| v[t * d..(t + 1) * d].to_vec()).collect()
+        positions
+            .iter()
+            .flat_map(|&t| v[t * d..(t + 1) * d].to_vec())
+            .collect()
     };
     if site == "emb" {
         return slice(&probe.layers[0].x_in);
@@ -376,7 +402,10 @@ pub fn analyze_layers(
     steps: &[u64],
     probe_n: usize,
 ) -> Result<Vec<DeltaRow>, String> {
-    assert!(steps.len() >= 2, "layer localization needs at least two checkpoints");
+    assert!(
+        steps.len() >= 2,
+        "layer localization needs at least two checkpoints"
+    );
     assert!(
         steps.windows(2).all(|w| w[0] < w[1]),
         "layer localization steps must be strictly ascending"
@@ -474,7 +503,12 @@ pub fn attn_csv(rows: &[AttnRow]) -> String {
     s
 }
 
-pub fn analyze_attn(cfg: &GrokConfig, ckpt_dir: &Path, steps: &[u64], probe_n: usize) -> Result<Vec<AttnRow>, String> {
+pub fn analyze_attn(
+    cfg: &GrokConfig,
+    ckpt_dir: &Path,
+    steps: &[u64],
+    probe_n: usize,
+) -> Result<Vec<AttnRow>, String> {
     let config = cfg.tiny_config();
     let pairs = probe_pairs(cfg, true, probe_n);
     let mut rows = Vec::new();
@@ -545,7 +579,11 @@ pub fn top_offsets(model: &TinyModel, pairs: &[(u32, u32)], p: u32, k: usize) ->
         .enumerate()
         .map(|(off, &c)| {
             let signed = off as i64;
-            let signed = if signed > p as i64 / 2 { signed - p as i64 } else { signed };
+            let signed = if signed > p as i64 / 2 {
+                signed - p as i64
+            } else {
+                signed
+            };
             (signed as i32, c as f32 / n)
         })
         .collect();
@@ -559,11 +597,7 @@ pub fn top_offsets(model: &TinyModel, pairs: &[(u32, u32)], p: u32, k: usize) ->
 /// no-carry partial solution is a step function (100% below p, 0% above);
 /// other structures (wrap-at-the-wrong-modulus, coarse grids) read
 /// differently. Returns `(sum, n_probes, acc)` for every sum with probes.
-pub fn sum_profile(
-    model: &TinyModel,
-    pairs: &[(u32, u32)],
-    p: u32,
-) -> Vec<(u32, usize, f32)> {
+pub fn sum_profile(model: &TinyModel, pairs: &[(u32, u32)], p: u32) -> Vec<(u32, usize, f32)> {
     let v = (p + 1) as usize;
     let max_sum = 2 * (p - 1);
     let mut correct = vec![0u32; max_sum as usize + 1];
@@ -588,7 +622,13 @@ pub fn sum_profile(
     }
     (0..=max_sum)
         .filter(|&s| total[s as usize] > 0)
-        .map(|s| (s as u32, total[s as usize] as usize, correct[s as usize] as f32 / total[s as usize] as f32))
+        .map(|s| {
+            (
+                s as u32,
+                total[s as usize] as usize,
+                correct[s as usize] as f32 / total[s as usize] as f32,
+            )
+        })
         .collect()
 }
 
@@ -678,9 +718,25 @@ pub struct InspectionOutput {
 pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
     let carry = probe_pairs(&plan.cfg, true, plan.carry_probe_n);
     let nocarry = probe_pairs(&plan.cfg, false, plan.carry_probe_n);
-    let carry_rows = analyze_carry(&plan.cfg, &plan.ckpt_dir, &plan.carry_steps, &carry, &nocarry)?;
-    let delta_rows = analyze_layers(&plan.cfg, &plan.ckpt_dir, &plan.layer_steps, plan.layer_probe_n)?;
-    let attn_rows = analyze_attn(&plan.cfg, &plan.ckpt_dir, &plan.attn_steps, plan.attn_probe_n)?;
+    let carry_rows = analyze_carry(
+        &plan.cfg,
+        &plan.ckpt_dir,
+        &plan.carry_steps,
+        &carry,
+        &nocarry,
+    )?;
+    let delta_rows = analyze_layers(
+        &plan.cfg,
+        &plan.ckpt_dir,
+        &plan.layer_steps,
+        plan.layer_probe_n,
+    )?;
+    let attn_rows = analyze_attn(
+        &plan.cfg,
+        &plan.ckpt_dir,
+        &plan.attn_steps,
+        plan.attn_probe_n,
+    )?;
 
     // error-offset characterization at sentinel checkpoints (must exist in
     // the carry scan — they are drawn from it)
@@ -704,7 +760,11 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
             for (off, &c) in hist.iter().enumerate() {
                 if c > 0 {
                     let signed = off as i64;
-                    let signed = if signed > plan.cfg.p as i64 / 2 { signed - plan.cfg.p as i64 } else { signed };
+                    let signed = if signed > plan.cfg.p as i64 / 2 {
+                        signed - plan.cfg.p as i64
+                    } else {
+                        signed
+                    };
                     offsets_csv.push_str(&format!(
                         "{},{},{},{}\n",
                         step,
@@ -720,9 +780,7 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
                 .map(|(o, f)| format!("{o:+}×{:.1}%", f * 100.0))
                 .collect::<Vec<_>>()
                 .join(", ");
-            offsets_summary.push_str(&format!(
-                "step {step} {class}: top offsets [{top_s}]\n"
-            ));
+            offsets_summary.push_str(&format!("step {step} {class}: top offsets [{top_s}]\n"));
         }
         let profile = sum_profile(&model, &pooled, plan.cfg.p);
         let mut runs: Vec<String> = Vec::new();
@@ -733,7 +791,11 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
                     run_lo = Some(s);
                 }
             } else if let Some(lo) = run_lo.take() {
-                runs.push(if lo == s - 1 { format!("{lo}") } else { format!("{lo}-{}", s - 1) });
+                runs.push(if lo == s - 1 {
+                    format!("{lo}")
+                } else {
+                    format!("{lo}-{}", s - 1)
+                });
             }
             sums_csv.push_str(&format!("{},{},{},{:.4}\n", step, s, n, acc));
         }
@@ -742,7 +804,11 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
         }
         sums_summary.push_str(&format!(
             "step {step}: sums (a+b) with accuracy ≥ 50%: {}\n",
-            if runs.is_empty() { "none".to_string() } else { runs.join(", ") }
+            if runs.is_empty() {
+                "none".to_string()
+            } else {
+                runs.join(", ")
+            }
         ));
     }
 
@@ -758,7 +824,10 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
     ));
     summary.push_str("| step | carry acc | no-carry acc |\n|---:|---:|---:|\n");
     for r in &carry_rows {
-        summary.push_str(&format!("| {} | {:.4} | {:.4} |\n", r.step, r.carry_acc, r.nocarry_acc));
+        summary.push_str(&format!(
+            "| {} | {:.4} | {:.4} |\n",
+            r.step, r.carry_acc, r.nocarry_acc
+        ));
     }
     summary.push('\n');
     for (name, t) in [("10%", 0.10), ("50%", 0.50), ("90%", 0.90)] {
@@ -794,8 +863,13 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
 
     summary.push_str("## Attention at the response position\n\n");
     summary.push_str("Attention probabilities over (a, b, '=') at the '=' position,\n");
-    summary.push_str(&format!("carry val probes ({}), per layer/head and step:\n\n", plan.attn_probe_n));
-    summary.push_str("| step | layer | head | p(a) | p(b) | p(=) |\n|---:|---:|---:|---:|---:|---:|\n");
+    summary.push_str(&format!(
+        "carry val probes ({}), per layer/head and step:\n\n",
+        plan.attn_probe_n
+    ));
+    summary.push_str(
+        "| step | layer | head | p(a) | p(b) | p(=) |\n|---:|---:|---:|---:|---:|---:|\n",
+    );
     for r in &attn_rows {
         summary.push_str(&format!(
             "| {} | {} | {} | {:.4} | {:.4} | {:.4} |\n",
@@ -804,7 +878,9 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
     }
     summary.push('\n');
     summary.push_str("## Error offsets — what the plateau solution computes\n\n");
-    summary.push_str("Signed `(argmax − target) mod 97` offset distribution (top 6 per class):\n\n```\n");
+    summary.push_str(
+        "Signed `(argmax − target) mod 97` offset distribution (top 6 per class):\n\n```\n",
+    );
     summary.push_str(&offsets_summary);
     summary.push_str("```\n\n");
     summary.push_str("## Per-sum accuracy profile\n\n");
@@ -826,7 +902,10 @@ pub fn run_plan(plan: &InspectPlan) -> Result<InspectionOutput, String> {
 /// The replay gate: bit-equality of a regenerated chronology against the
 /// recorded one — a mismatch is a determinism BUG and aborts loudly.
 /// `None` on either side skips the gate (the summary says so).
-pub fn replay_gate(recorded_csv: Option<&Path>, replay_csv: Option<&Path>) -> Result<String, String> {
+pub fn replay_gate(
+    recorded_csv: Option<&Path>,
+    replay_csv: Option<&Path>,
+) -> Result<String, String> {
     if let (Some(recorded), Some(replay)) = (recorded_csv, replay_csv) {
         let a = fs::read(recorded).map_err(|e| format!("read {}: {e}", recorded.display()))?;
         let b = fs::read(replay).map_err(|e| format!("read {}: {e}", replay.display()))?;
@@ -846,7 +925,9 @@ pub fn replay_gate(recorded_csv: Option<&Path>, replay_csv: Option<&Path>) -> Re
             ))
         }
     } else {
-        Ok(String::from("REPLAY GATE: SKIPPED (no replay CSV supplied).\n\n"))
+        Ok(String::from(
+            "REPLAY GATE: SKIPPED (no replay CSV supplied).\n\n",
+        ))
     }
 }
 
@@ -872,10 +953,14 @@ pub fn write_outputs(
         let mut band_note = String::new();
         match dashi_model::manifest::RunManifest::load(&manifest_path) {
             Ok(m) => {
-                if let Err(e) = dashi_model::manifest::RunManifest::check_host_class(&m, allow_host_mismatch) {
+                if let Err(e) =
+                    dashi_model::manifest::RunManifest::check_host_class(&m, allow_host_mismatch)
+                {
                     return Err(format!("HOST-CLASS GATE: FAIL — {e}"));
                 }
-                if allow_host_mismatch && m.fingerprint != dashi_data::fingerprint::host_class_fingerprint() {
+                if allow_host_mismatch
+                    && m.fingerprint != dashi_data::fingerprint::host_class_fingerprint()
+                {
                     band_note = format!(
                         " BAND-CLASS OVERRIDE: the recorded fingerprint {:#018x} does not match \
                          this host — this comparison is a band-class fact, not a bit-class fact.\n",
@@ -925,11 +1010,13 @@ pub fn write_outputs(
     fs::create_dir_all(out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
     let mut summary = out.summary;
     summary.insert_str(
-        summary.find("# Transition inspection").unwrap() + "# Transition inspection — grok-long\n\n".len(),
+        summary.find("# Transition inspection").unwrap()
+            + "# Transition inspection — grok-long\n\n".len(),
         &gate,
     );
     let write = |name: &str, text: &str| -> Result<(), String> {
-        fs::write(out_dir.join(name), text).map_err(|e| format!("write {}: {e}", out_dir.join(name).display()))
+        fs::write(out_dir.join(name), text)
+            .map_err(|e| format!("write {}: {e}", out_dir.join(name).display()))
     };
     write("inspection-carry.csv", &out.carry)?;
     write("inspection-layers.csv", &out.layers)?;
@@ -998,11 +1085,21 @@ mod tests {
         assert_eq!(carry.len(), 200);
         assert_eq!(nocarry.len(), 200);
         assert_eq!(carry, probe_pairs(&cfg, true, 200), "carry probe not pure");
-        assert_eq!(nocarry, probe_pairs(&cfg, false, 200), "nocarry probe not pure");
+        assert_eq!(
+            nocarry,
+            probe_pairs(&cfg, false, 200),
+            "nocarry probe not pure"
+        );
         assert!(carry.iter().all(|&(a, b)| is_carry(a, b, cfg.p)));
         assert!(nocarry.iter().all(|&(a, b)| !is_carry(a, b, cfg.p)));
-        assert!(carry.iter().all(|&(a, b)| !pair_is_train(a, b, &cfg)), "train pair in carry probe");
-        assert!(nocarry.iter().all(|&(a, b)| !pair_is_train(a, b, &cfg)), "train pair in nocarry probe");
+        assert!(
+            carry.iter().all(|&(a, b)| !pair_is_train(a, b, &cfg)),
+            "train pair in carry probe"
+        );
+        assert!(
+            nocarry.iter().all(|&(a, b)| !pair_is_train(a, b, &cfg)),
+            "train pair in nocarry probe"
+        );
         let set: HashSet<_> = carry.iter().chain(nocarry.iter()).collect();
         assert_eq!(set.len(), 400, "duplicate probe pair");
         let mixed = mixed_probe_pairs(&cfg, 10);
@@ -1040,7 +1137,10 @@ mod tests {
         }
         // the rebuilt model forwards identically
         let tokens = [1u32, 2, 13, 3];
-        assert_eq!(ck.model(small_cfg().tiny_config()).forward(&tokens), model.forward(&tokens));
+        assert_eq!(
+            ck.model(small_cfg().tiny_config()).forward(&tokens),
+            model.forward(&tokens)
+        );
 
         // truncated
         let truncated = &bytes[..bytes.len() - 4];
@@ -1172,11 +1272,19 @@ mod tests {
         let pairs = mixed_probe_pairs(&cfg, 100);
         let profile = sum_profile(&model, &pairs, cfg.p);
         assert!(profile.len() <= (2 * (cfg.p - 1) + 1) as usize);
-        assert_eq!(profile.iter().map(|&(_, n, _)| n).sum::<usize>(), pairs.len());
-        assert!(profile.windows(2).all(|w| w[0].0 < w[1].0), "sums not ascending/unique");
+        assert_eq!(
+            profile.iter().map(|&(_, n, _)| n).sum::<usize>(),
+            pairs.len()
+        );
+        assert!(
+            profile.windows(2).all(|w| w[0].0 < w[1].0),
+            "sums not ascending/unique"
+        );
         assert!(profile.iter().all(|&(s, _, _)| s <= 2 * (cfg.p - 1)));
         assert_eq!(profile, sum_profile(&model, &pairs, cfg.p));
-        assert!(profile.iter().all(|&(_, n, acc)| n > 0 && acc >= 0.0 && acc <= 1.0));
+        assert!(profile
+            .iter()
+            .all(|&(_, n, acc)| n > 0 && acc >= 0.0 && acc <= 1.0));
     }
 
     /// End-to-end on a tiny synthetic stream: the full plan runs, and TWO
@@ -1212,7 +1320,9 @@ mod tests {
         assert_eq!(a.offsets, b.offsets);
         assert_eq!(a.sums, b.sums);
         assert_eq!(a.summary, b.summary);
-        assert!(a.carry.starts_with("step,carry_acc,carry_loss,nocarry_acc,nocarry_loss\n"));
+        assert!(a
+            .carry
+            .starts_with("step,carry_acc,carry_loss,nocarry_acc,nocarry_loss\n"));
         assert_eq!(a.carry.lines().count(), 4);
         assert!(a.layers.contains("l0.ffn"));
         assert!(a.attn.lines().count() > 2);
@@ -1236,13 +1346,25 @@ mod tests {
             .save_atomic(&dir.join("recorded.manifest"))
             .unwrap();
         let out2 = dir.join("results2");
-        write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), false)
-            .unwrap();
+        write_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("same.csv")),
+            false,
+        )
+        .unwrap();
         assert!(fs::read_to_string(out2.join("inspection-summary.md"))
             .unwrap()
             .contains("REPLAY GATE: PASS"));
-        let err = write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("diff.csv")), false)
-            .unwrap_err();
+        let err = write_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("diff.csv")),
+            false,
+        )
+        .unwrap_err();
         assert!(err.contains("REPLAY GATE: FAIL"), "{err}");
 
         // the host-class gate fails closed on a fingerprint mismatch and on
@@ -1251,22 +1373,49 @@ mod tests {
         let mut foreign = dashi_model::manifest::RunManifest::new("synthetic", None);
         foreign.fingerprint ^= 1;
         foreign.save_atomic(&dir.join("recorded.manifest")).unwrap();
-        let err = write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), false)
-            .unwrap_err();
+        let err = write_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("same.csv")),
+            false,
+        )
+        .unwrap_err();
         assert!(err.contains("HOST-CLASS GATE: FAIL"), "{err}");
-        write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), true)
-            .unwrap();
+        write_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("same.csv")),
+            true,
+        )
+        .unwrap();
         let summary = fs::read_to_string(out2.join("inspection-summary.md")).unwrap();
         assert!(summary.contains("BAND-CLASS OVERRIDE"), "{summary}");
         assert!(summary.contains("REPLAY GATE: PASS"), "{summary}");
 
         fs::remove_file(dir.join("recorded.manifest")).unwrap();
-        let err = write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), false)
-            .unwrap_err();
+        let err = write_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("same.csv")),
+            false,
+        )
+        .unwrap_err();
         assert!(err.contains("HOST-CLASS GATE: FAIL"), "{err}");
-        assert!(err.contains("incomplete manifest fails the replay gate"), "{err}");
-        write_outputs(&plan, &out2, Some(&dir.join("recorded.csv")), Some(&dir.join("same.csv")), true)
-            .unwrap();
+        assert!(
+            err.contains("incomplete manifest fails the replay gate"),
+            "{err}"
+        );
+        write_outputs(
+            &plan,
+            &out2,
+            Some(&dir.join("recorded.csv")),
+            Some(&dir.join("same.csv")),
+            true,
+        )
+        .unwrap();
         let summary = fs::read_to_string(out2.join("inspection-summary.md")).unwrap();
         assert!(summary.contains("BAND-CLASS OVERRIDE"), "{summary}");
 

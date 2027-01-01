@@ -84,7 +84,13 @@ fn hash_outs(outs: &[Vec<f32>]) -> u64 {
 fn cpu_reference(m: usize, n: usize, k: usize, x: &[f32], codes: &[i8], scale: f32) -> Vec<f32> {
     let mut out = vec![0.0f32; m * n];
     for t in 0..m {
-        ternary_accumulate(k, &x[t * k..(t + 1) * k], codes, scale, &mut out[t * n..(t + 1) * n]);
+        ternary_accumulate(
+            k,
+            &x[t * k..(t + 1) * k],
+            codes,
+            scale,
+            &mut out[t * n..(t + 1) * n],
+        );
     }
     out
 }
@@ -122,7 +128,13 @@ fn cpu_ste_reference(m: usize, n: usize, k: usize, d_y: &[f32], x: &[f32]) -> Ve
     let mut d_latent = vec![0.0f32; n * k];
     let mut scratch = vec![0.0f32; n * k];
     for t in 0..m {
-        ternary_weight_grad(n, k, &d_y[t * n..(t + 1) * n], &x[t * k..(t + 1) * k], &mut scratch);
+        ternary_weight_grad(
+            n,
+            k,
+            &d_y[t * n..(t + 1) * n],
+            &x[t * k..(t + 1) * k],
+            &mut scratch,
+        );
         for e in 0..n * k {
             d_latent[e] += scratch[e];
         }
@@ -154,7 +166,13 @@ fn cpu_ste_segmented_reference(
         }
         for t in 0..seq {
             let ti = s * seq + t;
-            ternary_weight_grad(n, k, &d_y[ti * n..(ti + 1) * n], &x[ti * k..(ti + 1) * k], &mut scratch);
+            ternary_weight_grad(
+                n,
+                k,
+                &d_y[ti * n..(ti + 1) * n],
+                &x[ti * k..(ti + 1) * k],
+                &mut scratch,
+            );
             for e in 0..n * k {
                 g[e] += scratch[e];
             }
@@ -185,8 +203,7 @@ fn hash_b_outputs(
         buf.extend_from_slice(&f.to_bits().to_le_bytes());
     }
     for c in codes {
-        let bytes: &[u8] =
-            unsafe { std::slice::from_raw_parts(c.as_ptr() as *const u8, c.len()) };
+        let bytes: &[u8] = unsafe { std::slice::from_raw_parts(c.as_ptr() as *const u8, c.len()) };
         buf.extend_from_slice(bytes);
     }
     fnv1a64(&buf)
@@ -219,21 +236,21 @@ struct GpuArm {
     out: Arc<Tensor<f32>>,
 }
 
-fn gpu_arm(
-    stream: &Arc<cuda_core::Stream>,
-    m: usize,
-    n: usize,
-    x: &[f32],
-    codes: &[i8],
-) -> GpuArm {
+fn gpu_arm(stream: &Arc<cuda_core::Stream>, m: usize, n: usize, x: &[f32], codes: &[i8]) -> GpuArm {
     let x_dev = api::copy_host_vec_to_device::<f32>(&Arc::new(x.to_vec()))
         .sync_on(stream)
         .expect("H2D x");
     let codes_dev = api::copy_host_vec_to_device::<i8>(&Arc::new(codes.to_vec()))
         .sync_on(stream)
         .expect("H2D codes");
-    let out = api::zeros::<f32>(&[m * n]).sync_on(stream).expect("alloc out");
-    GpuArm { x: Arc::new(x_dev), codes: Arc::new(codes_dev), out: Arc::new(out) }
+    let out = api::zeros::<f32>(&[m * n])
+        .sync_on(stream)
+        .expect("alloc out");
+    GpuArm {
+        x: Arc::new(x_dev),
+        codes: Arc::new(codes_dev),
+        out: Arc::new(out),
+    }
 }
 
 /// One gate arm's pinned inputs, drawn once and shared by CPU + GPU sides.
@@ -246,7 +263,9 @@ struct ArmInputs {
 fn arm_inputs(n: usize, k: usize, m: usize, seed: u64, x_bound: f32) -> ArmInputs {
     let mut rng = SplitMix64::new(seed);
     let latent: Vec<f32> = (0..n * k).map(|_| rng.uniform(-0.3, 0.6)).collect();
-    let x: Vec<f32> = (0..m * k).map(|_| rng.uniform(-x_bound, 2.0 * x_bound)).collect();
+    let x: Vec<f32> = (0..m * k)
+        .map(|_| rng.uniform(-x_bound, 2.0 * x_bound))
+        .collect();
     let mut scale = 0.0f32;
     let mut codes = vec![0i8; n * k];
     ternarize(&latent, &mut scale, &mut codes);
@@ -288,14 +307,22 @@ fn main() {
 
         let cpu = cpu_reference(m, n, k, &inp.x, &inp.codes, inp.scale);
         let arm = gpu_arm(&stream, m, n, &inp.x, &inp.codes);
-        tern
-            .accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, m, n, k)
+        tern.accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, m, n, k)
             .expect("launch 1");
-        let gpu1 = arm.out.clone().to_host_vec().sync_on(&stream).expect("D2H 1");
-        tern
-            .accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, m, n, k)
+        let gpu1 = arm
+            .out
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H 1");
+        tern.accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, m, n, k)
             .expect("launch 2");
-        let gpu2 = arm.out.clone().to_host_vec().sync_on(&stream).expect("D2H 2");
+        let gpu2 = arm
+            .out
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H 2");
 
         let (mm, maxd) = bit_compare(&gpu1, &cpu);
         let (mm2, _) = bit_compare(&gpu2, &gpu1);
@@ -340,8 +367,7 @@ fn main() {
             corrupted[7 * k + j] = 1;
         }
         let arm = gpu_arm(&stream, m, n, &inp.x, &corrupted);
-        tern
-            .accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, m, n, k)
+        tern.accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, m, n, k)
             .expect("launch");
         let gpu = arm.out.clone().to_host_vec().sync_on(&stream).expect("D2H");
         let (mm, _) = bit_compare(&gpu, &cpu);
@@ -378,7 +404,9 @@ fn main() {
         let x_bound = if draw == "stress" { 100.0 } else { 3.0 };
         let inp = arm_inputs(n, k, m, seed, x_bound);
         let mut rng = SplitMix64::new(seed ^ 0xD7_11);
-        let d_y: Vec<f32> = (0..m * n).map(|_| rng.uniform(-x_bound, 2.0 * x_bound)).collect();
+        let d_y: Vec<f32> = (0..m * n)
+            .map(|_| rng.uniform(-x_bound, 2.0 * x_bound))
+            .collect();
 
         let cpu = cpu_transpose_reference(m, n, k, &d_y, &inp.codes, inp.scale);
         let dy_dev = Arc::new(
@@ -391,15 +419,25 @@ fn main() {
                 .sync_on(&stream)
                 .expect("H2D codes"),
         );
-        let d_x_dev = Arc::new(api::zeros::<f32>(&[m * k]).sync_on(&stream).expect("alloc d_x"));
-        tern
-            .transpose_batched_into(&d_x_dev, &dy_dev, &codes_dev, inp.scale, m, n, k)
+        let d_x_dev = Arc::new(
+            api::zeros::<f32>(&[m * k])
+                .sync_on(&stream)
+                .expect("alloc d_x"),
+        );
+        tern.transpose_batched_into(&d_x_dev, &dy_dev, &codes_dev, inp.scale, m, n, k)
             .expect("transpose launch 1");
-        let gpu1 = d_x_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dx 1");
-        tern
-            .transpose_batched_into(&d_x_dev, &dy_dev, &codes_dev, inp.scale, m, n, k)
+        let gpu1 = d_x_dev
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H dx 1");
+        tern.transpose_batched_into(&d_x_dev, &dy_dev, &codes_dev, inp.scale, m, n, k)
             .expect("transpose launch 2");
-        let gpu2 = d_x_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dx 2");
+        let gpu2 = d_x_dev
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H dx 2");
 
         let (mm, maxd) = bit_compare(&gpu1, &cpu);
         let (mm2, _) = bit_compare(&gpu2, &gpu1);
@@ -422,15 +460,25 @@ fn main() {
                 .sync_on(&stream)
                 .expect("H2D x"),
         );
-        let dl_dev = Arc::new(api::zeros::<f32>(&[n * k]).sync_on(&stream).expect("alloc d_latent"));
-        tern
-            .ste_grad_batched_into(&dl_dev, &dy_dev, &x_dev, m, n, k)
+        let dl_dev = Arc::new(
+            api::zeros::<f32>(&[n * k])
+                .sync_on(&stream)
+                .expect("alloc d_latent"),
+        );
+        tern.ste_grad_batched_into(&dl_dev, &dy_dev, &x_dev, m, n, k)
             .expect("ste launch 1");
-        let ste_gpu1 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ste 1");
-        tern
-            .ste_grad_batched_into(&dl_dev, &dy_dev, &x_dev, m, n, k)
+        let ste_gpu1 = dl_dev
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H ste 1");
+        tern.ste_grad_batched_into(&dl_dev, &dy_dev, &x_dev, m, n, k)
             .expect("ste launch 2");
-        let ste_gpu2 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ste 2");
+        let ste_gpu2 = dl_dev
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H ste 2");
 
         let (smm, smaxd) = bit_compare(&ste_gpu1, &ste_cpu);
         let (smm2, _) = bit_compare(&ste_gpu2, &ste_gpu1);
@@ -522,11 +570,18 @@ fn main() {
                 .sync_on(&stream)
                 .expect("H2D codes"),
         );
-        let d_x_dev = Arc::new(api::zeros::<f32>(&[m * k]).sync_on(&stream).expect("alloc dx"));
-        tern
-            .transpose_batched_into(&d_x_dev, &dy_dev, &codes_dev, scale as f32, m, n, k)
+        let d_x_dev = Arc::new(
+            api::zeros::<f32>(&[m * k])
+                .sync_on(&stream)
+                .expect("alloc dx"),
+        );
+        tern.transpose_batched_into(&d_x_dev, &dy_dev, &codes_dev, scale as f32, m, n, k)
             .expect("transpose fd launch");
-        let gpu = d_x_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fd");
+        let gpu = d_x_dev
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H fd");
         let mut band_ok = true;
         for idx in 0..k {
             if (gpu[idx] as f64 - analytic[idx]).abs() > 1e-4 * (1.0 + analytic[idx].abs()) {
@@ -618,11 +673,18 @@ fn main() {
                 .sync_on(&stream)
                 .expect("H2D x"),
         );
-        let dl_dev = Arc::new(api::zeros::<f32>(&[n * k]).sync_on(&stream).expect("alloc dl"));
-        tern
-            .ste_grad_batched_into(&dl_dev, &dy_dev, &x_dev, m, n, k)
+        let dl_dev = Arc::new(
+            api::zeros::<f32>(&[n * k])
+                .sync_on(&stream)
+                .expect("alloc dl"),
+        );
+        tern.ste_grad_batched_into(&dl_dev, &dy_dev, &x_dev, m, n, k)
             .expect("ste fd launch");
-        let gpu = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ste fd");
+        let gpu = dl_dev
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H ste fd");
         let mut band_ok = true;
         for e in 0..n * k {
             if (gpu[e] as f64 - analytic[e]).abs() > 1e-4 * (1.0 + analytic[e].abs()) {
@@ -653,7 +715,9 @@ fn main() {
                 let mut rng = SplitMix64::new(
                     0x7E5_0000u64 ^ ((n as u64) << 20) ^ ((k as u64) << 8) ^ bound.to_bits() as u64,
                 );
-                let latent: Vec<f32> = (0..n * k).map(|_| rng.uniform(-0.3 * bound, 0.9 * bound)).collect();
+                let latent: Vec<f32> = (0..n * k)
+                    .map(|_| rng.uniform(-0.3 * bound, 0.9 * bound))
+                    .collect();
                 tern_cases.push((latent, draw));
             }
         }
@@ -682,18 +746,40 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D latent"),
             );
-            let scale_dev = Arc::new(api::zeros::<f32>(&[1]).sync_on(&stream).expect("alloc scale"));
-            let codes_dev = Arc::new(api::zeros::<i8>(&[len]).sync_on(&stream).expect("alloc codes"));
-            tern
-                .ternarize_into(&scale_dev, &codes_dev, &latent_dev, len)
+            let scale_dev = Arc::new(
+                api::zeros::<f32>(&[1])
+                    .sync_on(&stream)
+                    .expect("alloc scale"),
+            );
+            let codes_dev = Arc::new(
+                api::zeros::<i8>(&[len])
+                    .sync_on(&stream)
+                    .expect("alloc codes"),
+            );
+            tern.ternarize_into(&scale_dev, &codes_dev, &latent_dev, len)
                 .expect("ternarize launch 1");
-            let scale_gpu = scale_dev.clone().to_host_vec().sync_on(&stream).expect("D2H scale");
-            let codes_gpu = codes_dev.clone().to_host_vec().sync_on(&stream).expect("D2H codes");
-            tern
-                .ternarize_into(&scale_dev, &codes_dev, &latent_dev, len)
+            let scale_gpu = scale_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H scale");
+            let codes_gpu = codes_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H codes");
+            tern.ternarize_into(&scale_dev, &codes_dev, &latent_dev, len)
                 .expect("ternarize launch 2");
-            let scale_gpu2 = scale_dev.clone().to_host_vec().sync_on(&stream).expect("D2H scale 2");
-            let codes_gpu2 = codes_dev.clone().to_host_vec().sync_on(&stream).expect("D2H codes 2");
+            let scale_gpu2 = scale_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H scale 2");
+            let codes_gpu2 = codes_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H codes 2");
 
             let scale_ok = scale_gpu[0].to_bits() == scale_ref.to_bits();
             let codes_ok = codes_gpu == codes_ref;
@@ -735,11 +821,18 @@ fn main() {
                 .sync_on(&stream)
                 .expect("H2D codes"),
         );
-        let d_x_dev = Arc::new(api::zeros::<f32>(&[m * k]).sync_on(&stream).expect("alloc dx"));
-        tern
-            .transpose_batched_into(&d_x_dev, &dy_dev, &codes_dev, inp.scale, m, n, k)
+        let d_x_dev = Arc::new(
+            api::zeros::<f32>(&[m * k])
+                .sync_on(&stream)
+                .expect("alloc dx"),
+        );
+        tern.transpose_batched_into(&d_x_dev, &dy_dev, &codes_dev, inp.scale, m, n, k)
             .expect("transpose fi launch");
-        let gpu = d_x_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fi");
+        let gpu = d_x_dev
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H fi");
         let (mm, _) = bit_compare(&gpu, &cpu);
         let tripped = mm > 0;
         println!(
@@ -764,11 +857,18 @@ fn main() {
                 .sync_on(&stream)
                 .expect("H2D x"),
         );
-        let dl_dev = Arc::new(api::zeros::<f32>(&[n * k]).sync_on(&stream).expect("alloc dl"));
-        tern
-            .ste_grad_batched_into(&dl_dev, &dy_bad_dev, &x_dev, m, n, k)
+        let dl_dev = Arc::new(
+            api::zeros::<f32>(&[n * k])
+                .sync_on(&stream)
+                .expect("alloc dl"),
+        );
+        tern.ste_grad_batched_into(&dl_dev, &dy_bad_dev, &x_dev, m, n, k)
             .expect("ste fi launch");
-        let gpu_ste = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ste fi");
+        let gpu_ste = dl_dev
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H ste fi");
         let (smm, _) = bit_compare(&gpu_ste, &cpu_ste);
         let stripped = smm > 0;
         println!(
@@ -792,10 +892,13 @@ fn main() {
         );
         let scale_b_dev = Arc::new(api::zeros::<f32>(&[1]).sync_on(&stream).expect("alloc sb"));
         let codes_b_dev = Arc::new(api::zeros::<i8>(&[2]).sync_on(&stream).expect("alloc cb"));
-        tern
-            .ternarize_into(&scale_b_dev, &codes_b_dev, &latent_b_dev, 2)
+        tern.ternarize_into(&scale_b_dev, &codes_b_dev, &latent_b_dev, 2)
             .expect("ternarize fi launch");
-        let codes_b = codes_b_dev.clone().to_host_vec().sync_on(&stream).expect("D2H cb");
+        let codes_b = codes_b_dev
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H cb");
         let t_tripped = codes_a != codes_b;
         println!(
             "B6 ternarize fault-injection: codes {codes_a:?} vs {codes_b:?} {}",
@@ -819,7 +922,13 @@ fn main() {
     {
         let mut arms: Vec<(usize, usize, usize, GpuArm, ArmInputs)> = Vec::new();
         for &(n, k, launches) in &CLASS_SHAPES {
-            let inp = arm_inputs(n, k, TOKENS, 0x7E4B_E4Cu64 ^ ((n as u64) << 20) ^ k as u64, 3.0);
+            let inp = arm_inputs(
+                n,
+                k,
+                TOKENS,
+                0x7E4B_E4Cu64 ^ ((n as u64) << 20) ^ k as u64,
+                3.0,
+            );
             let arm = gpu_arm(&stream, TOKENS, n, &inp.x, &inp.codes);
             arms.push((n, k, launches, arm, inp));
         }
@@ -828,8 +937,10 @@ fn main() {
         for _ in 0..3 {
             for (n, k, launches, arm, inp) in &arms {
                 for _ in 0..*launches {
-                    tern.accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, TOKENS, *n, *k)
-                        .expect("warmup launch");
+                    tern.accumulate_batched_into(
+                        &arm.out, &arm.x, &arm.codes, inp.scale, TOKENS, *n, *k,
+                    )
+                    .expect("warmup launch");
                 }
             }
             ctx.synchronize().expect("warmup sync");
@@ -844,8 +955,10 @@ fn main() {
         for _ in 0..ITERS {
             for (n, k, launches, arm, inp) in &arms {
                 for _ in 0..*launches {
-                    tern.accumulate_batched_into(&arm.out, &arm.x, &arm.codes, inp.scale, TOKENS, *n, *k)
-                        .expect("timed launch");
+                    tern.accumulate_batched_into(
+                        &arm.out, &arm.x, &arm.codes, inp.scale, TOKENS, *n, *k,
+                    )
+                    .expect("timed launch");
                 }
             }
         }
@@ -862,10 +975,23 @@ fn main() {
             .sync_on(&stream)
             .expect("H2D timed");
         let t1 = Instant::now();
-        tern.accumulate_batched_into(&arm.out, &Arc::new(x_dev), &arm.codes, inp.scale, TOKENS, *n, *k)
-            .expect("kernel timed");
+        tern.accumulate_batched_into(
+            &arm.out,
+            &Arc::new(x_dev),
+            &arm.codes,
+            inp.scale,
+            TOKENS,
+            *n,
+            *k,
+        )
+        .expect("kernel timed");
         let t2 = Instant::now();
-        let _ = arm.out.clone().to_host_vec().sync_on(&stream).expect("D2H timed");
+        let _ = arm
+            .out
+            .clone()
+            .to_host_vec()
+            .sync_on(&stream)
+            .expect("D2H timed");
         let t3 = Instant::now();
         let h2d_us = (t1 - t0).as_secs_f64() * 1e6;
         let kernel_sync_us = (t2 - t1).as_secs_f64() * 1e6;
@@ -937,7 +1063,15 @@ fn main() {
                 let mut scale_ref = 0.0f32;
                 let mut codes_ref = vec![0i8; n * k];
                 ternarize(&latent, &mut scale_ref, &mut codes_ref);
-                bt.push(BridgeTensor { n, k, latent, x, d_y, codes_ref, scale_ref });
+                bt.push(BridgeTensor {
+                    n,
+                    k,
+                    latent,
+                    x,
+                    d_y,
+                    codes_ref,
+                    scale_ref,
+                });
             }
         }
         println!(
@@ -978,14 +1112,43 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D d_y"),
             );
-            let scale = Arc::new(api::zeros::<f32>(&[1]).sync_on(&stream).expect("alloc scale"));
-            let codes =
-                Arc::new(api::zeros::<i8>(&[b.n * b.k]).sync_on(&stream).expect("alloc codes"));
-            let fwd =
-                Arc::new(api::zeros::<f32>(&[TOKENS * b.n]).sync_on(&stream).expect("alloc fwd"));
-            let dx = Arc::new(api::zeros::<f32>(&[TOKENS * b.k]).sync_on(&stream).expect("alloc dx"));
-            let dl = Arc::new(api::zeros::<f32>(&[b.n * b.k]).sync_on(&stream).expect("alloc dl"));
-            arms.push(DevArm { n: b.n, k: b.k, latent, x, dy, scale, codes, fwd, dx, dl });
+            let scale = Arc::new(
+                api::zeros::<f32>(&[1])
+                    .sync_on(&stream)
+                    .expect("alloc scale"),
+            );
+            let codes = Arc::new(
+                api::zeros::<i8>(&[b.n * b.k])
+                    .sync_on(&stream)
+                    .expect("alloc codes"),
+            );
+            let fwd = Arc::new(
+                api::zeros::<f32>(&[TOKENS * b.n])
+                    .sync_on(&stream)
+                    .expect("alloc fwd"),
+            );
+            let dx = Arc::new(
+                api::zeros::<f32>(&[TOKENS * b.k])
+                    .sync_on(&stream)
+                    .expect("alloc dx"),
+            );
+            let dl = Arc::new(
+                api::zeros::<f32>(&[b.n * b.k])
+                    .sync_on(&stream)
+                    .expect("alloc dl"),
+            );
+            arms.push(DevArm {
+                n: b.n,
+                k: b.k,
+                latent,
+                x,
+                dy,
+                scale,
+                codes,
+                fwd,
+                dx,
+                dl,
+            });
         }
 
         // bridge phase 1: the quantization, ONCE per step + the μs-class
@@ -1000,7 +1163,13 @@ fn main() {
                     .expect("bridge ternarize");
             }
             for a in arms {
-                scales.push(a.scale.clone().to_host_vec().sync_on(&stream).expect("scale sync")[0]);
+                scales.push(
+                    a.scale
+                        .clone()
+                        .to_host_vec()
+                        .sync_on(&stream)
+                        .expect("scale sync")[0],
+                );
             }
             scales
         };
@@ -1033,7 +1202,12 @@ fn main() {
                 br2_ok = false;
                 println!("BR2 tensor {i}: scale bits differ");
             }
-            let codes_gpu = a.codes.clone().to_host_vec().sync_on(&stream).expect("codes");
+            let codes_gpu = a
+                .codes
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("codes");
             if codes_gpu != b.codes_ref {
                 br2_ok = false;
                 println!("BR2 tensor {i}: codes differ");
@@ -1041,7 +1215,8 @@ fn main() {
             let fwd_ref = cpu_reference(TOKENS, b.n, b.k, &b.x, &b.codes_ref, b.scale_ref);
             let fwd_gpu = a.fwd.clone().to_host_vec().sync_on(&stream).expect("fwd");
             let (mm, _) = bit_compare(&fwd_gpu, &fwd_ref);
-            let dx_ref = cpu_transpose_reference(TOKENS, b.n, b.k, &b.d_y, &b.codes_ref, b.scale_ref);
+            let dx_ref =
+                cpu_transpose_reference(TOKENS, b.n, b.k, &b.d_y, &b.codes_ref, b.scale_ref);
             let dx_gpu = a.dx.clone().to_host_vec().sync_on(&stream).expect("dx");
             let (mm2, _) = bit_compare(&dx_gpu, &dx_ref);
             let dl_ref = cpu_ste_reference(TOKENS, b.n, b.k, &b.d_y, &b.x);
@@ -1197,13 +1372,19 @@ fn main() {
             .record_event(Some(cuda_core::sys::CUevent_flags_enum_CU_EVENT_DEFAULT))
             .expect("end event");
         ctx.synchronize().expect("event sync");
-        let gpu_kernel_ms = start_ev.elapsed_ms(&end_ev).expect("elapsed") as f64 / GPU_ITERS as f64;
+        let gpu_kernel_ms =
+            start_ev.elapsed_ms(&end_ev).expect("elapsed") as f64 / GPU_ITERS as f64;
 
         const SYNC_ITERS: usize = 50;
         let t0 = Instant::now();
         for _ in 0..SYNC_ITERS {
             for a in &arms {
-                let _ = a.scale.clone().to_host_vec().sync_on(&stream).expect("scale sync");
+                let _ = a
+                    .scale
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("scale sync");
             }
         }
         let scale_sync_ms = t0.elapsed().as_secs_f64() * 1e3 / SYNC_ITERS as f64;
@@ -1231,7 +1412,11 @@ fn main() {
             let s = bridge_quantize(&arms);
             bridge_kernels(&arms, &s);
             for a in &arms {
-                let _ = a.dl.clone().to_host_vec().sync_on(&stream).expect("d2h grads");
+                let _ =
+                    a.dl.clone()
+                        .to_host_vec()
+                        .sync_on(&stream)
+                        .expect("d2h grads");
             }
         }
         let rt_ms = t0.elapsed().as_secs_f64() * 1e3 / RT_ITERS as f64;
@@ -1288,7 +1473,13 @@ fn main() {
                     .expect("bridge ternarize wide");
             }
             for a in arms {
-                scales.push(a.scale.clone().to_host_vec().sync_on(&stream).expect("scale sync")[0]);
+                scales.push(
+                    a.scale
+                        .clone()
+                        .to_host_vec()
+                        .sync_on(&stream)
+                        .expect("scale sync")[0],
+                );
             }
             scales
         };
@@ -1304,7 +1495,8 @@ fn main() {
                 let fwd_ref = cpu_reference(TOKENS, b.n, b.k, &b.x, &b.codes_ref, b.scale_ref);
                 let fwd_gpu = a.fwd.clone().to_host_vec().sync_on(&stream).expect("fwd w");
                 let (m1, _) = bit_compare(&fwd_gpu, &fwd_ref);
-                let dx_ref = cpu_transpose_reference(TOKENS, b.n, b.k, &b.d_y, &b.codes_ref, b.scale_ref);
+                let dx_ref =
+                    cpu_transpose_reference(TOKENS, b.n, b.k, &b.d_y, &b.codes_ref, b.scale_ref);
                 let dx_gpu = a.dx.clone().to_host_vec().sync_on(&stream).expect("dx w");
                 let (m2, _) = bit_compare(&dx_gpu, &dx_ref);
                 let dl_ref = cpu_ste_reference(TOKENS, b.n, b.k, &b.d_y, &b.x);
@@ -1312,7 +1504,11 @@ fn main() {
                 let (m3, _) = bit_compare(&dl_gpu, &dl_ref);
                 if m1 != 0 || m2 != 0 || m3 != 0 {
                     br4_ok = false;
-                    println!("BR4 w={w} tensor n={an} k={ak}: fwd={m1} dx={m2} dl={m3}", an = a.n, ak = a.k);
+                    println!(
+                        "BR4 w={w} tensor n={an} k={ak}: fwd={m1} dx={m2} dl={m3}",
+                        an = a.n,
+                        ak = a.k
+                    );
                 }
             }
             println!(
@@ -1348,7 +1544,11 @@ fn main() {
                 let s = bridge_quantize_wide(&arms, w);
                 bridge_kernels_wide(&arms, &s, w);
                 for a in &arms {
-                    let _ = a.dl.clone().to_host_vec().sync_on(&stream).expect("d2h grads");
+                    let _ =
+                        a.dl.clone()
+                            .to_host_vec()
+                            .sync_on(&stream)
+                            .expect("d2h grads");
                 }
             }
             let rt_w = t0.elapsed().as_secs_f64() * 1e3 / RT_ITERS as f64;
@@ -1390,11 +1590,20 @@ fn main() {
                 dl_off: usize,
             }
             let mut slots: Vec<Slot> = Vec::with_capacity(bt.len());
-            let (mut lat_off, mut codes_off, mut x_off, mut dy_off) = (0usize, 0usize, 0usize, 0usize);
+            let (mut lat_off, mut codes_off, mut x_off, mut dy_off) =
+                (0usize, 0usize, 0usize, 0usize);
             let (mut fwd_off, mut dx_off, mut dl_off) = (0usize, 0usize, 0usize);
             for b in &bt {
                 slots.push(Slot {
-                    n: b.n, k: b.k, lat_off, codes_off, x_off, dy_off, fwd_off, dx_off, dl_off,
+                    n: b.n,
+                    k: b.k,
+                    lat_off,
+                    codes_off,
+                    x_off,
+                    dy_off,
+                    fwd_off,
+                    dx_off,
+                    dl_off,
                 });
                 lat_off += b.n * b.k;
                 codes_off += b.n * b.k;
@@ -1424,21 +1633,51 @@ fn main() {
                 dl_dev: Arc<Tensor<f32>>,
             }
             let mut bb = BatchedBridge {
-                lat_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, lat_off).expect("pinned latents"),
+                lat_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, lat_off)
+                    .expect("pinned latents"),
                 x_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, x_off).expect("pinned x"),
                 dy_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, dy_off).expect("pinned d_y"),
-                scales_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, n_tensors).expect("pinned scales"),
+                scales_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, n_tensors)
+                    .expect("pinned scales"),
                 fwd_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, fwd_off).expect("pinned fwd"),
                 dx_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, dx_off).expect("pinned dx"),
                 dl_pin: cuda_core::PinnedHostBuffer::zeroed(&ctx, dl_off).expect("pinned dl"),
-                lat_dev: Arc::new(api::zeros::<f32>(&[lat_off]).sync_on(&stream).expect("dev latents")),
-                codes_dev: Arc::new(api::zeros::<i8>(&[codes_off]).sync_on(&stream).expect("dev codes")),
+                lat_dev: Arc::new(
+                    api::zeros::<f32>(&[lat_off])
+                        .sync_on(&stream)
+                        .expect("dev latents"),
+                ),
+                codes_dev: Arc::new(
+                    api::zeros::<i8>(&[codes_off])
+                        .sync_on(&stream)
+                        .expect("dev codes"),
+                ),
                 x_dev: Arc::new(api::zeros::<f32>(&[x_off]).sync_on(&stream).expect("dev x")),
-                dy_dev: Arc::new(api::zeros::<f32>(&[dy_off]).sync_on(&stream).expect("dev d_y")),
-                scales_dev: Arc::new(api::zeros::<f32>(&[n_tensors]).sync_on(&stream).expect("dev scales")),
-                fwd_dev: Arc::new(api::zeros::<f32>(&[fwd_off]).sync_on(&stream).expect("dev fwd")),
-                dx_dev: Arc::new(api::zeros::<f32>(&[dx_off]).sync_on(&stream).expect("dev dx")),
-                dl_dev: Arc::new(api::zeros::<f32>(&[dl_off]).sync_on(&stream).expect("dev dl")),
+                dy_dev: Arc::new(
+                    api::zeros::<f32>(&[dy_off])
+                        .sync_on(&stream)
+                        .expect("dev d_y"),
+                ),
+                scales_dev: Arc::new(
+                    api::zeros::<f32>(&[n_tensors])
+                        .sync_on(&stream)
+                        .expect("dev scales"),
+                ),
+                fwd_dev: Arc::new(
+                    api::zeros::<f32>(&[fwd_off])
+                        .sync_on(&stream)
+                        .expect("dev fwd"),
+                ),
+                dx_dev: Arc::new(
+                    api::zeros::<f32>(&[dx_off])
+                        .sync_on(&stream)
+                        .expect("dev dx"),
+                ),
+                dl_dev: Arc::new(
+                    api::zeros::<f32>(&[dl_off])
+                        .sync_on(&stream)
+                        .expect("dev dl"),
+                ),
             };
 
             impl BatchedBridge {
@@ -1490,14 +1729,17 @@ fn main() {
                     }
                     for (i, s) in slots.iter().enumerate() {
                         let len = s.n * s.k;
-                        let scale_view = dashi_kernels::cutile_ternary::slot_view_f32(
-                            &self.scales_dev, i, 1,
-                        );
+                        let scale_view =
+                            dashi_kernels::cutile_ternary::slot_view_f32(&self.scales_dev, i, 1);
                         let codes_view = dashi_kernels::cutile_ternary::slot_view_i8(
-                            &self.codes_dev, s.codes_off, len,
+                            &self.codes_dev,
+                            s.codes_off,
+                            len,
                         );
                         let lat_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
-                            &self.lat_dev, s.lat_off, len,
+                            &self.lat_dev,
+                            s.lat_off,
+                            len,
                         ));
                         tern.ternarize_wide_into(&scale_view, &codes_view, &lat_view, len, w)
                             .expect("batched ternarize");
@@ -1515,43 +1757,75 @@ fn main() {
                     let scales = self.scales_pin.as_slice().to_vec();
                     for (i, s) in slots.iter().enumerate() {
                         let codes_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_i8(
-                            &self.codes_dev, s.codes_off, s.n * s.k,
+                            &self.codes_dev,
+                            s.codes_off,
+                            s.n * s.k,
                         ));
                         let x_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
-                            &self.x_dev, s.x_off, TOKENS * s.k,
+                            &self.x_dev,
+                            s.x_off,
+                            TOKENS * s.k,
                         ));
                         let fwd_view = dashi_kernels::cutile_ternary::slot_view_f32(
-                            &self.fwd_dev, s.fwd_off, TOKENS * s.n,
+                            &self.fwd_dev,
+                            s.fwd_off,
+                            TOKENS * s.n,
                         );
                         tern.accumulate_batched_wide_into(
-                            &fwd_view, &x_view, &codes_view, scales[i], TOKENS, s.n, s.k, w,
+                            &fwd_view,
+                            &x_view,
+                            &codes_view,
+                            scales[i],
+                            TOKENS,
+                            s.n,
+                            s.k,
+                            w,
                         )
                         .expect("batched fwd");
                     }
                     for (i, s) in slots.iter().enumerate() {
                         let codes_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_i8(
-                            &self.codes_dev, s.codes_off, s.n * s.k,
+                            &self.codes_dev,
+                            s.codes_off,
+                            s.n * s.k,
                         ));
                         let dy_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
-                            &self.dy_dev, s.dy_off, TOKENS * s.n,
+                            &self.dy_dev,
+                            s.dy_off,
+                            TOKENS * s.n,
                         ));
                         let dx_view = dashi_kernels::cutile_ternary::slot_view_f32(
-                            &self.dx_dev, s.dx_off, TOKENS * s.k,
+                            &self.dx_dev,
+                            s.dx_off,
+                            TOKENS * s.k,
                         );
                         tern.transpose_batched_wide_into(
-                            &dx_view, &dy_view, &codes_view, scales[i], TOKENS, s.n, s.k, w,
+                            &dx_view,
+                            &dy_view,
+                            &codes_view,
+                            scales[i],
+                            TOKENS,
+                            s.n,
+                            s.k,
+                            w,
                         )
                         .expect("batched transpose");
                     }
                     for s in slots.iter() {
                         let dy_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
-                            &self.dy_dev, s.dy_off, TOKENS * s.n,
+                            &self.dy_dev,
+                            s.dy_off,
+                            TOKENS * s.n,
                         ));
                         let x_view = Arc::new(dashi_kernels::cutile_ternary::slot_view_f32(
-                            &self.x_dev, s.x_off, TOKENS * s.k,
+                            &self.x_dev,
+                            s.x_off,
+                            TOKENS * s.k,
                         ));
                         let dl_view = dashi_kernels::cutile_ternary::slot_view_f32(
-                            &self.dl_dev, s.dl_off, s.n * s.k,
+                            &self.dl_dev,
+                            s.dl_off,
+                            s.n * s.k,
                         );
                         tern.ste_grad_batched_wide_into(
                             &dl_view, &dy_view, &x_view, TOKENS, s.n, s.k, w,
@@ -1602,7 +1876,13 @@ fn main() {
             }
             let bt_refs: Vec<BridgeTensorRef> = bt
                 .iter()
-                .map(|b| BridgeTensorRef { n: b.n, k: b.k, latent: &b.latent, x: &b.x, d_y: &b.d_y })
+                .map(|b| BridgeTensorRef {
+                    n: b.n,
+                    k: b.k,
+                    latent: &b.latent,
+                    x: &b.x,
+                    d_y: &b.d_y,
+                })
                 .collect();
 
             // BR5a: composition bit-exact vs the per-tensor production
@@ -1618,7 +1898,8 @@ fn main() {
                 }
                 let fwd_ref = cpu_reference(TOKENS, b.n, b.k, &b.x, &b.codes_ref, b.scale_ref);
                 let (m1, d1) = bit_compare(&fwd_a[s.fwd_off..s.fwd_off + TOKENS * b.n], &fwd_ref);
-                let dx_ref = cpu_transpose_reference(TOKENS, b.n, b.k, &b.d_y, &b.codes_ref, b.scale_ref);
+                let dx_ref =
+                    cpu_transpose_reference(TOKENS, b.n, b.k, &b.d_y, &b.codes_ref, b.scale_ref);
                 let (m2, d2) = bit_compare(&dx_a[s.dx_off..s.dx_off + TOKENS * b.k], &dx_ref);
                 let dl_ref = cpu_ste_reference(TOKENS, b.n, b.k, &b.d_y, &b.x);
                 let (m3, d3) = bit_compare(&dl_a[s.dl_off..s.dl_off + b.n * b.k], &dl_ref);
@@ -1640,7 +1921,10 @@ fn main() {
                 br5_ok = false;
                 println!("BR5 determinism: two batched steps differ");
             }
-            println!("BR5a+BR5b batched-crossing bridge: {}", if br5_ok { "PASS" } else { "FAIL" });
+            println!(
+                "BR5a+BR5b batched-crossing bridge: {}",
+                if br5_ok { "PASS" } else { "FAIL" }
+            );
             if !br5_ok {
                 failures.push("BR5 batched bridge composition".into());
             }
@@ -1668,7 +1952,10 @@ fn main() {
                     println!("BR5 codes differ for tensor n={} k={}", b.n, b.k);
                 }
             }
-            println!("BR5a codes bytes: {}", if codes_ok { "PASS" } else { "FAIL" });
+            println!(
+                "BR5a codes bytes: {}",
+                if codes_ok { "PASS" } else { "FAIL" }
+            );
             if !codes_ok {
                 failures.push("BR5 codes bytes".into());
             }
@@ -1684,7 +1971,13 @@ fn main() {
                 let (bn, bk) = (bad[3].n, bad[3].k);
                 let (bx, bdy) = (bad[3].x, bad[3].d_y);
                 let latent = bad_lat;
-                bad[3] = BridgeTensorRef { n: bn, k: bk, latent: &latent, x: bx, d_y: bdy };
+                bad[3] = BridgeTensorRef {
+                    n: bn,
+                    k: bk,
+                    latent: &latent,
+                    x: bx,
+                    d_y: bdy,
+                };
                 let (scales_c, fwd_c, _, _) = bb.step(&slots, &bad, &tern, &stream, BW);
                 let b3 = &bt[3];
                 let trip = scales_c[3].to_bits() != b3.scale_ref.to_bits()
@@ -1692,9 +1985,15 @@ fn main() {
                         &fwd_c[slots[3].fwd_off..slots[3].fwd_off + TOKENS * b3.n],
                         &cpu_reference(TOKENS, b3.n, b3.k, &b3.x, &b3.codes_ref, b3.scale_ref),
                     )
-                    .0
-                        != 0;
-                println!("BR5c fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+                    .0 != 0;
+                println!(
+                    "BR5c fault injection: {}",
+                    if trip {
+                        "TRIPPED (PASS)"
+                    } else {
+                        "NO TRIP (FAIL)"
+                    }
+                );
                 if !trip {
                     failures.push("BR5c fault injection".into());
                 }
@@ -1819,27 +2118,59 @@ fn main() {
             let mut b8_outs: Vec<Vec<f32>> = Vec::new();
             let mut b8_ok = true;
             for (i, (a, b)) in arms.iter().zip(bt.iter()).enumerate() {
-                let dl_scratch = Arc::new(api::zeros::<f32>(&[b.n * b.k]).sync_on(&stream).expect("alloc dl b8"));
+                let dl_scratch = Arc::new(
+                    api::zeros::<f32>(&[b.n * b.k])
+                        .sync_on(&stream)
+                        .expect("alloc dl b8"),
+                );
                 tern.ste_grad_segmented_wide_into(
-                    &dl_scratch, &a.dy, &a.x, TOKENS, b.n, b.k, SEQ4, BW8,
+                    &dl_scratch,
+                    &a.dy,
+                    &a.x,
+                    TOKENS,
+                    b.n,
+                    b.k,
+                    SEQ4,
+                    BW8,
                 )
                 .expect("segmented ste");
-                let gpu1 = dl_scratch.clone().to_host_vec().sync_on(&stream).expect("D2H b8 1");
+                let gpu1 = dl_scratch
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H b8 1");
                 tern.ste_grad_segmented_wide_into(
-                    &dl_scratch, &a.dy, &a.x, TOKENS, b.n, b.k, SEQ4, BW8,
+                    &dl_scratch,
+                    &a.dy,
+                    &a.x,
+                    TOKENS,
+                    b.n,
+                    b.k,
+                    SEQ4,
+                    BW8,
                 )
                 .expect("segmented ste 2");
-                let gpu2 = dl_scratch.clone().to_host_vec().sync_on(&stream).expect("D2H b8 2");
+                let gpu2 = dl_scratch
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H b8 2");
                 let seg_ref = cpu_ste_segmented_reference(TOKENS, b.n, b.k, SEQ4, &b.d_y, &b.x);
                 let (mm, _) = bit_compare(&gpu1, &seg_ref);
                 let (det, _) = bit_compare(&gpu1, &gpu2);
                 if mm != 0 || det != 0 {
                     b8_ok = false;
-                    println!("B8 tensor {i} (n={} k={}): vs_seg_ref={mm} det={det}", b.n, b.k);
+                    println!(
+                        "B8 tensor {i} (n={} k={}): vs_seg_ref={mm} det={det}",
+                        b.n, b.k
+                    );
                 }
                 b8_outs.push(gpu1);
             }
-            println!("B8a+8b segmented STE vs the two-level reference: {}", if b8_ok { "PASS" } else { "FAIL" });
+            println!(
+                "B8a+8b segmented STE vs the two-level reference: {}",
+                if b8_ok { "PASS" } else { "FAIL" }
+            );
             if !b8_ok {
                 failures.push("B8 segmented STE".into());
             }
@@ -1865,17 +2196,37 @@ fn main() {
                         d_y[t * n8 + i] = if t < SEQ4 { 4_194_304.0 } else { 1.0 };
                     }
                 }
-                let dy_dev =
-                    Arc::new(api::copy_host_vec_to_device::<f32>(&Arc::new(d_y.clone())).sync_on(&stream).expect("H2D adv dy"));
-                let x_dev =
-                    Arc::new(api::copy_host_vec_to_device::<f32>(&Arc::new(x8.clone())).sync_on(&stream).expect("H2D adv x"));
-                let dl_dev = Arc::new(api::zeros::<f32>(&[n8 * k8]).sync_on(&stream).expect("alloc adv dl"));
-                tern.ste_grad_segmented_wide_into(&dl_dev, &dy_dev, &x_dev, TOKENS, n8, k8, SEQ4, BW8)
-                    .expect("adv segmented");
-                let seg_gpu = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H adv seg");
+                let dy_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(d_y.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D adv dy"),
+                );
+                let x_dev = Arc::new(
+                    api::copy_host_vec_to_device::<f32>(&Arc::new(x8.clone()))
+                        .sync_on(&stream)
+                        .expect("H2D adv x"),
+                );
+                let dl_dev = Arc::new(
+                    api::zeros::<f32>(&[n8 * k8])
+                        .sync_on(&stream)
+                        .expect("alloc adv dl"),
+                );
+                tern.ste_grad_segmented_wide_into(
+                    &dl_dev, &dy_dev, &x_dev, TOKENS, n8, k8, SEQ4, BW8,
+                )
+                .expect("adv segmented");
+                let seg_gpu = dl_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H adv seg");
                 tern.ste_grad_batched_wide_into(&dl_dev, &dy_dev, &x_dev, TOKENS, n8, k8, BW8)
                     .expect("adv flat");
-                let flat_gpu = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H adv flat");
+                let flat_gpu = dl_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H adv flat");
                 let seg_ref = cpu_ste_segmented_reference(TOKENS, n8, k8, SEQ4, &d_y, &x8);
                 let flat_ref = cpu_ste_reference(TOKENS, n8, k8, &d_y, &x8);
                 let (mm_seg, _) = bit_compare(&seg_gpu, &seg_ref);
@@ -1916,20 +2267,12 @@ fn main() {
             let mut draws: Vec<(String, Vec<f32>)> = Vec::new();
             {
                 let mut rng = SplitMix64::new(0xE4_0000);
-                let realistic: Vec<f32> = (0..4096).map(|_| (rng.uniform(-40.0, 0.0)) as f32).collect();
+                let realistic: Vec<f32> = (0..4096)
+                    .map(|_| (rng.uniform(-40.0, 0.0)) as f32)
+                    .collect();
                 draws.push(("realistic[-40,0]".into(), realistic));
                 let boundary: Vec<f32> = vec![
-                    0.0,
-                    -0.0,
-                    -1e-30,
-                    -1.0,
-                    -86.9,
-                    -87.0,
-                    -87.1,
-                    -100.0,
-                    -104.0,
-                    -150.0,
-                    -1e38,
+                    0.0, -0.0, -1e-30, -1.0, -86.9, -87.0, -87.1, -100.0, -104.0, -150.0, -1e38,
                 ];
                 draws.push(("boundary".into(), boundary));
             }
@@ -1943,11 +2286,25 @@ fn main() {
                         .sync_on(&stream)
                         .expect("H2D exp x"),
                 );
-                let out_dev = Arc::new(api::zeros::<f32>(&[n]).sync_on(&stream).expect("alloc exp out"));
-                tern.bitexact_exp_poc_into(&out_dev, &x_dev, n).expect("exp poc");
-                let gpu1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H exp 1");
-                tern.bitexact_exp_poc_into(&out_dev, &x_dev, n).expect("exp poc 2");
-                let gpu2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H exp 2");
+                let out_dev = Arc::new(
+                    api::zeros::<f32>(&[n])
+                        .sync_on(&stream)
+                        .expect("alloc exp out"),
+                );
+                tern.bitexact_exp_poc_into(&out_dev, &x_dev, n)
+                    .expect("exp poc");
+                let gpu1 = out_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H exp 1");
+                tern.bitexact_exp_poc_into(&out_dev, &x_dev, n)
+                    .expect("exp poc 2");
+                let gpu2 = out_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H exp 2");
                 let cpu: Vec<f32> = xs.iter().map(|&v| bitexact_exp(v)).collect();
                 let (mm, _) = bit_compare(&gpu1, &cpu);
                 let (det, _) = bit_compare(&gpu1, &gpu2);
@@ -1966,9 +2323,7 @@ fn main() {
                         }
                     }
                 }
-                println!(
-                    "E1+E2 bitexact_exp {name}: bit_mismatches_vs_cpu={mm} det={det} (n={n})"
-                );
+                println!("E1+E2 bitexact_exp {name}: bit_mismatches_vs_cpu={mm} det={det} (n={n})");
                 if mm != 0 || det != 0 {
                     e_ok = false;
                 }
@@ -1983,13 +2338,29 @@ fn main() {
                         .sync_on(&stream)
                         .expect("H2D exp bad"),
                 );
-                let out_dev = Arc::new(api::zeros::<f32>(&[bad.len()]).sync_on(&stream).expect("alloc"));
-                tern.bitexact_exp_poc_into(&out_dev, &x_dev, bad.len()).expect("poc bad");
-                let gpu = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H bad");
+                let out_dev = Arc::new(
+                    api::zeros::<f32>(&[bad.len()])
+                        .sync_on(&stream)
+                        .expect("alloc"),
+                );
+                tern.bitexact_exp_poc_into(&out_dev, &x_dev, bad.len())
+                    .expect("poc bad");
+                let gpu = out_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H bad");
                 let ref_cpu: Vec<f32> = draws[0].1.iter().map(|&v| bitexact_exp(v)).collect();
                 let (mm, _) = bit_compare(&gpu, &ref_cpu);
                 let trip = mm != 0;
-                println!("E3 fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+                println!(
+                    "E3 fault injection: {}",
+                    if trip {
+                        "TRIPPED (PASS)"
+                    } else {
+                        "NO TRIP (FAIL)"
+                    }
+                );
                 if !trip {
                     e_ok = false;
                 }
@@ -2032,11 +2403,17 @@ fn main() {
             c_arms.push((n, k, 4, "generic", w));
         }
         for &(n, k, m, draw, w) in &c_arms {
-            let seed = 0xC0DE_0000u64 ^ ((n as u64) << 32) ^ ((k as u64) << 16) ^ ((w as u64) << 8) ^ m as u64;
+            let seed = 0xC0DE_0000u64
+                ^ ((n as u64) << 32)
+                ^ ((k as u64) << 16)
+                ^ ((w as u64) << 8)
+                ^ m as u64;
             let x_bound = if draw == "stress" { 100.0 } else { 3.0 };
             let inp = arm_inputs(n, k, m, seed, x_bound);
             let mut rng = SplitMix64::new(seed ^ 0xD7_11);
-            let d_y: Vec<f32> = (0..m * n).map(|_| rng.uniform(-x_bound, 2.0 * x_bound)).collect();
+            let d_y: Vec<f32> = (0..m * n)
+                .map(|_| rng.uniform(-x_bound, 2.0 * x_bound))
+                .collect();
 
             let cpu_fwd = cpu_reference(m, n, k, &inp.x, &inp.codes, inp.scale);
             let cpu_dx = cpu_transpose_reference(m, n, k, &d_y, &inp.codes, inp.scale);
@@ -2057,28 +2434,64 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D codes"),
             );
-            let out_dev = Arc::new(api::zeros::<f32>(&[m * n]).sync_on(&stream).expect("alloc out"));
-            let dx_dev = Arc::new(api::zeros::<f32>(&[m * k]).sync_on(&stream).expect("alloc dx"));
-            let dl_dev = Arc::new(api::zeros::<f32>(&[n * k]).sync_on(&stream).expect("alloc dl"));
+            let out_dev = Arc::new(
+                api::zeros::<f32>(&[m * n])
+                    .sync_on(&stream)
+                    .expect("alloc out"),
+            );
+            let dx_dev = Arc::new(
+                api::zeros::<f32>(&[m * k])
+                    .sync_on(&stream)
+                    .expect("alloc dx"),
+            );
+            let dl_dev = Arc::new(
+                api::zeros::<f32>(&[n * k])
+                    .sync_on(&stream)
+                    .expect("alloc dl"),
+            );
 
             tern.accumulate_batched_wide_into(&out_dev, &x_dev, &codes_dev, inp.scale, m, n, k, w)
                 .expect("fwd wide 1");
-            let g1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("d2h f1");
+            let g1 = out_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("d2h f1");
             tern.accumulate_batched_wide_into(&out_dev, &x_dev, &codes_dev, inp.scale, m, n, k, w)
                 .expect("fwd wide 2");
-            let g2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("d2h f2");
+            let g2 = out_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("d2h f2");
             tern.transpose_batched_wide_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, m, n, k, w)
                 .expect("tr wide 1");
-            let t1 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("d2h t1");
+            let t1 = dx_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("d2h t1");
             tern.transpose_batched_wide_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, m, n, k, w)
                 .expect("tr wide 2");
-            let t2 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("d2h t2");
+            let t2 = dx_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("d2h t2");
             tern.ste_grad_batched_wide_into(&dl_dev, &dy_dev, &x_dev, m, n, k, w)
                 .expect("ste wide 1");
-            let s1 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("d2h s1");
+            let s1 = dl_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("d2h s1");
             tern.ste_grad_batched_wide_into(&dl_dev, &dy_dev, &x_dev, m, n, k, w)
                 .expect("ste wide 2");
-            let s2 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("d2h s2");
+            let s2 = dl_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("d2h s2");
 
             let (f_mm, f_max) = bit_compare(&g1, &cpu_fwd);
             let (f_mm2, _) = bit_compare(&g2, &g1);
@@ -2119,21 +2532,45 @@ fn main() {
                 let codes_dev = Arc::new(api::zeros::<i8>(&[n * k]).sync_on(&stream).expect("c"));
                 tern.ternarize_wide_into(&scale_dev, &codes_dev, &latent_dev, n * k, w)
                     .expect("ternarize wide 1");
-                let s1 = scale_dev.clone().to_host_vec().sync_on(&stream).expect("s1");
-                let c1 = codes_dev.clone().to_host_vec().sync_on(&stream).expect("c1");
+                let s1 = scale_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("s1");
+                let c1 = codes_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("c1");
                 tern.ternarize_wide_into(&scale_dev, &codes_dev, &latent_dev, n * k, w)
                     .expect("ternarize wide 2");
-                let s2 = scale_dev.clone().to_host_vec().sync_on(&stream).expect("s2");
-                let c2 = codes_dev.clone().to_host_vec().sync_on(&stream).expect("c2");
+                let s2 = scale_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("s2");
+                let c2 = codes_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("c2");
                 let ok = s1[0].to_bits() == scale_ref.to_bits()
                     && c1 == codes_ref
                     && s2[0].to_bits() == s1[0].to_bits()
                     && c2 == c1;
                 println!(
                     "C1b ternarize-wide n={n} k={k} w={w}: scale_bits={} codes_bytes={} det={} {}",
-                    if s1[0].to_bits() == scale_ref.to_bits() { "PASS" } else { "FAIL" },
+                    if s1[0].to_bits() == scale_ref.to_bits() {
+                        "PASS"
+                    } else {
+                        "FAIL"
+                    },
                     if c1 == codes_ref { "PASS" } else { "FAIL" },
-                    if s2[0].to_bits() == s1[0].to_bits() && c2 == c1 { "PASS" } else { "FAIL" },
+                    if s2[0].to_bits() == s1[0].to_bits() && c2 == c1 {
+                        "PASS"
+                    } else {
+                        "FAIL"
+                    },
                     if ok { "PASS" } else { "FAIL" }
                 );
                 if !ok {
@@ -2149,7 +2586,13 @@ fn main() {
         // CPU production arm per class for the speedup baseline.
         println!("C3 throughput table (ms per step-class workload, 256 tokens):");
         for &(n, k, launches) in &CLASS_SHAPES {
-            let inp = arm_inputs(n, k, TOKENS, 0x7E4B_E4Cu64 ^ ((n as u64) << 20) ^ k as u64, 3.0);
+            let inp = arm_inputs(
+                n,
+                k,
+                TOKENS,
+                0x7E4B_E4Cu64 ^ ((n as u64) << 20) ^ k as u64,
+                3.0,
+            );
             let mut rng = SplitMix64::new(0x7E4B_E4Cu64 ^ ((n as u64) << 21) ^ k as u64);
             let d_y: Vec<f32> = (0..TOKENS * n).map(|_| rng.uniform(-3.0, 6.0)).collect();
 
@@ -2168,8 +2611,16 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D codes"),
             );
-            let out_dev = Arc::new(api::zeros::<f32>(&[TOKENS * n]).sync_on(&stream).expect("o"));
-            let dx_dev = Arc::new(api::zeros::<f32>(&[TOKENS * k]).sync_on(&stream).expect("dx"));
+            let out_dev = Arc::new(
+                api::zeros::<f32>(&[TOKENS * n])
+                    .sync_on(&stream)
+                    .expect("o"),
+            );
+            let dx_dev = Arc::new(
+                api::zeros::<f32>(&[TOKENS * k])
+                    .sync_on(&stream)
+                    .expect("dx"),
+            );
             let dl_dev = Arc::new(api::zeros::<f32>(&[n * k]).sync_on(&stream).expect("dl"));
 
             const C3_ITERS: usize = 50;
@@ -2193,14 +2644,18 @@ fn main() {
 
             let fwd_scalar = time_it(&|| {
                 for _ in 0..launches {
-                    tern.accumulate_batched_into(&out_dev, &x_dev, &codes_dev, inp.scale, TOKENS, n, k)
-                        .expect("fwd s");
+                    tern.accumulate_batched_into(
+                        &out_dev, &x_dev, &codes_dev, inp.scale, TOKENS, n, k,
+                    )
+                    .expect("fwd s");
                 }
             });
             let tr_scalar = time_it(&|| {
                 for _ in 0..launches {
-                    tern.transpose_batched_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k)
-                        .expect("tr s");
+                    tern.transpose_batched_into(
+                        &dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k,
+                    )
+                    .expect("tr s");
                 }
             });
             let ste_scalar = time_it(&|| {
@@ -2238,14 +2693,18 @@ fn main() {
             for &w in &[8usize, 16, 32] {
                 let fwd_w = time_it(&|| {
                     for _ in 0..launches {
-                        tern.accumulate_batched_wide_into(&out_dev, &x_dev, &codes_dev, inp.scale, TOKENS, n, k, w)
-                            .expect("fwd w");
+                        tern.accumulate_batched_wide_into(
+                            &out_dev, &x_dev, &codes_dev, inp.scale, TOKENS, n, k, w,
+                        )
+                        .expect("fwd w");
                     }
                 });
                 let tr_w = time_it(&|| {
                     for _ in 0..launches {
-                        tern.transpose_batched_wide_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, w)
-                            .expect("tr w");
+                        tern.transpose_batched_wide_into(
+                            &dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, w,
+                        )
+                        .expect("tr w");
                     }
                 });
                 let ste_w = time_it(&|| {
@@ -2279,7 +2738,13 @@ fn main() {
         // floor?). Minimal matrix: class shapes x realistic draw at the
         // shipping W=32, bit-exact + determinism + the timing verdict.
         for &(n, k, launches) in &CLASS_SHAPES {
-            let inp = arm_inputs(n, k, TOKENS, 0x7E4B_E4Cu64 ^ ((n as u64) << 20) ^ k as u64, 3.0);
+            let inp = arm_inputs(
+                n,
+                k,
+                TOKENS,
+                0x7E4B_E4Cu64 ^ ((n as u64) << 20) ^ k as u64,
+                3.0,
+            );
             let mut rng = SplitMix64::new(0x7E4B_E4Cu64 ^ ((n as u64) << 22) ^ k as u64);
             let d_y: Vec<f32> = (0..TOKENS * n).map(|_| rng.uniform(-3.0, 6.0)).collect();
             let cpu_dx = cpu_transpose_reference(TOKENS, n, k, &d_y, &inp.codes, inp.scale);
@@ -2293,14 +2758,30 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D codes"),
             );
-            let dx_dev = Arc::new(api::zeros::<f32>(&[TOKENS * k]).sync_on(&stream).expect("dx"));
+            let dx_dev = Arc::new(
+                api::zeros::<f32>(&[TOKENS * k])
+                    .sync_on(&stream)
+                    .expect("dx"),
+            );
 
-            tern.transpose_batched_wide_pipe_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32)
-                .expect("pipe 1");
-            let p1 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("d2h p1");
-            tern.transpose_batched_wide_pipe_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32)
-                .expect("pipe 2");
-            let p2 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("d2h p2");
+            tern.transpose_batched_wide_pipe_into(
+                &dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32,
+            )
+            .expect("pipe 1");
+            let p1 = dx_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("d2h p1");
+            tern.transpose_batched_wide_pipe_into(
+                &dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32,
+            )
+            .expect("pipe 2");
+            let p2 = dx_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("d2h p2");
             let (pm, pmax) = bit_compare(&p1, &cpu_dx);
             let (pm2, _) = bit_compare(&p2, &p1);
             let ok = pm == 0 && pm2 == 0;
@@ -2332,14 +2813,18 @@ fn main() {
             };
             let plain = time_pipe(&|| {
                 for _ in 0..launches {
-                    tern.transpose_batched_wide_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32)
-                        .expect("plain");
+                    tern.transpose_batched_wide_into(
+                        &dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32,
+                    )
+                    .expect("plain");
                 }
             });
             let piped = time_pipe(&|| {
                 for _ in 0..launches {
-                    tern.transpose_batched_wide_pipe_into(&dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32)
-                        .expect("pipe");
+                    tern.transpose_batched_wide_pipe_into(
+                        &dx_dev, &dy_dev, &codes_dev, inp.scale, TOKENS, n, k, 32,
+                    )
+                    .expect("pipe");
                 }
             });
             println!(
@@ -2380,15 +2865,25 @@ fn main() {
                     // the real class: post-attention O(1) activations,
                     // trained sub-norm gains O(1), upstream grads O(1e-2)
                     (
-                        (0..rows * d).map(|_| rng.uniform(-2.0, 4.0)).collect::<Vec<f32>>(),
-                        (0..d).map(|_| rng.uniform(0.25, 1.75)).collect::<Vec<f32>>(),
-                        (0..rows * d).map(|_| rng.uniform(-0.05, 0.1)).collect::<Vec<f32>>(),
+                        (0..rows * d)
+                            .map(|_| rng.uniform(-2.0, 4.0))
+                            .collect::<Vec<f32>>(),
+                        (0..d)
+                            .map(|_| rng.uniform(0.25, 1.75))
+                            .collect::<Vec<f32>>(),
+                        (0..rows * d)
+                            .map(|_| rng.uniform(-0.05, 0.1))
+                            .collect::<Vec<f32>>(),
                     )
                 } else {
                     (
-                        (0..rows * d).map(|_| rng.uniform(-80.0, 160.0)).collect::<Vec<f32>>(),
+                        (0..rows * d)
+                            .map(|_| rng.uniform(-80.0, 160.0))
+                            .collect::<Vec<f32>>(),
                         (0..d).map(|_| rng.uniform(-4.0, 8.0)).collect::<Vec<f32>>(),
-                        (0..rows * d).map(|_| rng.uniform(-3.0, 6.0)).collect::<Vec<f32>>(),
+                        (0..rows * d)
+                            .map(|_| rng.uniform(-3.0, 6.0))
+                            .collect::<Vec<f32>>(),
                     )
                 };
                 let x_dev = Arc::new(
@@ -2406,28 +2901,64 @@ fn main() {
                         .sync_on(&stream)
                         .expect("H2D rms dout"),
                 );
-                let out_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc rms out"));
-                let dx_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc rms dx"));
-                let dw_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc rms dw"));
+                let out_dev = Arc::new(
+                    api::zeros::<f32>(&[rows * d])
+                        .sync_on(&stream)
+                        .expect("alloc rms out"),
+                );
+                let dx_dev = Arc::new(
+                    api::zeros::<f32>(&[rows * d])
+                        .sync_on(&stream)
+                        .expect("alloc rms dx"),
+                );
+                let dw_dev = Arc::new(
+                    api::zeros::<f32>(&[rows * d])
+                        .sync_on(&stream)
+                        .expect("alloc rms dw"),
+                );
 
                 rung4
                     .rmsnorm_forward_into(&out_dev, &x_dev, &w_dev, rows, d, eps)
                     .expect("rms fwd 1");
-                let g1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms 1");
+                let g1 = out_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H rms 1");
                 rung4
                     .rmsnorm_forward_into(&out_dev, &x_dev, &w_dev, rows, d, eps)
                     .expect("rms fwd 2");
-                let g2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms 2");
+                let g2 = out_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H rms 2");
                 rung4
                     .rmsnorm_backward_into(&dx_dev, &dw_dev, &x_dev, &w_dev, &d_dev, rows, d, eps)
                     .expect("rms bwd 1");
-                let bx1 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms dx");
-                let bw1 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms dw");
+                let bx1 = dx_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H rms dx");
+                let bw1 = dw_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H rms dw");
                 rung4
                     .rmsnorm_backward_into(&dx_dev, &dw_dev, &x_dev, &w_dev, &d_dev, rows, d, eps)
                     .expect("rms bwd 2");
-                let bx2 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms dx 2");
-                let bw2 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H rms dw 2");
+                let bx2 = dx_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H rms dx 2");
+                let bw2 = dw_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H rms dw 2");
 
                 // the CPU reference: the PRODUCTION per-row call form
                 let mut cpu_out = vec![0.0f32; rows * d];
@@ -2479,7 +3010,12 @@ fn main() {
             let mut wr: Vec<f32> = (0..d).map(|_| rng.uniform(0.25, 1.75)).collect();
             let mut cpu_out = vec![0.0f32; rows * d];
             for r in 0..rows {
-                rmsnorm_forward_f32(&xr[r * d..(r + 1) * d], &wr, eps, &mut cpu_out[r * d..(r + 1) * d]);
+                rmsnorm_forward_f32(
+                    &xr[r * d..(r + 1) * d],
+                    &wr,
+                    eps,
+                    &mut cpu_out[r * d..(r + 1) * d],
+                );
             }
             wr[3] += 0.5;
             let x_dev = Arc::new(
@@ -2492,14 +3028,29 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D rms fw"),
             );
-            let out_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc"));
+            let out_dev = Arc::new(
+                api::zeros::<f32>(&[rows * d])
+                    .sync_on(&stream)
+                    .expect("alloc"),
+            );
             rung4
                 .rmsnorm_forward_into(&out_dev, &x_dev, &w_dev, rows, d, eps)
                 .expect("rms fx");
-            let gpu = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fx");
+            let gpu = out_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H fx");
             let (mm, _) = bit_compare(&gpu, &cpu_out);
             let trip = mm != 0;
-            println!("R3 rmsnorm fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+            println!(
+                "R3 rmsnorm fault injection: {}",
+                if trip {
+                    "TRIPPED (PASS)"
+                } else {
+                    "NO TRIP (FAIL)"
+                }
+            );
             if !trip {
                 r_ok = false;
                 failures.push("R3 rmsnorm fault injection".into());
@@ -2633,13 +3184,29 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D fd d"),
             );
-            let dx_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc fd dx"));
-            let dw_dev = Arc::new(api::zeros::<f32>(&[rows * d]).sync_on(&stream).expect("alloc fd dw"));
+            let dx_dev = Arc::new(
+                api::zeros::<f32>(&[rows * d])
+                    .sync_on(&stream)
+                    .expect("alloc fd dx"),
+            );
+            let dw_dev = Arc::new(
+                api::zeros::<f32>(&[rows * d])
+                    .sync_on(&stream)
+                    .expect("alloc fd dw"),
+            );
             rung4
                 .rmsnorm_backward_into(&dx_dev, &dw_dev, &x_dev, &w_dev, &d_dev, rows, d, eps)
                 .expect("rms fd launch");
-            let gx = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fd dx");
-            let gw = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fd dw");
+            let gx = dx_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H fd dx");
+            let gw = dw_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H fd dw");
             let mut band_ok = true;
             for i in 0..rows * d {
                 if (gx[i] as f64 - analytic_dx[i]).abs() > 1e-3 * (1.0 + analytic_dx[i].abs()) {
@@ -2684,9 +3251,7 @@ fn main() {
     // paths untouched.
     {
         use dashi_kernels::attention::attention_head_forward;
-        use dashi_kernels::cutile_rung4::{
-            attention_head_forward_bitexact, CutileRung4,
-        };
+        use dashi_kernels::cutile_rung4::{attention_head_forward_bitexact, CutileRung4};
 
         let rung4 = CutileRung4::from_stream(stream.clone());
         let mut a_outs: Vec<Vec<f32>> = Vec::new();
@@ -2708,15 +3273,27 @@ fn main() {
                 let (qr, kr, vr) = if draw == "realistic" {
                     // the real class: post-rmsnorm O(1) activations
                     (
-                        (0..t * d).map(|_| rng.uniform(-2.0, 4.0)).collect::<Vec<f32>>(),
-                        (0..t * d).map(|_| rng.uniform(-2.0, 4.0)).collect::<Vec<f32>>(),
-                        (0..t * d).map(|_| rng.uniform(-2.0, 4.0)).collect::<Vec<f32>>(),
+                        (0..t * d)
+                            .map(|_| rng.uniform(-2.0, 4.0))
+                            .collect::<Vec<f32>>(),
+                        (0..t * d)
+                            .map(|_| rng.uniform(-2.0, 4.0))
+                            .collect::<Vec<f32>>(),
+                        (0..t * d)
+                            .map(|_| rng.uniform(-2.0, 4.0))
+                            .collect::<Vec<f32>>(),
                     )
                 } else {
                     (
-                        (0..t * d).map(|_| rng.uniform(-40.0, 80.0)).collect::<Vec<f32>>(),
-                        (0..t * d).map(|_| rng.uniform(-40.0, 80.0)).collect::<Vec<f32>>(),
-                        (0..t * d).map(|_| rng.uniform(-40.0, 80.0)).collect::<Vec<f32>>(),
+                        (0..t * d)
+                            .map(|_| rng.uniform(-40.0, 80.0))
+                            .collect::<Vec<f32>>(),
+                        (0..t * d)
+                            .map(|_| rng.uniform(-40.0, 80.0))
+                            .collect::<Vec<f32>>(),
+                        (0..t * d)
+                            .map(|_| rng.uniform(-40.0, 80.0))
+                            .collect::<Vec<f32>>(),
                     )
                 };
                 let q_dev = Arc::new(
@@ -2734,16 +3311,28 @@ fn main() {
                         .sync_on(&stream)
                         .expect("H2D attn v"),
                 );
-                let out_dev = Arc::new(api::zeros::<f32>(&[t * d]).sync_on(&stream).expect("alloc attn out"));
+                let out_dev = Arc::new(
+                    api::zeros::<f32>(&[t * d])
+                        .sync_on(&stream)
+                        .expect("alloc attn out"),
+                );
 
                 rung4
                     .attention_forward_bitexact_into(&out_dev, &q_dev, &k_dev, &v_dev, t, d)
                     .expect("attn 1");
-                let g1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H attn 1");
+                let g1 = out_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H attn 1");
                 rung4
                     .attention_forward_bitexact_into(&out_dev, &q_dev, &k_dev, &v_dev, t, d)
                     .expect("attn 2");
-                let g2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H attn 2");
+                let g2 = out_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H attn 2");
 
                 // the companion (the production op sequence, bitexact exp)
                 let mut cpu_out = vec![0.0f32; t * d];
@@ -2814,14 +3403,29 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D fx v"),
             );
-            let out_dev = Arc::new(api::zeros::<f32>(&[t * d]).sync_on(&stream).expect("alloc fx"));
+            let out_dev = Arc::new(
+                api::zeros::<f32>(&[t * d])
+                    .sync_on(&stream)
+                    .expect("alloc fx"),
+            );
             rung4
                 .attention_forward_bitexact_into(&out_dev, &q_dev, &k_dev, &v_dev, t, d)
                 .expect("attn fx");
-            let gpu = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fx");
+            let gpu = out_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H fx");
             let (mm, _) = bit_compare(&gpu, &cpu_out);
             let trip = mm != 0;
-            println!("A3 attention fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+            println!(
+                "A3 attention fault injection: {}",
+                if trip {
+                    "TRIPPED (PASS)"
+                } else {
+                    "NO TRIP (FAIL)"
+                }
+            );
             if !trip {
                 a_ok = false;
                 failures.push("A3 attention fault injection".into());
@@ -2829,7 +3433,10 @@ fn main() {
             a_outs.push(gpu);
         }
 
-        println!("A attention verdict: {}", if a_ok { "PASS" } else { "FAIL" });
+        println!(
+            "A attention verdict: {}",
+            if a_ok { "PASS" } else { "FAIL" }
+        );
         if !a_ok {
             failures.push("A attention class".into());
         }
@@ -2867,16 +3474,22 @@ fn main() {
                 } else {
                     (40.0f32, 80.0f32)
                 };
-                let logits: Vec<f32> =
-                    (0..rows * v).map(|_| rng.uniform(-spread, span)).collect::<Vec<f32>>();
-                let targets: Vec<usize> =
-                    (0..rows).map(|_| (rng.next_u64() % v as u64) as usize).collect();
+                let logits: Vec<f32> = (0..rows * v)
+                    .map(|_| rng.uniform(-spread, span))
+                    .collect::<Vec<f32>>();
+                let targets: Vec<usize> = (0..rows)
+                    .map(|_| (rng.next_u64() % v as u64) as usize)
+                    .collect();
                 let target_logits: Vec<f32> =
                     (0..rows).map(|r| logits[r * v + targets[r]]).collect();
                 let delta: Vec<f32> = (0..rows * v)
                     .map(|idx| {
                         let (r, c) = (idx / v, idx % v);
-                        if c == targets[r] { 1.0 } else { 0.0 }
+                        if c == targets[r] {
+                            1.0
+                        } else {
+                            0.0
+                        }
                     })
                     .collect();
 
@@ -2895,31 +3508,59 @@ fn main() {
                         .sync_on(&stream)
                         .expect("H2D ce delta"),
                 );
-                let loss_dev = Arc::new(api::zeros::<f32>(&[rows]).sync_on(&stream).expect("alloc ce loss"));
-                let dl_dev = Arc::new(api::zeros::<f32>(&[rows * v]).sync_on(&stream).expect("alloc ce dl"));
+                let loss_dev = Arc::new(
+                    api::zeros::<f32>(&[rows])
+                        .sync_on(&stream)
+                        .expect("alloc ce loss"),
+                );
+                let dl_dev = Arc::new(
+                    api::zeros::<f32>(&[rows * v])
+                        .sync_on(&stream)
+                        .expect("alloc ce dl"),
+                );
 
                 rung4
                     .softmax_ce_forward_bitexact_into(&loss_dev, &l_dev, &tl_dev, rows, v)
                     .expect("ce fwd 1");
-                let gl1 = loss_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ce 1");
+                let gl1 = loss_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H ce 1");
                 rung4
                     .softmax_ce_backward_bitexact_into(&dl_dev, &l_dev, &d_dev, d_loss, rows, v)
                     .expect("ce bwd 1");
-                let gd1 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ce d1");
+                let gd1 = dl_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H ce d1");
                 rung4
                     .softmax_ce_forward_bitexact_into(&loss_dev, &l_dev, &tl_dev, rows, v)
                     .expect("ce fwd 2");
-                let gl2 = loss_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ce 2");
+                let gl2 = loss_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H ce 2");
                 rung4
                     .softmax_ce_backward_bitexact_into(&dl_dev, &l_dev, &d_dev, d_loss, rows, v)
                     .expect("ce bwd 2");
-                let gd2 = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ce d2");
+                let gd2 = dl_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H ce d2");
 
                 // the companion, per row (the production call form)
                 let mut cpu_loss = vec![0.0f32; rows];
                 let mut cpu_d = vec![0.0f32; rows * v];
                 for r in 0..rows {
-                    softmax_ce_forward_bitexact(&logits[r * v..(r + 1) * v], targets[r], &mut cpu_loss[r]);
+                    softmax_ce_forward_bitexact(
+                        &logits[r * v..(r + 1) * v],
+                        targets[r],
+                        &mut cpu_loss[r],
+                    );
                     softmax_ce_backward_bitexact(
                         &logits[r * v..(r + 1) * v],
                         targets[r],
@@ -2952,11 +3593,20 @@ fn main() {
                     let mut max_dd = 0.0f64;
                     for r in 0..rows {
                         let mut prod_loss = 0.0f32;
-                        softmax_ce_forward(&logits[r * v..(r + 1) * v], targets[r] as u32, &mut prod_loss);
+                        softmax_ce_forward(
+                            &logits[r * v..(r + 1) * v],
+                            targets[r] as u32,
+                            &mut prod_loss,
+                        );
                         sum_dl += (cpu_loss[r] - prod_loss).abs() as f64;
                         max_dl = max_dl.max((cpu_loss[r] - prod_loss).abs() as f64);
                         let mut prod_d = vec![0.0f32; v];
-                        softmax_ce_backward(&logits[r * v..(r + 1) * v], targets[r] as u32, d_loss, &mut prod_d);
+                        softmax_ce_backward(
+                            &logits[r * v..(r + 1) * v],
+                            targets[r] as u32,
+                            d_loss,
+                            &mut prod_d,
+                        );
                         for c in 0..v {
                             sum_dd += (cpu_d[r * v + c] - prod_d[c]).abs() as f64;
                             max_dd = max_dd.max((cpu_d[r * v + c] - prod_d[c]).abs() as f64);
@@ -2978,11 +3628,17 @@ fn main() {
             let (v, rows) = (14usize, 8usize);
             let mut rng = SplitMix64::new(0xCEFA_u64);
             let logits: Vec<f32> = (0..rows * v).map(|_| rng.uniform(-2.0, 4.0)).collect();
-            let targets: Vec<usize> = (0..rows).map(|_| (rng.next_u64() % v as u64) as usize).collect();
+            let targets: Vec<usize> = (0..rows)
+                .map(|_| (rng.next_u64() % v as u64) as usize)
+                .collect();
             let target_logits: Vec<f32> = (0..rows).map(|r| logits[r * v + targets[r]]).collect();
             let mut cpu_loss = vec![0.0f32; rows];
             for r in 0..rows {
-                softmax_ce_forward_bitexact(&logits[r * v..(r + 1) * v], targets[r], &mut cpu_loss[r]);
+                softmax_ce_forward_bitexact(
+                    &logits[r * v..(r + 1) * v],
+                    targets[r],
+                    &mut cpu_loss[r],
+                );
             }
             let mut bad = logits.clone();
             bad[v + 2] += 3.0;
@@ -2996,14 +3652,29 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D ce fx tl"),
             );
-            let loss_dev = Arc::new(api::zeros::<f32>(&[rows]).sync_on(&stream).expect("alloc fx"));
+            let loss_dev = Arc::new(
+                api::zeros::<f32>(&[rows])
+                    .sync_on(&stream)
+                    .expect("alloc fx"),
+            );
             rung4
                 .softmax_ce_forward_bitexact_into(&loss_dev, &l_dev, &tl_dev, rows, v)
                 .expect("ce fx");
-            let gpu = loss_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fx");
+            let gpu = loss_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H fx");
             let (mm, _) = bit_compare(&gpu, &cpu_loss);
             let trip = mm != 0;
-            println!("CE3 softmax-ce fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+            println!(
+                "CE3 softmax-ce fault injection: {}",
+                if trip {
+                    "TRIPPED (PASS)"
+                } else {
+                    "NO TRIP (FAIL)"
+                }
+            );
             if !trip {
                 ce_ok = false;
                 failures.push("CE3 softmax-ce fault injection".into());
@@ -3019,8 +3690,9 @@ fn main() {
             let mut rng = SplitMix64::new(0xFDCE_u64 ^ v as u64);
             let draw64 = |rng: &mut SplitMix64| rng.uniform(-2.0, 6.0) as f64;
             let logits: Vec<f64> = (0..rows * v).map(|_| draw64(&mut rng)).collect();
-            let targets: Vec<usize> =
-                (0..rows).map(|_| (rng.next_u64() % v as u64) as usize).collect();
+            let targets: Vec<usize> = (0..rows)
+                .map(|_| (rng.next_u64() % v as u64) as usize)
+                .collect();
             let d_loss64 = 1.0f64;
             let j_fn = |l: &[f64], t: usize| -> f64 {
                 let m = l.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -3032,7 +3704,12 @@ fn main() {
             let l32: Vec<f32> = logits.iter().map(|&x| x as f32).collect();
             for r in 0..rows {
                 let mut d32 = vec![0.0f32; v];
-                softmax_ce_backward_bitexact(&l32[r * v..(r + 1) * v], targets[r], d_loss64 as f32, &mut d32);
+                softmax_ce_backward_bitexact(
+                    &l32[r * v..(r + 1) * v],
+                    targets[r],
+                    d_loss64 as f32,
+                    &mut d32,
+                );
                 for i in 0..v {
                     let mut lp = logits.clone();
                     let mut lm = logits.clone();
@@ -3052,7 +3729,11 @@ fn main() {
             let delta: Vec<f32> = (0..rows * v)
                 .map(|idx| {
                     let (r, c) = (idx / v, idx % v);
-                    if c == targets[r] { 1.0 } else { 0.0 }
+                    if c == targets[r] {
+                        1.0
+                    } else {
+                        0.0
+                    }
                 })
                 .collect();
             let l_dev = Arc::new(
@@ -3065,14 +3746,34 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D fd d"),
             );
-            let dl_dev = Arc::new(api::zeros::<f32>(&[rows * v]).sync_on(&stream).expect("alloc fd"));
+            let dl_dev = Arc::new(
+                api::zeros::<f32>(&[rows * v])
+                    .sync_on(&stream)
+                    .expect("alloc fd"),
+            );
             rung4
-                .softmax_ce_backward_bitexact_into(&dl_dev, &l_dev, &d_dev, d_loss64 as f32, rows, v)
+                .softmax_ce_backward_bitexact_into(
+                    &dl_dev,
+                    &l_dev,
+                    &d_dev,
+                    d_loss64 as f32,
+                    rows,
+                    v,
+                )
                 .expect("ce fd");
-            let gpu = dl_dev.clone().to_host_vec().sync_on(&stream).expect("D2H fd");
+            let gpu = dl_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H fd");
             let mut cpu_d = vec![0.0f32; rows * v];
             for r in 0..rows {
-                softmax_ce_backward_bitexact(&l32[r * v..(r + 1) * v], targets[r], d_loss64 as f32, &mut cpu_d[r * v..(r + 1) * v]);
+                softmax_ce_backward_bitexact(
+                    &l32[r * v..(r + 1) * v],
+                    targets[r],
+                    d_loss64 as f32,
+                    &mut cpu_d[r * v..(r + 1) * v],
+                );
             }
             let (mm, _) = bit_compare(&gpu, &cpu_d);
             let ok = band_ok && mm == 0;
@@ -3087,7 +3788,10 @@ fn main() {
             }
         }
 
-        println!("CE softmax-ce verdict: {}", if ce_ok { "PASS" } else { "FAIL" });
+        println!(
+            "CE softmax-ce verdict: {}",
+            if ce_ok { "PASS" } else { "FAIL" }
+        );
         if !ce_ok {
             failures.push("CE softmax-ce class".into());
         }
@@ -3126,7 +3830,11 @@ fn main() {
                     ^ ((hd as u64) << 4)
                     ^ draw.as_bytes().len() as u64;
                 let mut rng = SplitMix64::new(seed);
-                let (lo, hi) = if draw == "realistic" { (-2.0, 4.0) } else { (-40.0, 80.0) };
+                let (lo, hi) = if draw == "realistic" {
+                    (-2.0, 4.0)
+                } else {
+                    (-40.0, 80.0)
+                };
                 let qr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
                 let kr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
                 let vr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
@@ -3140,16 +3848,32 @@ fn main() {
                 let q_dev = mk_dev(&qr);
                 let k_dev = mk_dev(&kr);
                 let v_dev = mk_dev(&vr);
-                let out_dev = Arc::new(api::zeros::<f32>(&[tokens * d_all]).sync_on(&stream).expect("alloc ab"));
+                let out_dev = Arc::new(
+                    api::zeros::<f32>(&[tokens * d_all])
+                        .sync_on(&stream)
+                        .expect("alloc ab"),
+                );
 
                 rung4
-                    .attention_forward_batched_into(&out_dev, &q_dev, &k_dev, &v_dev, seqs, seq, heads, hd, d_all)
+                    .attention_forward_batched_into(
+                        &out_dev, &q_dev, &k_dev, &v_dev, seqs, seq, heads, hd, d_all,
+                    )
                     .expect("ab 1");
-                let g1 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ab 1");
+                let g1 = out_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H ab 1");
                 rung4
-                    .attention_forward_batched_into(&out_dev, &q_dev, &k_dev, &v_dev, seqs, seq, heads, hd, d_all)
+                    .attention_forward_batched_into(
+                        &out_dev, &q_dev, &k_dev, &v_dev, seqs, seq, heads, hd, d_all,
+                    )
                     .expect("ab 2");
-                let g2 = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ab 2");
+                let g2 = out_dev
+                    .clone()
+                    .to_host_vec()
+                    .sync_on(&stream)
+                    .expect("D2H ab 2");
 
                 // the block-diagonal reference: the companion per
                 // sequence (the production model's own form)
@@ -3176,7 +3900,9 @@ fn main() {
                 );
                 if !ok {
                     ab_ok = false;
-                    failures.push(format!("AB1/AB2 attention-batched seqs={seqs} h={heads} hd={hd} draw={draw}"));
+                    failures.push(format!(
+                        "AB1/AB2 attention-batched seqs={seqs} h={heads} hd={hd} draw={draw}"
+                    ));
                 }
                 ab_outs.push(g1);
             }
@@ -3188,9 +3914,15 @@ fn main() {
             let tokens = seqs * seq;
             let d_all = heads * hd;
             let mut rng = SplitMix64::new(0xAB3_u64);
-            let qr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(-2.0, 4.0)).collect();
-            let mut kr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(-2.0, 4.0)).collect();
-            let vr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(-2.0, 4.0)).collect();
+            let qr: Vec<f32> = (0..tokens * d_all)
+                .map(|_| rng.uniform(-2.0, 4.0))
+                .collect();
+            let mut kr: Vec<f32> = (0..tokens * d_all)
+                .map(|_| rng.uniform(-2.0, 4.0))
+                .collect();
+            let vr: Vec<f32> = (0..tokens * d_all)
+                .map(|_| rng.uniform(-2.0, 4.0))
+                .collect();
             let mut cpu_out = vec![0.0f32; tokens * d_all];
             for s in 0..seqs {
                 let r = s * seq * d_all;
@@ -3212,14 +3944,39 @@ fn main() {
                         .expect("H2D ab3"),
                 )
             };
-            let out_dev = Arc::new(api::zeros::<f32>(&[tokens * d_all]).sync_on(&stream).expect("alloc ab3"));
+            let out_dev = Arc::new(
+                api::zeros::<f32>(&[tokens * d_all])
+                    .sync_on(&stream)
+                    .expect("alloc ab3"),
+            );
             rung4
-                .attention_forward_batched_into(&out_dev, &mk_dev(&qr), &mk_dev(&kr), &mk_dev(&vr), seqs, seq, heads, hd, d_all)
+                .attention_forward_batched_into(
+                    &out_dev,
+                    &mk_dev(&qr),
+                    &mk_dev(&kr),
+                    &mk_dev(&vr),
+                    seqs,
+                    seq,
+                    heads,
+                    hd,
+                    d_all,
+                )
                 .expect("ab3");
-            let gpu = out_dev.clone().to_host_vec().sync_on(&stream).expect("D2H ab3");
+            let gpu = out_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H ab3");
             let (mm, _) = bit_compare(&gpu, &cpu_out);
             let trip = mm != 0;
-            println!("AB3 attention-batched fault injection: {}", if trip { "TRIPPED (PASS)" } else { "NO TRIP (FAIL)" });
+            println!(
+                "AB3 attention-batched fault injection: {}",
+                if trip {
+                    "TRIPPED (PASS)"
+                } else {
+                    "NO TRIP (FAIL)"
+                }
+            );
             if !trip {
                 ab_ok = false;
                 failures.push("AB3 attention-batched fault injection".into());
@@ -3251,7 +4008,10 @@ fn main() {
                         }
                         probs[j] = acc * scale;
                     }
-                    let m = probs[..=i].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let m = probs[..=i]
+                        .iter()
+                        .copied()
+                        .fold(f64::NEG_INFINITY, f64::max);
                     let mut denom = 0.0f64;
                     for j in 0..=i {
                         probs[j] = (probs[j] - m).exp();
@@ -3276,7 +4036,12 @@ fn main() {
                 out.iter().zip(&r).map(|(x, y)| x * y).sum()
             };
             // the f64 analytic backward (the production proptest's form)
-            let f64_bwd = |q: &[f64], k: &[f64], v: &[f64], dq: &mut [f64], dk: &mut [f64], dv: &mut [f64]| {
+            let f64_bwd = |q: &[f64],
+                           k: &[f64],
+                           v: &[f64],
+                           dq: &mut [f64],
+                           dk: &mut [f64],
+                           dv: &mut [f64]| {
                 let scale = 1.0f64 / (d as f64).sqrt();
                 let mut probs = vec![0.0f64; t];
                 let mut dp = vec![0.0f64; t];
@@ -3298,7 +4063,10 @@ fn main() {
                         }
                         probs[j] = acc * scale;
                     }
-                    let m = probs[..=i].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let m = probs[..=i]
+                        .iter()
+                        .copied()
+                        .fold(f64::NEG_INFINITY, f64::max);
                     let mut denom = 0.0f64;
                     for j in 0..=i {
                         probs[j] = (probs[j] - m).exp();
@@ -3387,7 +4155,9 @@ fn main() {
             let mut dq32 = vec![0.0f32; t * d];
             let mut dk32 = vec![0.0f32; t * d];
             let mut dv32 = vec![0.0f32; t * d];
-            attention_backward_bitexact(t, 1, d, &q32, &k32, &v32, &r32, &mut dq32, &mut dk32, &mut dv32);
+            attention_backward_bitexact(
+                t, 1, d, &q32, &k32, &v32, &r32, &mut dq32, &mut dk32, &mut dv32,
+            );
             let mut band_ok = true;
             let mut out64 = vec![0.0f64; t * d];
             f64_fwd(&q, &k, &v, &mut out64);
@@ -3439,7 +4209,9 @@ fn main() {
             let mut dq = vec![0.0f32; total];
             let mut dk = vec![0.0f32; total];
             let mut dv = vec![0.0f32; total];
-            attention_backward_bitexact(t, heads, hd, &q, &k, &v, &d_out, &mut dq, &mut dk, &mut dv);
+            attention_backward_bitexact(
+                t, heads, hd, &q, &k, &v, &d_out, &mut dq, &mut dk, &mut dv,
+            );
 
             let gather = |buf: &[f32], h: usize| -> Vec<f32> {
                 (0..t)
@@ -3451,8 +4223,12 @@ fn main() {
             };
             let mut ok = true;
             for h in 0..heads {
-                let (qh, kh, vh, dh) =
-                    (gather(&q, h), gather(&k, h), gather(&v, h), gather(&d_out, h));
+                let (qh, kh, vh, dh) = (
+                    gather(&q, h),
+                    gather(&k, h),
+                    gather(&v, h),
+                    gather(&d_out, h),
+                );
                 let mut outh = vec![0.0f32; t * hd];
                 attention_forward_bitexact(t, 1, hd, &qh, &kh, &vh, &mut outh);
                 if outh != gather(&out, h) {
@@ -3461,12 +4237,17 @@ fn main() {
                 let mut dqh = vec![0.0f32; t * hd];
                 let mut dkh = vec![0.0f32; t * hd];
                 let mut dvh = vec![0.0f32; t * hd];
-                attention_backward_bitexact(t, 1, hd, &qh, &kh, &vh, &dh, &mut dqh, &mut dkh, &mut dvh);
+                attention_backward_bitexact(
+                    t, 1, hd, &qh, &kh, &vh, &dh, &mut dqh, &mut dkh, &mut dvh,
+                );
                 if dqh != gather(&dq, h) || dkh != gather(&dk, h) || dvh != gather(&dv, h) {
                     ok = false;
                 }
             }
-            println!("AB5 attention wrapper-vs-per-head bits: {}", if ok { "PASS" } else { "FAIL" });
+            println!(
+                "AB5 attention wrapper-vs-per-head bits: {}",
+                if ok { "PASS" } else { "FAIL" }
+            );
             if !ok {
                 ab_ok = false;
                 failures.push("AB5 attention wrapper bits".into());
@@ -3474,7 +4255,10 @@ fn main() {
             ab_outs.push(out);
         }
 
-        println!("AB attention-batched verdict: {}", if ab_ok { "PASS" } else { "FAIL" });
+        println!(
+            "AB attention-batched verdict: {}",
+            if ab_ok { "PASS" } else { "FAIL" }
+        );
         if !ab_ok {
             failures.push("AB attention-batched class".into());
         }
@@ -3562,9 +4346,15 @@ fn main() {
                         ^ (draw.len() as u64);
                     let bound = if draw == "stress" { 100.0 } else { 3.0 };
                     let mut rng = SplitMix64::new(seed);
-                    let w: Vec<f32> = (0..v * k).map(|_| rng.uniform(-0.5 * bound, 1.0 * bound)).collect();
-                    let x: Vec<f32> = (0..m * k).map(|_| rng.uniform(-bound, 2.0 * bound)).collect();
-                    let dy: Vec<f32> = (0..m * v).map(|_| rng.uniform(-0.5 * bound, 1.0 * bound)).collect();
+                    let w: Vec<f32> = (0..v * k)
+                        .map(|_| rng.uniform(-0.5 * bound, 1.0 * bound))
+                        .collect();
+                    let x: Vec<f32> = (0..m * k)
+                        .map(|_| rng.uniform(-bound, 2.0 * bound))
+                        .collect();
+                    let dy: Vec<f32> = (0..m * v)
+                        .map(|_| rng.uniform(-0.5 * bound, 1.0 * bound))
+                        .collect();
 
                     // L1: the forward — bit-exact vs the production
                     // per-token linear_forward loop (the extract×generic
@@ -3572,7 +4362,13 @@ fn main() {
                     // launch determinism
                     let mut logits_cpu = vec![0.0f32; m * v];
                     for t in 0..m {
-                        linear_forward(v, k, &x[t * k..(t + 1) * k], &w, &mut logits_cpu[t * v..(t + 1) * v]);
+                        linear_forward(
+                            v,
+                            k,
+                            &x[t * k..(t + 1) * k],
+                            &w,
+                            &mut logits_cpu[t * v..(t + 1) * v],
+                        );
                     }
                     let x_dev = Arc::new(
                         api::copy_host_vec_to_device::<f32>(&Arc::new(x.clone()))
@@ -3584,15 +4380,27 @@ fn main() {
                             .sync_on(&stream)
                             .expect("H2D lm w"),
                     );
-                    let logits_dev = Arc::new(api::zeros::<f32>(&[m * v]).sync_on(&stream).expect("alloc logits"));
+                    let logits_dev = Arc::new(
+                        api::zeros::<f32>(&[m * v])
+                            .sync_on(&stream)
+                            .expect("alloc logits"),
+                    );
                     rung4
                         .lm_head_forward_wide_into(&logits_dev, &x_dev, &w_dev, m, v, k, w_lane)
                         .expect("lm fwd 1");
-                    let lg1 = logits_dev.clone().to_host_vec().sync_on(&stream).expect("D2H lm 1");
+                    let lg1 = logits_dev
+                        .clone()
+                        .to_host_vec()
+                        .sync_on(&stream)
+                        .expect("D2H lm 1");
                     rung4
                         .lm_head_forward_wide_into(&logits_dev, &x_dev, &w_dev, m, v, k, w_lane)
                         .expect("lm fwd 2");
-                    let lg2 = logits_dev.clone().to_host_vec().sync_on(&stream).expect("D2H lm 2");
+                    let lg2 = logits_dev
+                        .clone()
+                        .to_host_vec()
+                        .sync_on(&stream)
+                        .expect("D2H lm 2");
                     let (mm, maxd) = bit_compare(&lg1, &logits_cpu);
                     let (mm2, _) = bit_compare(&lg2, &lg1);
                     let ok = mm == 0 && mm2 == 0;
@@ -3602,7 +4410,9 @@ fn main() {
                     );
                     if !ok {
                         lm_ok = false;
-                        failures.push(format!("L1 lm fwd v={v} k={k} m={m} W={w_lane} draw={draw}"));
+                        failures.push(format!(
+                            "L1 lm fwd v={v} k={k} m={m} W={w_lane} draw={draw}"
+                        ));
                     }
                     lm_outs.push(lg1);
 
@@ -3616,7 +4426,15 @@ fn main() {
                         let mut dx_row = vec![0.0f32; k];
                         let mut dw_scratch = vec![0.0f32; v * k];
                         for t in 0..m {
-                            linear_backward(v, k, &x[t * k..(t + 1) * k], &w, &dy[t * v..(t + 1) * v], &mut dx_row, &mut dw_scratch);
+                            linear_backward(
+                                v,
+                                k,
+                                &x[t * k..(t + 1) * k],
+                                &w,
+                                &dy[t * v..(t + 1) * v],
+                                &mut dx_row,
+                                &mut dw_scratch,
+                            );
                             dx_cpu[t * k..(t + 1) * k].copy_from_slice(&dx_row);
                         }
                     }
@@ -3625,15 +4443,27 @@ fn main() {
                             .sync_on(&stream)
                             .expect("H2D lm dy"),
                     );
-                    let dx_dev = Arc::new(api::zeros::<f32>(&[m * k]).sync_on(&stream).expect("alloc dx"));
+                    let dx_dev = Arc::new(
+                        api::zeros::<f32>(&[m * k])
+                            .sync_on(&stream)
+                            .expect("alloc dx"),
+                    );
                     rung4
                         .lm_head_dx_wide_into(&dx_dev, &w_dev, &dy_dev, m, v, k, w_lane)
                         .expect("lm dx 1");
-                    let dx1 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dx 1");
+                    let dx1 = dx_dev
+                        .clone()
+                        .to_host_vec()
+                        .sync_on(&stream)
+                        .expect("D2H dx 1");
                     rung4
                         .lm_head_dx_wide_into(&dx_dev, &w_dev, &dy_dev, m, v, k, w_lane)
                         .expect("lm dx 2");
-                    let dx2 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dx 2");
+                    let dx2 = dx_dev
+                        .clone()
+                        .to_host_vec()
+                        .sync_on(&stream)
+                        .expect("D2H dx 2");
                     let (mm, maxd) = bit_compare(&dx1, &dx_cpu);
                     let (mm2, _) = bit_compare(&dx2, &dx1);
                     let ok = mm == 0 && mm2 == 0;
@@ -3651,15 +4481,31 @@ fn main() {
                     // two-level (s, t) accumulation with the SEQ−1 bound,
                     // plus launch determinism
                     let dw_cpu = lm_dw_reference(m, v, k, seq, &dy, &x);
-                    let dw_dev = Arc::new(api::zeros::<f32>(&[v * k]).sync_on(&stream).expect("alloc dw"));
+                    let dw_dev = Arc::new(
+                        api::zeros::<f32>(&[v * k])
+                            .sync_on(&stream)
+                            .expect("alloc dw"),
+                    );
                     rung4
-                        .lm_head_dw_segmented_wide_into(&dw_dev, &dy_dev, &x_dev, m, v, k, seq, w_lane)
+                        .lm_head_dw_segmented_wide_into(
+                            &dw_dev, &dy_dev, &x_dev, m, v, k, seq, w_lane,
+                        )
                         .expect("lm dw 1");
-                    let dw1 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dw 1");
+                    let dw1 = dw_dev
+                        .clone()
+                        .to_host_vec()
+                        .sync_on(&stream)
+                        .expect("D2H dw 1");
                     rung4
-                        .lm_head_dw_segmented_wide_into(&dw_dev, &dy_dev, &x_dev, m, v, k, seq, w_lane)
+                        .lm_head_dw_segmented_wide_into(
+                            &dw_dev, &dy_dev, &x_dev, m, v, k, seq, w_lane,
+                        )
                         .expect("lm dw 2");
-                    let dw2 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H dw 2");
+                    let dw2 = dw_dev
+                        .clone()
+                        .to_host_vec()
+                        .sync_on(&stream)
+                        .expect("D2H dw 2");
                     let (mm, maxd) = bit_compare(&dw1, &dw_cpu);
                     let (mm2, _) = bit_compare(&dw2, &dw1);
                     let ok = mm == 0 && mm2 == 0;
@@ -3669,7 +4515,9 @@ fn main() {
                     );
                     if !ok {
                         lm_ok = false;
-                        failures.push(format!("L3 lm dw v={v} k={k} m={m} seq={seq} W={w_lane} draw={draw}"));
+                        failures.push(format!(
+                            "L3 lm dw v={v} k={k} m={m} seq={seq} W={w_lane} draw={draw}"
+                        ));
                     }
                     lm_outs.push(dw1);
                 }
@@ -3736,11 +4584,19 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D l4 x"),
             );
-            let dw_dev = Arc::new(api::zeros::<f32>(&[v * k]).sync_on(&stream).expect("alloc l4 dw"));
+            let dw_dev = Arc::new(
+                api::zeros::<f32>(&[v * k])
+                    .sync_on(&stream)
+                    .expect("alloc l4 dw"),
+            );
             rung4
                 .lm_head_dw_segmented_wide_into(&dw_dev, &dy_dev, &x_dev, m, v, k, seq, 32)
                 .expect("l4 dw");
-            let dw_gpu = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l4 dw");
+            let dw_gpu = dw_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H l4 dw");
             let (mm_a, _) = bit_compare(&dw_gpu, &dw_bound_ref);
 
             // (b) the grouping: seq 0's inner sum lands exactly on 2^24
@@ -3789,7 +4645,11 @@ fn main() {
             rung4
                 .lm_head_dw_segmented_wide_into(&dw_dev, &dy2_dev, &x2_dev, m, v, k, seq, 32)
                 .expect("l4b dw");
-            let dw2_gpu = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l4b dw");
+            let dw2_gpu = dw_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H l4b dw");
             let (mm_b, _) = bit_compare(&dw2_gpu, &dw_grouped_ref);
 
             let ok = disc_a && mm_a == 0 && disc_b && mm_b == 0;
@@ -3907,16 +4767,32 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D l5 dy"),
             );
-            let dx_dev = Arc::new(api::zeros::<f32>(&[m * k]).sync_on(&stream).expect("alloc l5 dx"));
-            let dw_dev = Arc::new(api::zeros::<f32>(&[v * k]).sync_on(&stream).expect("alloc l5 dw"));
+            let dx_dev = Arc::new(
+                api::zeros::<f32>(&[m * k])
+                    .sync_on(&stream)
+                    .expect("alloc l5 dx"),
+            );
+            let dw_dev = Arc::new(
+                api::zeros::<f32>(&[v * k])
+                    .sync_on(&stream)
+                    .expect("alloc l5 dw"),
+            );
             rung4
                 .lm_head_dx_wide_into(&dx_dev, &w_dev, &dy_dev, m, v, k, 32)
                 .expect("l5 dx");
             rung4
                 .lm_head_dw_segmented_wide_into(&dw_dev, &dy_dev, &x_dev, m, v, k, seq, 32)
                 .expect("l5 dw");
-            let dx32 = dx_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l5 dx");
-            let dw32 = dw_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l5 dw");
+            let dx32 = dx_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H l5 dx");
+            let dw32 = dw_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H l5 dw");
             let mut band_ok = true;
             for i in 0..m * k {
                 if (dx32[i] as f64 - dx64[i]).abs() > 1e-4 * (1.0 + dx64[i].abs()) {
@@ -3952,7 +4828,13 @@ fn main() {
             let mut w: Vec<f32> = (0..v * k).map(|_| rng.uniform(-0.5, 1.0)).collect();
             let mut logits_cpu = vec![0.0f32; m * v];
             for t in 0..m {
-                linear_forward(v, k, &x[t * k..(t + 1) * k], &w, &mut logits_cpu[t * v..(t + 1) * v]);
+                linear_forward(
+                    v,
+                    k,
+                    &x[t * k..(t + 1) * k],
+                    &w,
+                    &mut logits_cpu[t * v..(t + 1) * v],
+                );
             }
             w[7] += 0.5; // the perturbation — AFTER the reference compute
             let x_dev = Arc::new(
@@ -3965,11 +4847,19 @@ fn main() {
                     .sync_on(&stream)
                     .expect("H2D l6 w"),
             );
-            let logits_dev = Arc::new(api::zeros::<f32>(&[m * v]).sync_on(&stream).expect("alloc l6"));
+            let logits_dev = Arc::new(
+                api::zeros::<f32>(&[m * v])
+                    .sync_on(&stream)
+                    .expect("alloc l6"),
+            );
             rung4
                 .lm_head_forward_wide_into(&logits_dev, &x_dev, &w_dev, m, v, k, 32)
                 .expect("l6 fwd");
-            let lg = logits_dev.clone().to_host_vec().sync_on(&stream).expect("D2H l6");
+            let lg = logits_dev
+                .clone()
+                .to_host_vec()
+                .sync_on(&stream)
+                .expect("D2H l6");
             let (mm, _) = bit_compare(&lg, &logits_cpu);
             let trips = mm > 0;
             println!(

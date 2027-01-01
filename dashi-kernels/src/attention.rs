@@ -27,10 +27,38 @@ pub fn attention_head_forward(
     v: &[f32],
     out: &mut [f32],
 ) {
-    assert_eq!(q.len(), t * d, "q: {} elements, expected {}x{}", q.len(), t, d);
-    assert_eq!(k.len(), t * d, "k: {} elements, expected {}x{}", k.len(), t, d);
-    assert_eq!(v.len(), t * d, "v: {} elements, expected {}x{}", v.len(), t, d);
-    assert_eq!(out.len(), t * d, "out: {} elements, expected {}x{}", out.len(), t, d);
+    assert_eq!(
+        q.len(),
+        t * d,
+        "q: {} elements, expected {}x{}",
+        q.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        k.len(),
+        t * d,
+        "k: {} elements, expected {}x{}",
+        k.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        v.len(),
+        t * d,
+        "v: {} elements, expected {}x{}",
+        v.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        out.len(),
+        t * d,
+        "out: {} elements, expected {}x{}",
+        out.len(),
+        t,
+        d
+    );
     attention_core_forward(t, d, d, 0, q, k, v, out);
 }
 
@@ -52,10 +80,42 @@ pub fn attention_forward(
 ) {
     assert!(n_heads >= 1, "n_heads must be >= 1, got {n_heads}");
     let total = t * n_heads * hd;
-    assert_eq!(q.len(), total, "q: {} elements, expected {}x{}x{}", q.len(), t, n_heads, hd);
-    assert_eq!(k.len(), total, "k: {} elements, expected {}x{}x{}", k.len(), t, n_heads, hd);
-    assert_eq!(v.len(), total, "v: {} elements, expected {}x{}x{}", v.len(), t, n_heads, hd);
-    assert_eq!(out.len(), total, "out: {} elements, expected {}x{}x{}", out.len(), t, n_heads, hd);
+    assert_eq!(
+        q.len(),
+        total,
+        "q: {} elements, expected {}x{}x{}",
+        q.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        k.len(),
+        total,
+        "k: {} elements, expected {}x{}x{}",
+        k.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        v.len(),
+        total,
+        "v: {} elements, expected {}x{}x{}",
+        v.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        out.len(),
+        total,
+        "out: {} elements, expected {}x{}x{}",
+        out.len(),
+        t,
+        n_heads,
+        hd
+    );
     let row_stride = n_heads * hd;
     for h in 0..n_heads {
         attention_core_forward(t, hd, row_stride, h * hd, q, k, v, out);
@@ -78,13 +138,62 @@ pub fn attention_head_backward(
     dk: &mut [f32],
     dv: &mut [f32],
 ) {
-    assert_eq!(q.len(), t * d, "q: {} elements, expected {}x{}", q.len(), t, d);
-    assert_eq!(k.len(), t * d, "k: {} elements, expected {}x{}", k.len(), t, d);
-    assert_eq!(v.len(), t * d, "v: {} elements, expected {}x{}", v.len(), t, d);
-    assert_eq!(d_out.len(), t * d, "d_out: {} elements, expected {}x{}", d_out.len(), t, d);
-    assert_eq!(dq.len(), t * d, "dq: {} elements, expected {}x{}", dq.len(), t, d);
-    assert_eq!(dk.len(), t * d, "dk: {} elements, expected {}x{}", dk.len(), t, d);
-    assert_eq!(dv.len(), t * d, "dv: {} elements, expected {}x{}", dv.len(), t, d);
+    assert_eq!(
+        q.len(),
+        t * d,
+        "q: {} elements, expected {}x{}",
+        q.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        k.len(),
+        t * d,
+        "k: {} elements, expected {}x{}",
+        k.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        v.len(),
+        t * d,
+        "v: {} elements, expected {}x{}",
+        v.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        d_out.len(),
+        t * d,
+        "d_out: {} elements, expected {}x{}",
+        d_out.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        dq.len(),
+        t * d,
+        "dq: {} elements, expected {}x{}",
+        dq.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        dk.len(),
+        t * d,
+        "dk: {} elements, expected {}x{}",
+        dk.len(),
+        t,
+        d
+    );
+    assert_eq!(
+        dv.len(),
+        t * d,
+        "dv: {} elements, expected {}x{}",
+        dv.len(),
+        t,
+        d
+    );
     attention_core_backward(t, d, d, 0, q, k, v, d_out, dq, dk, dv);
 }
 
@@ -106,13 +215,69 @@ pub fn attention_backward(
 ) {
     assert!(n_heads >= 1, "n_heads must be >= 1, got {n_heads}");
     let total = t * n_heads * hd;
-    assert_eq!(q.len(), total, "q: {} elements, expected {}x{}x{}", q.len(), t, n_heads, hd);
-    assert_eq!(k.len(), total, "k: {} elements, expected {}x{}x{}", k.len(), t, n_heads, hd);
-    assert_eq!(v.len(), total, "v: {} elements, expected {}x{}x{}", v.len(), t, n_heads, hd);
-    assert_eq!(d_out.len(), total, "d_out: {} elements, expected {}x{}x{}", d_out.len(), t, n_heads, hd);
-    assert_eq!(dq.len(), total, "dq: {} elements, expected {}x{}x{}", dq.len(), t, n_heads, hd);
-    assert_eq!(dk.len(), total, "dk: {} elements, expected {}x{}x{}", dk.len(), t, n_heads, hd);
-    assert_eq!(dv.len(), total, "dv: {} elements, expected {}x{}x{}", dv.len(), t, n_heads, hd);
+    assert_eq!(
+        q.len(),
+        total,
+        "q: {} elements, expected {}x{}x{}",
+        q.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        k.len(),
+        total,
+        "k: {} elements, expected {}x{}x{}",
+        k.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        v.len(),
+        total,
+        "v: {} elements, expected {}x{}x{}",
+        v.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        d_out.len(),
+        total,
+        "d_out: {} elements, expected {}x{}x{}",
+        d_out.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        dq.len(),
+        total,
+        "dq: {} elements, expected {}x{}x{}",
+        dq.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        dk.len(),
+        total,
+        "dk: {} elements, expected {}x{}x{}",
+        dk.len(),
+        t,
+        n_heads,
+        hd
+    );
+    assert_eq!(
+        dv.len(),
+        total,
+        "dv: {} elements, expected {}x{}x{}",
+        dv.len(),
+        t,
+        n_heads,
+        hd
+    );
     let row_stride = n_heads * hd;
     for h in 0..n_heads {
         attention_core_backward(t, hd, row_stride, h * hd, q, k, v, d_out, dq, dk, dv);
@@ -123,7 +288,10 @@ pub fn attention_backward(
 /// must hold the last row.
 fn assert_extent(len: usize, t: usize, d: usize, row_stride: usize, offset: usize, name: &str) {
     let need = (t - 1) * row_stride + offset + d;
-    assert!(len >= need, "{name}: {len} elements, need {need} = (t-1)*row_stride + offset + d");
+    assert!(
+        len >= need,
+        "{name}: {len} elements, need {need} = (t-1)*row_stride + offset + d"
+    );
 }
 
 /// Stable row-softmax for query row `i`: fills `probs[j] = p_ij` for

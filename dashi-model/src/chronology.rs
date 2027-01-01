@@ -30,7 +30,9 @@ pub struct LossChronology {
 
 impl LossChronology {
     pub fn new() -> Self {
-        LossChronology { per_step: Vec::new() }
+        LossChronology {
+            per_step: Vec::new(),
+        }
     }
 
     pub fn record(&mut self, rec: StepRecord) {
@@ -68,10 +70,7 @@ mod tests {
         }
         assert_eq!(ch.len(), 3);
         assert_eq!(ch.records().len(), 3);
-        assert!(ch
-            .records()
-            .windows(2)
-            .all(|w| w[0].step < w[1].step));
+        assert!(ch.records().windows(2).all(|w| w[0].step < w[1].step));
         assert_eq!(ch.records()[2].per_position.len(), 3);
         let mut ch2 = LossChronology::new();
         ch2.record(ch.records()[0].clone());

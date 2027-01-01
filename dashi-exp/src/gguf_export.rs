@@ -169,7 +169,12 @@ pub fn f32_to_f16_bits(x: f32) -> u16 {
 /// d[b] = f16 scale bits
 /// ```
 pub fn pack_tq2_0(codes: &[i8], scale: f32, out: &mut Vec<u8>) {
-    assert_eq!(codes.len() % 256, 0, "TQ2_0 needs 256-element blocks, got {}", codes.len());
+    assert_eq!(
+        codes.len() % 256,
+        0,
+        "TQ2_0 needs 256-element blocks, got {}",
+        codes.len()
+    );
     let n_blocks = codes.len() / 256;
     out.reserve(n_blocks * 66);
     for b in 0..n_blocks {
@@ -233,7 +238,12 @@ fn stage_tensors(model: &TinyModel, flavor: ExportFlavor) -> Result<Vec<StagedTe
         for &w in weights {
             data.extend_from_slice(&w.to_bits().to_le_bytes());
         }
-        out.push(StagedTensor { name, dims, ggml_type: GGML_F32, data });
+        out.push(StagedTensor {
+            name,
+            dims,
+            ggml_type: GGML_F32,
+            data,
+        });
     }
     // A ternary projection: latent → codes + absmean scale, then the
     // flavor's payload. dims ne=[k, n] for dashi's row-major [n][k].
@@ -246,7 +256,10 @@ fn stage_tensors(model: &TinyModel, flavor: ExportFlavor) -> Result<Vec<StagedTe
         flavor: ExportFlavor,
     ) -> Result<(), String> {
         if latent.len() != n * k {
-            return Err(format!("{name}: {} elements, expected {n}x{k}", latent.len()));
+            return Err(format!(
+                "{name}: {} elements, expected {n}x{k}",
+                latent.len()
+            ));
         }
         let mut scale = 0.0f32;
         let mut codes = vec![0i8; n * k];
@@ -258,7 +271,12 @@ fn stage_tensors(model: &TinyModel, flavor: ExportFlavor) -> Result<Vec<StagedTe
                 for &w in &dequant {
                     data.extend_from_slice(&w.to_bits().to_le_bytes());
                 }
-                out.push(StagedTensor { name, dims: vec![k as u64, n as u64], ggml_type: GGML_F32, data });
+                out.push(StagedTensor {
+                    name,
+                    dims: vec![k as u64, n as u64],
+                    ggml_type: GGML_F32,
+                    data,
+                });
             }
             ExportFlavor::Tq2_0 => {
                 // The ggml-canonical row-multiple grain (found at serve
@@ -279,29 +297,118 @@ fn stage_tensors(model: &TinyModel, flavor: ExportFlavor) -> Result<Vec<StagedTe
                 }
                 let mut data = Vec::new();
                 pack_tq2_0(&codes, scale, &mut data);
-                out.push(StagedTensor { name, dims: vec![k as u64, n as u64], ggml_type: GGML_TQ2_0, data });
+                out.push(StagedTensor {
+                    name,
+                    dims: vec![k as u64, n as u64],
+                    ggml_type: GGML_TQ2_0,
+                    data,
+                });
             }
         }
         Ok(())
     }
 
-    f32_tensor(&mut out, "token_embd.weight".into(), vec![d as u64, vocab as u64], params.view("tok_emb"));
+    f32_tensor(
+        &mut out,
+        "token_embd.weight".into(),
+        vec![d as u64, vocab as u64],
+        params.view("tok_emb"),
+    );
     for l in 0..config.n_layers {
         let p = format!("blk.{l}");
-        f32_tensor(&mut out, format!("{p}.attn_norm.weight"), vec![d as u64], params.view(&format!("l{l}.attn_norm")));
-        ternary(&mut out, format!("{p}.attn_q.weight"), d, d, params.view(&format!("l{l}.wq")), flavor)?;
-        ternary(&mut out, format!("{p}.attn_k.weight"), d, d, params.view(&format!("l{l}.wk")), flavor)?;
-        ternary(&mut out, format!("{p}.attn_v.weight"), d, d, params.view(&format!("l{l}.wv")), flavor)?;
-        f32_tensor(&mut out, format!("{p}.attn_sub_norm.weight"), vec![d as u64], params.view(&format!("l{l}.attn_sub_norm")));
-        ternary(&mut out, format!("{p}.attn_output.weight"), d, d, params.view(&format!("l{l}.wo")), flavor)?;
-        f32_tensor(&mut out, format!("{p}.ffn_norm.weight"), vec![d as u64], params.view(&format!("l{l}.ffn_norm")));
-        ternary(&mut out, format!("{p}.ffn_gate.weight"), f, d, params.view(&format!("l{l}.w_gate")), flavor)?;
-        ternary(&mut out, format!("{p}.ffn_up.weight"), f, d, params.view(&format!("l{l}.w_up")), flavor)?;
-        f32_tensor(&mut out, format!("{p}.ffn_sub_norm.weight"), vec![f as u64], params.view(&format!("l{l}.ffn_sub_norm")));
-        ternary(&mut out, format!("{p}.ffn_down.weight"), d, f, params.view(&format!("l{l}.w_down")), flavor)?;
+        f32_tensor(
+            &mut out,
+            format!("{p}.attn_norm.weight"),
+            vec![d as u64],
+            params.view(&format!("l{l}.attn_norm")),
+        );
+        ternary(
+            &mut out,
+            format!("{p}.attn_q.weight"),
+            d,
+            d,
+            params.view(&format!("l{l}.wq")),
+            flavor,
+        )?;
+        ternary(
+            &mut out,
+            format!("{p}.attn_k.weight"),
+            d,
+            d,
+            params.view(&format!("l{l}.wk")),
+            flavor,
+        )?;
+        ternary(
+            &mut out,
+            format!("{p}.attn_v.weight"),
+            d,
+            d,
+            params.view(&format!("l{l}.wv")),
+            flavor,
+        )?;
+        f32_tensor(
+            &mut out,
+            format!("{p}.attn_sub_norm.weight"),
+            vec![d as u64],
+            params.view(&format!("l{l}.attn_sub_norm")),
+        );
+        ternary(
+            &mut out,
+            format!("{p}.attn_output.weight"),
+            d,
+            d,
+            params.view(&format!("l{l}.wo")),
+            flavor,
+        )?;
+        f32_tensor(
+            &mut out,
+            format!("{p}.ffn_norm.weight"),
+            vec![d as u64],
+            params.view(&format!("l{l}.ffn_norm")),
+        );
+        ternary(
+            &mut out,
+            format!("{p}.ffn_gate.weight"),
+            f,
+            d,
+            params.view(&format!("l{l}.w_gate")),
+            flavor,
+        )?;
+        ternary(
+            &mut out,
+            format!("{p}.ffn_up.weight"),
+            f,
+            d,
+            params.view(&format!("l{l}.w_up")),
+            flavor,
+        )?;
+        f32_tensor(
+            &mut out,
+            format!("{p}.ffn_sub_norm.weight"),
+            vec![f as u64],
+            params.view(&format!("l{l}.ffn_sub_norm")),
+        );
+        ternary(
+            &mut out,
+            format!("{p}.ffn_down.weight"),
+            d,
+            f,
+            params.view(&format!("l{l}.w_down")),
+            flavor,
+        )?;
     }
-    f32_tensor(&mut out, "output_norm.weight".into(), vec![d as u64], params.view("final_norm"));
-    f32_tensor(&mut out, "output.weight".into(), vec![d as u64, vocab as u64], params.view("lm_head"));
+    f32_tensor(
+        &mut out,
+        "output_norm.weight".into(),
+        vec![d as u64],
+        params.view("final_norm"),
+    );
+    f32_tensor(
+        &mut out,
+        "output.weight".into(),
+        vec![d as u64, vocab as u64],
+        params.view("lm_head"),
+    );
     Ok(out)
 }
 
@@ -315,23 +422,54 @@ fn metadata_kvs(config: &TinyConfig) -> Vec<(String, KvVal)> {
     let mut scores: Vec<KvVal> = Vec::with_capacity(vocab);
     let mut types: Vec<KvVal> = Vec::with_capacity(vocab);
     for i in 0..config.vocab {
-        let s = if i == config.vocab - 1 { "=".to_string() } else { i.to_string() };
+        let s = if i == config.vocab - 1 {
+            "=".to_string()
+        } else {
+            i.to_string()
+        };
         tokens.push(KvVal::String(s));
         scores.push(KvVal::F32(0.0));
         types.push(KvVal::I32(1));
     }
     vec![
         ("general.architecture".into(), KvVal::String("llama".into())),
-        ("general.name".into(), KvVal::String("dashi-grok-tern".into())),
-        ("llama.embedding_length".into(), KvVal::U32(config.d_model as u32)),
-        ("llama.feed_forward_length".into(), KvVal::U32(config.d_ff as u32)),
-        ("llama.attention.head_count".into(), KvVal::U32(config.n_heads as u32)),
-        ("llama.attention.head_count_kv".into(), KvVal::U32(config.n_heads as u32)),
-        ("llama.attention.key_length".into(), KvVal::U32((config.d_model / config.n_heads) as u32)),
-        ("llama.attention.layer_norm_rms_epsilon".into(), KvVal::F32(1e-6)),
-        ("llama.block_count".into(), KvVal::U32(config.n_layers as u32)),
+        (
+            "general.name".into(),
+            KvVal::String("dashi-grok-tern".into()),
+        ),
+        (
+            "llama.embedding_length".into(),
+            KvVal::U32(config.d_model as u32),
+        ),
+        (
+            "llama.feed_forward_length".into(),
+            KvVal::U32(config.d_ff as u32),
+        ),
+        (
+            "llama.attention.head_count".into(),
+            KvVal::U32(config.n_heads as u32),
+        ),
+        (
+            "llama.attention.head_count_kv".into(),
+            KvVal::U32(config.n_heads as u32),
+        ),
+        (
+            "llama.attention.key_length".into(),
+            KvVal::U32((config.d_model / config.n_heads) as u32),
+        ),
+        (
+            "llama.attention.layer_norm_rms_epsilon".into(),
+            KvVal::F32(1e-6),
+        ),
+        (
+            "llama.block_count".into(),
+            KvVal::U32(config.n_layers as u32),
+        ),
         ("llama.vocab_size".into(), KvVal::U32(vocab as u32)),
-        ("llama.context_length".into(), KvVal::U32(config.max_seq as u32)),
+        (
+            "llama.context_length".into(),
+            KvVal::U32(config.max_seq as u32),
+        ),
         ("llama.rope.freq_base".into(), KvVal::F32(10000.0)),
         // THE load-bearing trick: TinyModel has no positional
         // encoding; zero rotating dims make the llama-arch RoPE the
@@ -339,7 +477,10 @@ fn metadata_kvs(config: &TinyConfig) -> Vec<(String, KvVal)> {
         // head_dim rotation, which would corrupt the mapping).
         ("llama.rope.dimension_count".into(), KvVal::U32(0)),
         ("tokenizer.ggml.model".into(), KvVal::String("llama".into())),
-        ("tokenizer.ggml.tokens".into(), KvVal::Array(KV_STRING, tokens)),
+        (
+            "tokenizer.ggml.tokens".into(),
+            KvVal::Array(KV_STRING, tokens),
+        ),
         ("tokenizer.ggml.scores".into(), KvVal::Array(KV_F32, scores)),
         ("tokenizer.ggml.types".into(), KvVal::Array(KV_I32, types)),
     ]
@@ -434,7 +575,11 @@ pub fn export_gguf(model: &TinyModel, flavor: ExportFlavor, path: &Path) -> Resu
     for t in &tensors {
         file.extend_from_slice(&t.data);
     }
-    assert_eq!(file.len(), data_start + rel as usize, "trailing bytes would corrupt the last tensor's size");
+    assert_eq!(
+        file.len(),
+        data_start + rel as usize,
+        "trailing bytes would corrupt the last tensor's size"
+    );
 
     let mut f = std::fs::File::create(path).map_err(|e| e.to_string())?;
     f.write_all(&file).map_err(|e| e.to_string())?;
@@ -532,13 +677,15 @@ mod tests {
         let mut out4 = Vec::new();
         pack_tq2_0(&codes, 0.25, &mut out4);
         assert_eq!((out4[0] >> 6) & 0x3, 2); // r=96 → l=3
-        // the scale payload: f16(0.25) = 2^-2 → e16=13, m=0 → 0x3400 LE
+                                             // the scale payload: f16(0.25) = 2^-2 → e16=13, m=0 → 0x3400 LE
         assert_eq!(&out[64..66], &[0x00, 0x34]);
         // and the pack↔unpack inverse on random codes (the external
         // anchor is tempura's dequantize_row_tq2_0; this pins the
         // local inverse so regressions surface without the oracle run)
         let mut rng = dashi_data::SplitMix64::new(0x77C0);
-        let codes: Vec<i8> = (0..512).map(|_| [(-1i8), 0, 1][(rng.next_u64() % 3) as usize]).collect();
+        let codes: Vec<i8> = (0..512)
+            .map(|_| [(-1i8), 0, 1][(rng.next_u64() % 3) as usize])
+            .collect();
         let mut packed = Vec::new();
         pack_tq2_0(&codes, 0.02, &mut packed);
         assert_eq!(packed.len(), 2 * 66);
@@ -652,7 +799,12 @@ mod tests {
         for (file, expect_tq) in [(&f32_file, false), (&tq_file, true)] {
             let (data, kvs, infos, data_start) = parse(file);
             // the metadata contract
-            let get = |k: &str| kvs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap();
+            let get = |k: &str| {
+                kvs.iter()
+                    .find(|(key, _)| key == k)
+                    .map(|(_, v)| v.clone())
+                    .unwrap()
+            };
             assert_eq!(get("general.architecture"), "llama");
             assert_eq!(get("llama.embedding_length"), "32");
             assert_eq!(get("llama.feed_forward_length"), "64");
@@ -660,7 +812,10 @@ mod tests {
             assert_eq!(get("llama.block_count"), "2");
             assert_eq!(get("llama.vocab_size"), "16");
             assert_eq!(get("llama.context_length"), "8");
-            assert_eq!(get("llama.attention.layer_norm_rms_epsilon"), format!("{}", 1e-6f32));
+            assert_eq!(
+                get("llama.attention.layer_norm_rms_epsilon"),
+                format!("{}", 1e-6f32)
+            );
             assert_eq!(get("llama.rope.dimension_count"), "0");
             assert_eq!(get("tokenizer.ggml.model"), "llama");
             assert!(get("tokenizer.ggml.tokens").starts_with("[0,1,2"));
@@ -687,7 +842,11 @@ mod tests {
             // formulas (TQ2_0: ne/256*66; F32: ne*4)
             let mut cursor = data_start;
             for (_, dims, ty, off) in &infos {
-                assert_eq!(*off as usize, cursor - data_start, "tensor offsets must be contiguous");
+                assert_eq!(
+                    *off as usize,
+                    cursor - data_start,
+                    "tensor offsets must be contiguous"
+                );
                 let ne: u64 = dims.iter().product();
                 let size = match *ty {
                     GGML_F32 => (ne * 4) as usize,
@@ -696,7 +855,11 @@ mod tests {
                 };
                 cursor += size;
             }
-            assert_eq!(cursor, data.len(), "the file must end at the last tensor's last byte");
+            assert_eq!(
+                cursor,
+                data.len(),
+                "the file must end at the last tensor's last byte"
+            );
         }
         let _ = std::fs::remove_dir_all(&path);
     }
@@ -797,7 +960,11 @@ mod tests {
                     tq_tensors += 1;
                     // ne = [k, n] for dashi's row-major [n][k]
                     let (k, n) = (dims[0] as usize, dims[1] as usize);
-                    assert_eq!(k % 256, 0, "{name}: reduction dim k={k} must be ≡ 0 mod 256");
+                    assert_eq!(
+                        k % 256,
+                        0,
+                        "{name}: reduction dim k={k} must be ≡ 0 mod 256"
+                    );
                     assert_eq!(n % 256, 0, "{name}: output dim n={n} must be ≡ 0 mod 256");
                     // the typed route derives bytes PER ROW: n × (k/256 · 66)
                     n * (k / 256) * 66
@@ -815,7 +982,11 @@ mod tests {
             assert_eq!(*off, cursor, "tensor offsets must be contiguous");
             cursor += size;
         }
-        assert_eq!(data_start + cursor, data.len(), "the file must end at the last tensor's last byte");
+        assert_eq!(
+            data_start + cursor,
+            data.len(),
+            "the file must end at the last tensor's last byte"
+        );
         // 7 ternary projections × 2 layers
         assert_eq!(tq_tensors, 14);
         let _ = std::fs::remove_dir_all(&path);
@@ -836,6 +1007,11 @@ mod tests {
             ternary: false,
         };
         let model = TinyModel::new(config);
-        assert!(export_gguf(&model, ExportFlavor::Tq2_0, Path::new("/tmp/opencode/nope.gguf")).is_err());
+        assert!(export_gguf(
+            &model,
+            ExportFlavor::Tq2_0,
+            Path::new("/tmp/opencode/nope.gguf")
+        )
+        .is_err());
     }
 }

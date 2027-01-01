@@ -9,7 +9,14 @@ use dashi_kernel_api::{KernelError, TrainableLayer};
 /// `y[i] = Σ_l w[i*k+l]·x[l]`, `l` ascending. Panics on shape mismatch.
 pub fn linear_forward(m: usize, k: usize, x: &[f32], w: &[f32], y: &mut [f32]) {
     assert_eq!(x.len(), k, "x: {} elements, expected k={}", x.len(), k);
-    assert_eq!(w.len(), m * k, "w: {} elements, expected {}x{}", w.len(), m, k);
+    assert_eq!(
+        w.len(),
+        m * k,
+        "w: {} elements, expected {}x{}",
+        w.len(),
+        m,
+        k
+    );
     assert_eq!(y.len(), m, "y: {} elements, expected m={}", y.len(), m);
     for i in 0..m {
         let mut acc = 0.0f32;
@@ -33,10 +40,36 @@ pub fn linear_backward(
     d_w: &mut [f32],
 ) {
     assert_eq!(x.len(), k, "x: {} elements, expected k={}", x.len(), k);
-    assert_eq!(w.len(), m * k, "w: {} elements, expected {}x{}", w.len(), m, k);
-    assert_eq!(d_y.len(), m, "d_y: {} elements, expected m={}", d_y.len(), m);
-    assert_eq!(d_x.len(), k, "d_x: {} elements, expected k={}", d_x.len(), k);
-    assert_eq!(d_w.len(), m * k, "d_w: {} elements, expected {}x{}", d_w.len(), m, k);
+    assert_eq!(
+        w.len(),
+        m * k,
+        "w: {} elements, expected {}x{}",
+        w.len(),
+        m,
+        k
+    );
+    assert_eq!(
+        d_y.len(),
+        m,
+        "d_y: {} elements, expected m={}",
+        d_y.len(),
+        m
+    );
+    assert_eq!(
+        d_x.len(),
+        k,
+        "d_x: {} elements, expected k={}",
+        d_x.len(),
+        k
+    );
+    assert_eq!(
+        d_w.len(),
+        m * k,
+        "d_w: {} elements, expected {}x{}",
+        d_w.len(),
+        m,
+        k
+    );
     for l in 0..k {
         let mut acc = 0.0f32;
         for i in 0..m {
@@ -62,7 +95,14 @@ pub struct Linear {
 
 impl Linear {
     pub fn new(m: usize, k: usize, w: Vec<f32>) -> Self {
-        assert_eq!(w.len(), m * k, "w: {} elements, expected {}x{}", w.len(), m, k);
+        assert_eq!(
+            w.len(),
+            m * k,
+            "w: {} elements, expected {}x{}",
+            w.len(),
+            m,
+            k
+        );
         Linear { m, k, w }
     }
 
@@ -90,7 +130,10 @@ impl TrainableLayer for Linear {
 
     fn forward_into(&self, x: &[f32], out: &mut Vec<f32>) -> Result<(), KernelError> {
         if x.len() != self.k {
-            return Err(KernelError::Shape { expected: self.k, got: x.len() });
+            return Err(KernelError::Shape {
+                expected: self.k,
+                got: x.len(),
+            });
         }
         out.resize(self.m, 0.0);
         linear_forward(self.m, self.k, x, &self.w, out);
@@ -105,10 +148,16 @@ impl TrainableLayer for Linear {
         d_params: &mut Vec<f32>,
     ) -> Result<(), KernelError> {
         if x.len() != self.k {
-            return Err(KernelError::Shape { expected: self.k, got: x.len() });
+            return Err(KernelError::Shape {
+                expected: self.k,
+                got: x.len(),
+            });
         }
         if d_out.len() != self.m {
-            return Err(KernelError::Shape { expected: self.m, got: d_out.len() });
+            return Err(KernelError::Shape {
+                expected: self.m,
+                got: d_out.len(),
+            });
         }
         d_input.resize(self.k, 0.0);
         d_params.resize(self.m * self.k, 0.0);
@@ -146,7 +195,8 @@ mod tests {
         let d_out = [1.0, 2.0];
         let mut d_input = Vec::new();
         let mut d_params = Vec::new();
-        lin.backward_into(&x, &d_out, &mut d_input, &mut d_params).unwrap();
+        lin.backward_into(&x, &d_out, &mut d_input, &mut d_params)
+            .unwrap();
         assert_eq!(d_input, vec![1.0, 2.0]);
         assert_eq!(d_params, vec![5.0, -3.0, 10.0, -6.0]);
     }
@@ -157,7 +207,9 @@ mod tests {
         let m = 3;
         let k = 4;
         let x = [1.0f32, -2.0, 3.0, 0.5];
-        let w = [0.5f32, -1.0, 2.0, 0.0, 1.5, 0.25, -0.75, 1.0, 2.0, -2.0, 0.5, 0.5];
+        let w = [
+            0.5f32, -1.0, 2.0, 0.0, 1.5, 0.25, -0.75, 1.0, 2.0, -2.0, 0.5, 0.5,
+        ];
         let mut y = vec![0.0f32; m];
         linear_forward(m, k, &x, &w, &mut y);
         let mut y_mm = vec![0.0f32; m];
@@ -178,17 +230,26 @@ mod tests {
         let mut out = Vec::new();
         assert_eq!(
             lin.forward_into(&[1.0, 2.0], &mut out),
-            Err(KernelError::Shape { expected: 3, got: 2 })
+            Err(KernelError::Shape {
+                expected: 3,
+                got: 2
+            })
         );
         let mut d_input = Vec::new();
         let mut d_params = Vec::new();
         assert_eq!(
             lin.backward_into(&[1.0, 2.0], &[0.0; 2], &mut d_input, &mut d_params),
-            Err(KernelError::Shape { expected: 3, got: 2 })
+            Err(KernelError::Shape {
+                expected: 3,
+                got: 2
+            })
         );
         assert_eq!(
             lin.backward_into(&[1.0, 2.0, 3.0], &[0.0], &mut d_input, &mut d_params),
-            Err(KernelError::Shape { expected: 2, got: 1 })
+            Err(KernelError::Shape {
+                expected: 2,
+                got: 1
+            })
         );
     }
 
@@ -197,7 +258,8 @@ mod tests {
         let lin = Linear::new(2, 2, vec![1.0, 0.0, 0.0, 1.0]);
         let mut d_input = vec![9.9, 9.9, 9.9, 9.9];
         let mut d_params = vec![9.9; 2];
-        lin.backward_into(&[1.0, 2.0], &[3.0, 4.0], &mut d_input, &mut d_params).unwrap();
+        lin.backward_into(&[1.0, 2.0], &[3.0, 4.0], &mut d_input, &mut d_params)
+            .unwrap();
         assert_eq!(d_input, vec![3.0, 4.0]);
         assert_eq!(d_params, vec![3.0, 6.0, 4.0, 8.0]);
     }

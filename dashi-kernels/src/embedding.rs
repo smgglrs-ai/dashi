@@ -7,10 +7,29 @@
 /// `out[t*d+e] = table[ids[t]*d+e]`. Panics on shape mismatch or an id out
 /// of vocab range.
 pub fn embedding_forward(ids: &[u32], table: &[f32], vocab: usize, d: usize, out: &mut [f32]) {
-    assert_eq!(table.len(), vocab * d, "table: {} elements, expected {}x{}", table.len(), vocab, d);
-    assert_eq!(out.len(), ids.len() * d, "out: {} elements, expected {}x{}", out.len(), ids.len(), d);
+    assert_eq!(
+        table.len(),
+        vocab * d,
+        "table: {} elements, expected {}x{}",
+        table.len(),
+        vocab,
+        d
+    );
+    assert_eq!(
+        out.len(),
+        ids.len() * d,
+        "out: {} elements, expected {}x{}",
+        out.len(),
+        ids.len(),
+        d
+    );
     for t in 0..ids.len() {
-        assert!(ids[t] < vocab as u32, "id {} out of vocab {}", ids[t], vocab);
+        assert!(
+            ids[t] < vocab as u32,
+            "id {} out of vocab {}",
+            ids[t],
+            vocab
+        );
         let base = ids[t] as usize * d;
         for e in 0..d {
             out[t * d + e] = table[base + e];
@@ -21,20 +40,33 @@ pub fn embedding_forward(ids: &[u32], table: &[f32], vocab: usize, d: usize, out
 /// Zeroes `d_table`, then scatter-adds in ascending position order `t`, then
 /// element `e`: `d_table[ids[t]*d+e] += d_out[t*d+e]`. Panics on shape
 /// mismatch or an id out of vocab range.
-pub fn embedding_backward(
-    ids: &[u32],
-    d_out: &[f32],
-    vocab: usize,
-    d: usize,
-    d_table: &mut [f32],
-) {
-    assert_eq!(d_out.len(), ids.len() * d, "d_out: {} elements, expected {}x{}", d_out.len(), ids.len(), d);
-    assert_eq!(d_table.len(), vocab * d, "d_table: {} elements, expected {}x{}", d_table.len(), vocab, d);
+pub fn embedding_backward(ids: &[u32], d_out: &[f32], vocab: usize, d: usize, d_table: &mut [f32]) {
+    assert_eq!(
+        d_out.len(),
+        ids.len() * d,
+        "d_out: {} elements, expected {}x{}",
+        d_out.len(),
+        ids.len(),
+        d
+    );
+    assert_eq!(
+        d_table.len(),
+        vocab * d,
+        "d_table: {} elements, expected {}x{}",
+        d_table.len(),
+        vocab,
+        d
+    );
     for v in d_table.iter_mut() {
         *v = 0.0;
     }
     for t in 0..ids.len() {
-        assert!(ids[t] < vocab as u32, "id {} out of vocab {}", ids[t], vocab);
+        assert!(
+            ids[t] < vocab as u32,
+            "id {} out of vocab {}",
+            ids[t],
+            vocab
+        );
         let base = ids[t] as usize * d;
         for e in 0..d {
             d_table[base + e] += d_out[t * d + e];
@@ -80,9 +112,8 @@ mod tests {
     fn forward_id_out_of_vocab_panics() {
         let table = vec![0.0f32; 4];
         let mut out = vec![0.0f32; 2];
-        let result = std::panic::catch_unwind(move || {
-            embedding_forward(&[3u32], &table, 2, 2, &mut out)
-        });
+        let result =
+            std::panic::catch_unwind(move || embedding_forward(&[3u32], &table, 2, 2, &mut out));
         assert!(result.is_err());
     }
 
@@ -91,9 +122,8 @@ mod tests {
         let ids = vec![0u32, 1];
         let d_out = vec![0.0f32; 4];
         let mut d_table = vec![0.0f32; 5];
-        let result = std::panic::catch_unwind(move || {
-            embedding_backward(&ids, &d_out, 2, 2, &mut d_table)
-        });
+        let result =
+            std::panic::catch_unwind(move || embedding_backward(&ids, &d_out, 2, 2, &mut d_table));
         assert!(result.is_err());
     }
 }

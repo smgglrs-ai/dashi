@@ -46,7 +46,14 @@ fn gate_config() -> TinyConfig {
 }
 
 fn gate_params() -> TrainParams {
-    TrainParams { lr: 1e-2, beta1: 0.9, beta2: 0.999, eps: 1e-8, weight_decay: 0.0, schedule: None }
+    TrainParams {
+        lr: 1e-2,
+        beta1: 0.9,
+        beta2: 0.999,
+        eps: 1e-8,
+        weight_decay: 0.0,
+        schedule: None,
+    }
 }
 
 fn gate_corpus(dir: &PathBuf) -> TokenCorpus {
@@ -57,7 +64,12 @@ fn gate_corpus(dir: &PathBuf) -> TokenCorpus {
     ];
     let text = docs
         .iter()
-        .map(|d| d.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" "))
+        .map(|d| {
+            d.iter()
+                .map(|t| t.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     fs::write(dir.join("corpus.txt"), text).unwrap();
@@ -85,7 +97,13 @@ fn fresh_process_resume_is_bit_identical_to_uninterrupted() {
 /// (the manifest is longer than the f32 one at the same dims).
 #[test]
 fn fresh_process_ternary_resume_is_bit_identical_to_uninterrupted() {
-    fresh_process_resume_gate(TinyConfig { ternary: true, ..gate_config() }, "tern");
+    fresh_process_resume_gate(
+        TinyConfig {
+            ternary: true,
+            ..gate_config()
+        },
+        "tern",
+    );
 }
 
 fn fresh_process_resume_gate(config: TinyConfig, tag: &str) {
@@ -98,8 +116,15 @@ fn fresh_process_resume_gate(config: TinyConfig, tag: &str) {
     let sched_a = CheckpointSchedule::every(DENSE_EVERY)
         .with_resume_every(RESUME_EVERY)
         .with_run_root(dir.join("a"));
-    let run_a = train_with_capture(config.clone(), &corpus, SEQ_LEN, TOTAL as usize, &tp, &sched_a)
-        .unwrap();
+    let run_a = train_with_capture(
+        config.clone(),
+        &corpus,
+        SEQ_LEN,
+        TOTAL as usize,
+        &tp,
+        &sched_a,
+    )
+    .unwrap();
 
     // arm B: 0 -> 20, then a fresh process resumes 20 -> 40
     let sched_b = CheckpointSchedule::every(DENSE_EVERY)
@@ -107,7 +132,10 @@ fn fresh_process_resume_gate(config: TinyConfig, tag: &str) {
         .with_run_root(dir.join("b"));
     train_with_capture(config.clone(), &corpus, SEQ_LEN, N as usize, &tp, &sched_b).unwrap();
     let resume_path = sched_b.resume_path(seed, N);
-    assert!(resume_path.exists(), "resume-grade checkpoint missing: {resume_path:?}");
+    assert!(
+        resume_path.exists(),
+        "resume-grade checkpoint missing: {resume_path:?}"
+    );
 
     let out = Command::new(env!("CARGO_BIN_EXE_resume-child"))
         .arg(&resume_path)
@@ -136,7 +164,10 @@ fn fresh_process_resume_gate(config: TinyConfig, tag: &str) {
     // bit-for-bit, including the batch-index continuity
     let tail = read_range(&sched_b.chronology_log_path(seed), N, TOTAL - N).unwrap();
     assert_eq!(tail.records().len() as u64, TOTAL - N);
-    for (a, b) in run_a.chronology.records()[N as usize..].iter().zip(tail.records()) {
+    for (a, b) in run_a.chronology.records()[N as usize..]
+        .iter()
+        .zip(tail.records())
+    {
         assert_eq!(a.step, b.step);
         assert_eq!(a.batch_index, b.batch_index);
         assert_eq!(a.loss.to_bits(), b.loss.to_bits(), "step {}", a.step);
@@ -173,20 +204,27 @@ fn fresh_process_resume_gate(config: TinyConfig, tag: &str) {
         fs::read(sched_a.run_dir(seed).join("manifest.txt")).unwrap(),
         fs::read(sched_b.run_dir(seed).join("manifest.txt")).unwrap(),
     );
-    let seam = sched_b.run_dir(seed).join(format!("manifest-resume-{N}.txt"));
+    let seam = sched_b
+        .run_dir(seed)
+        .join(format!("manifest-resume-{N}.txt"));
     let seam_manifest = dashi_model::manifest::RunManifest::load(&seam).unwrap();
     assert_eq!(seam_manifest.resume_from, Some(N));
-    assert_eq!(seam_manifest.fingerprint, dashi_data::fingerprint::host_class_fingerprint());
+    assert_eq!(
+        seam_manifest.fingerprint,
+        dashi_data::fingerprint::host_class_fingerprint()
+    );
 
     // (5) the model at 2N is identical: reload both and compare forward
     // outputs on a fixed probe
     let probe: Vec<u32> = corpus.flat()[..SEQ_LEN + 1].to_vec();
-    let model_a = dashi_model::checkpoint::Checkpoint::load_resume(&sched_a.resume_path(seed, TOTAL))
-        .unwrap()
-        .model;
-    let model_b = dashi_model::checkpoint::Checkpoint::load_resume(&sched_b.resume_path(seed, TOTAL))
-        .unwrap()
-        .model;
+    let model_a =
+        dashi_model::checkpoint::Checkpoint::load_resume(&sched_a.resume_path(seed, TOTAL))
+            .unwrap()
+            .model;
+    let model_b =
+        dashi_model::checkpoint::Checkpoint::load_resume(&sched_b.resume_path(seed, TOTAL))
+            .unwrap()
+            .model;
     let la = model_a.forward(&probe);
     let lb = model_b.forward(&probe);
     for (x, y) in la.iter().zip(&lb) {
@@ -225,15 +263,25 @@ fn fresh_process_scheduled_resume_is_bit_identical_to_uninterrupted() {
     let sched_a = CheckpointSchedule::every(DENSE_EVERY)
         .with_resume_every(RESUME_EVERY)
         .with_run_root(dir.join("a"));
-    let run_a = train_with_capture(config.clone(), &corpus, SEQ_LEN, TOTAL as usize, &tp, &sched_a)
-        .unwrap();
+    let run_a = train_with_capture(
+        config.clone(),
+        &corpus,
+        SEQ_LEN,
+        TOTAL as usize,
+        &tp,
+        &sched_a,
+    )
+    .unwrap();
 
     let sched_b = CheckpointSchedule::every(DENSE_EVERY)
         .with_resume_every(RESUME_EVERY)
         .with_run_root(dir.join("b"));
     train_with_capture(config.clone(), &corpus, SEQ_LEN, N as usize, &tp, &sched_b).unwrap();
     let resume_path = sched_b.resume_path(seed, N);
-    assert!(resume_path.exists(), "resume-grade checkpoint missing: {resume_path:?}");
+    assert!(
+        resume_path.exists(),
+        "resume-grade checkpoint missing: {resume_path:?}"
+    );
 
     let schedule_arg = dashi_model::train::schedule_line(tp.schedule.as_ref().unwrap());
     let out = Command::new(env!("CARGO_BIN_EXE_resume-child"))
@@ -260,11 +308,24 @@ fn fresh_process_scheduled_resume_is_bit_identical_to_uninterrupted() {
 
     // the scheduled segment matches the uninterrupted scheduled tail, bits included
     let tail = read_range(&sched_b.chronology_log_path(seed), N, TOTAL - N).unwrap();
-    for (a, b) in run_a.chronology.records()[N as usize..].iter().zip(tail.records()) {
+    for (a, b) in run_a.chronology.records()[N as usize..]
+        .iter()
+        .zip(tail.records())
+    {
         assert_eq!(a.step, b.step);
-        assert_eq!(a.loss.to_bits(), b.loss.to_bits(), "scheduled step {}", a.step);
+        assert_eq!(
+            a.loss.to_bits(),
+            b.loss.to_bits(),
+            "scheduled step {}",
+            a.step
+        );
         for (x, y) in a.per_position.iter().zip(&b.per_position) {
-            assert_eq!(x.to_bits(), y.to_bits(), "scheduled step {} per-position", a.step);
+            assert_eq!(
+                x.to_bits(),
+                y.to_bits(),
+                "scheduled step {} per-position",
+                a.step
+            );
         }
     }
     assert_eq!(
@@ -283,7 +344,9 @@ fn fresh_process_scheduled_resume_is_bit_identical_to_uninterrupted() {
         "scheduled resume-grade step-{TOTAL} checkpoint bytes differ"
     );
     // the resumed segment's seam manifest carries the same schedule line
-    let seam = sched_b.run_dir(seed).join(format!("manifest-resume-{N}.txt"));
+    let seam = sched_b
+        .run_dir(seed)
+        .join(format!("manifest-resume-{N}.txt"));
     let seam_text = fs::read_to_string(&seam).unwrap();
     assert!(
         seam_text.contains(&format!("lr_schedule={schedule_arg}")),
@@ -291,12 +354,14 @@ fn fresh_process_scheduled_resume_is_bit_identical_to_uninterrupted() {
     );
     // and the model at 2N is identical
     let probe: Vec<u32> = corpus.flat()[..SEQ_LEN + 1].to_vec();
-    let model_a = dashi_model::checkpoint::Checkpoint::load_resume(&sched_a.resume_path(seed, TOTAL))
-        .unwrap()
-        .model;
-    let model_b = dashi_model::checkpoint::Checkpoint::load_resume(&sched_b.resume_path(seed, TOTAL))
-        .unwrap()
-        .model;
+    let model_a =
+        dashi_model::checkpoint::Checkpoint::load_resume(&sched_a.resume_path(seed, TOTAL))
+            .unwrap()
+            .model;
+    let model_b =
+        dashi_model::checkpoint::Checkpoint::load_resume(&sched_b.resume_path(seed, TOTAL))
+            .unwrap()
+            .model;
     for (x, y) in model_a.forward(&probe).iter().zip(model_b.forward(&probe)) {
         assert_eq!(x.to_bits(), y.to_bits());
     }
@@ -318,7 +383,15 @@ fn fresh_process_resume_after_a_crashed_tail_is_bit_identical() {
     let sched_a = CheckpointSchedule::every(DENSE_EVERY)
         .with_resume_every(RESUME_EVERY)
         .with_run_root(dir.join("a"));
-    train_with_capture(config.clone(), &corpus, SEQ_LEN, TOTAL as usize, &tp, &sched_a).unwrap();
+    train_with_capture(
+        config.clone(),
+        &corpus,
+        SEQ_LEN,
+        TOTAL as usize,
+        &tp,
+        &sched_a,
+    )
+    .unwrap();
 
     let sched_b = CheckpointSchedule::every(DENSE_EVERY)
         .with_resume_every(RESUME_EVERY)

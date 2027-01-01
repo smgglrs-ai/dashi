@@ -69,13 +69,11 @@ use std::sync::Arc;
 
 use cuda_core::{Device, PinnedHostBuffer};
 use cutile::api;
-use cutile::tensor::Tensor;
 use cutile::prelude::DeviceOp;
+use cutile::tensor::Tensor;
 use dashi_kernels::cutile_rung4::{attention_backward_bitexact, CutileRung4};
 use dashi_kernels::cutile_ternary::{slot_view_f32, slot_view_i8, CutileTernary};
-use dashi_kernels::{
-    embedding::{embedding_backward, embedding_forward},
-};
+use dashi_kernels::embedding::{embedding_backward, embedding_forward};
 
 use super::{LayerIdx, TinyModel, EPS};
 
@@ -226,7 +224,13 @@ impl GpuOffload {
         // the rmsnorm kernels launch [d]/[f]-wide tiles — the DSL's
         // power-of-two tile-dim constraint (every recorded config passes;
         // anything else fails closed at construction, not at launch)
-        if d % W != 0 || f % W != 0 || !d.is_power_of_two() || !f.is_power_of_two() || seqs == 0 || c.max_seq < SEQ {
+        if d % W != 0
+            || f % W != 0
+            || !d.is_power_of_two()
+            || !f.is_power_of_two()
+            || seqs == 0
+            || c.max_seq < SEQ
+        {
             return Err(format!(
                 "gpu-offload shape rejected: d={d} f={f} must divide W={W} and be powers of two, seqs={seqs} > 0, max_seq >= {SEQ}"
             ));
@@ -242,7 +246,9 @@ impl GpuOffload {
             ));
         }
         let device = Device::new(0).map_err(|e| format!("cuda device: {e}"))?;
-        let ctx = device.primary_context().map_err(|e| format!("primary ctx: {e}"))?;
+        let ctx = device
+            .primary_context()
+            .map_err(|e| format!("primary ctx: {e}"))?;
         let stream = ctx.new_stream().map_err(|e| format!("stream: {e}"))?;
         let tern = CutileTernary::from_stream(stream.clone());
         let rung4 = CutileRung4::from_stream(stream.clone());
@@ -267,7 +273,12 @@ impl GpuOffload {
             if li.attn_sub_norm.is_none() || li.ffn_sub_norm.is_none() {
                 return Err("gpu-offload: ternary model lacks the sub-norm gains".into());
             }
-            gain_off.push([l * gain_stride, l * gain_stride + d, l * gain_stride + 2 * d, l * gain_stride + 3 * d]);
+            gain_off.push([
+                l * gain_stride,
+                l * gain_stride + d,
+                l * gain_stride + 2 * d,
+                l * gain_stride + 3 * d,
+            ]);
         }
         let final_gain_off = c.n_layers * gain_stride;
         let gains_len = final_gain_off + d;
@@ -288,17 +299,26 @@ impl GpuOffload {
                         entry.shape
                     ));
                 }
-                ps.push(ProjSlot { n, k, lat_off: total_latent, grad_off: entry.offset });
+                ps.push(ProjSlot {
+                    n,
+                    k,
+                    lat_off: total_latent,
+                    grad_off: entry.offset,
+                });
                 total_latent += n * k;
             }
             proj.push(ps);
         }
 
         let stream_field = stream.clone();
-        let mk_pin = |len: usize| PinnedHostBuffer::<f32>::zeroed(&ctx, len).map_err(|e| format!("pinned: {e}"));
+        let mk_pin = |len: usize| {
+            PinnedHostBuffer::<f32>::zeroed(&ctx, len).map_err(|e| format!("pinned: {e}"))
+        };
         let mk_dev = |len: usize| -> Result<Arc<Tensor<f32>>, String> {
             Ok(Arc::new(
-                api::zeros::<f32>(&[len]).sync_on(&stream).map_err(|e| format!("dev alloc: {e}"))?,
+                api::zeros::<f32>(&[len])
+                    .sync_on(&stream)
+                    .map_err(|e| format!("dev alloc: {e}"))?,
             ))
         };
         let codes_dev = Arc::new(
@@ -326,19 +346,37 @@ impl GpuOffload {
             gains_pin: mk_pin(gains_len)?,
             gains_dev: mk_dev(gains_len)?,
             x_pin: mk_pin(tokens * d)?,
-            x_in_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
-            normed1_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
+            x_in_dev: (0..c.n_layers)
+                .map(|_| mk_dev(tokens * d))
+                .collect::<Result<Vec<_>, _>>()?,
+            normed1_dev: (0..c.n_layers)
+                .map(|_| mk_dev(tokens * d))
+                .collect::<Result<Vec<_>, _>>()?,
             qkv_dev: mk_dev(3 * tokens * d)?,
             qkv_pin: mk_pin(3 * tokens * d)?,
-            attn_raw_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
-            n_o_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
+            attn_raw_dev: (0..c.n_layers)
+                .map(|_| mk_dev(tokens * d))
+                .collect::<Result<Vec<_>, _>>()?,
+            n_o_dev: (0..c.n_layers)
+                .map(|_| mk_dev(tokens * d))
+                .collect::<Result<Vec<_>, _>>()?,
             wo_out_dev: mk_dev(tokens * d)?,
             wo_out_pin: mk_pin(tokens * d)?,
-            x_attn_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
-            normed2_dev: (0..c.n_layers).map(|_| mk_dev(tokens * d)).collect::<Result<Vec<_>, _>>()?,
-            gu_dev: (0..c.n_layers).map(|_| mk_dev(2 * tokens * f)).collect::<Result<Vec<_>, _>>()?,
-            h_dev: (0..c.n_layers).map(|_| mk_dev(tokens * f)).collect::<Result<Vec<_>, _>>()?,
-            n_d_dev: (0..c.n_layers).map(|_| mk_dev(tokens * f)).collect::<Result<Vec<_>, _>>()?,
+            x_attn_dev: (0..c.n_layers)
+                .map(|_| mk_dev(tokens * d))
+                .collect::<Result<Vec<_>, _>>()?,
+            normed2_dev: (0..c.n_layers)
+                .map(|_| mk_dev(tokens * d))
+                .collect::<Result<Vec<_>, _>>()?,
+            gu_dev: (0..c.n_layers)
+                .map(|_| mk_dev(2 * tokens * f))
+                .collect::<Result<Vec<_>, _>>()?,
+            h_dev: (0..c.n_layers)
+                .map(|_| mk_dev(tokens * f))
+                .collect::<Result<Vec<_>, _>>()?,
+            n_d_dev: (0..c.n_layers)
+                .map(|_| mk_dev(tokens * f))
+                .collect::<Result<Vec<_>, _>>()?,
             down_out_dev: mk_dev(tokens * d)?,
             down_out_pin: mk_pin(tokens * d)?,
             x_final_dev: mk_dev(tokens * d)?,
@@ -391,7 +429,6 @@ impl GpuOffload {
         h2d(&self.stream, dev, pin);
     }
 
-
     /// One rmsnorm forward launch: `out` rows × `width` over the
     /// device-resident `x`, the gain at `gain_off` (the G11-gated
     /// kernel — bit-identical to the production CPU rmsnorm).
@@ -426,7 +463,6 @@ impl GpuOffload {
             .expect("offload rmsnorm bwd");
     }
 
-
     /// The batched step: `seqs_tokens` holds `self.seqs` sequences of
     /// `SEQ` tokens each (the grokking harness's draw order). One
     /// forward + backward per the production op sequence, the ternary
@@ -441,7 +477,11 @@ impl GpuOffload {
         seqs_tokens: &[Vec<u32>],
         d_loss: f32,
     ) -> (f32, Vec<f32>) {
-        assert_eq!(seqs_tokens.len(), self.seqs, "batch size changed after construction");
+        assert_eq!(
+            seqs_tokens.len(),
+            self.seqs,
+            "batch size changed after construction"
+        );
         let c = model.config();
         let (d, f) = (c.d_model, c.d_ff);
         let (hd, heads) = (d / c.n_heads, c.n_heads);
@@ -472,7 +512,8 @@ impl GpuOffload {
             let idxs = model.layers[l].idxs();
             for (j, p) in ps.iter().enumerate() {
                 let latent = model.params.view_at(idxs[j]);
-                self.latents_pin.as_mut_slice()[p.lat_off..p.lat_off + latent.len()].copy_from_slice(latent);
+                self.latents_pin.as_mut_slice()[p.lat_off..p.lat_off + latent.len()]
+                    .copy_from_slice(latent);
             }
         }
         for (l, ps) in self.proj.iter().enumerate() {
@@ -493,7 +534,14 @@ impl GpuOffload {
                 }
                 .expect("offload H2D latent slice");
                 unsafe {
-                    self.terns[s].ternarize_wide_async_on(stream, &scale_view, &codes_view, &lat_view, len, W)
+                    self.terns[s].ternarize_wide_async_on(
+                        stream,
+                        &scale_view,
+                        &codes_view,
+                        &lat_view,
+                        len,
+                        W,
+                    )
                 }
                 .expect("offload ternarize");
                 unsafe {
@@ -519,7 +567,9 @@ impl GpuOffload {
                 let base = self.gain_off[l][0];
                 g[base..base + d].copy_from_slice(model.params.view_at(li.attn_norm));
                 g[base + d..base + 2 * d].copy_from_slice(model.params.view_at(li.ffn_norm));
-                let i_asub = li.attn_sub_norm.expect("ternary model carries attn_sub_norm");
+                let i_asub = li
+                    .attn_sub_norm
+                    .expect("ternary model carries attn_sub_norm");
                 g[base + 2 * d..base + 3 * d].copy_from_slice(model.params.view_at(i_asub));
                 let i_fsub = li.ffn_sub_norm.expect("ternary model carries ffn_sub_norm");
                 g[base + 3 * d..base + 3 * d + f].copy_from_slice(model.params.view_at(i_fsub));
@@ -538,7 +588,13 @@ impl GpuOffload {
 
         // ---- forward: stage-synchronized over the flat batch ----------
         let mut x = vec![0.0f32; tokens * d];
-        embedding_forward(&tokens_flat, model.params.view_at(model.tok_emb), v, d, &mut x);
+        embedding_forward(
+            &tokens_flat,
+            model.params.view_at(model.tok_emb),
+            v,
+            d,
+            &mut x,
+        );
 
         // host caches the backward needs (the STE x-operands and the
         // rmsnorm x-operands stay device)
@@ -555,7 +611,13 @@ impl GpuOffload {
             // site) → ONE rmsnorm launch (resident for the STE)
             self.x_pin.as_mut_slice().copy_from_slice(&x);
             self.h2d(&self.x_in_dev[l], &self.x_pin);
-            self.rms_fwd(&self.normed1_dev[l], &self.x_in_dev[l], self.gain_off[l][0], tokens, d);
+            self.rms_fwd(
+                &self.normed1_dev[l],
+                &self.x_in_dev[l],
+                self.gain_off[l][0],
+                tokens,
+                d,
+            );
             // q/k/v: three launches into the qkv slots
             for j in 0..3 {
                 let p = &ps[j];
@@ -598,7 +660,13 @@ impl GpuOffload {
 
             // attn sub-norm → n_o → wo → residual (resident n_o for the
             // STE; the rmsnorm launch reads attn_raw device-side)
-            self.rms_fwd(&self.n_o_dev[l], &self.attn_raw_dev[l], self.gain_off[l][2], tokens, d);
+            self.rms_fwd(
+                &self.n_o_dev[l],
+                &self.attn_raw_dev[l],
+                self.gain_off[l][2],
+                tokens,
+                d,
+            );
             let p_wo = &ps[3];
             self.tern
                 .accumulate_batched_wide_into(
@@ -616,7 +684,8 @@ impl GpuOffload {
             let mut x_attn = x.clone();
             for ti in 0..tokens {
                 for e in 0..d {
-                    x_attn[ti * d + e] = x_attn[ti * d + e] + self.wo_out_pin.as_slice()[ti * d + e];
+                    x_attn[ti * d + e] =
+                        x_attn[ti * d + e] + self.wo_out_pin.as_slice()[ti * d + e];
                 }
             }
 
@@ -624,7 +693,13 @@ impl GpuOffload {
             // (x_attn device-resident for the backward's ffn_norm site)
             self.x_pin.as_mut_slice().copy_from_slice(&x_attn);
             self.h2d(&self.x_attn_dev[l], &self.x_pin);
-            self.rms_fwd(&self.normed2_dev[l], &self.x_attn_dev[l], self.gain_off[l][1], tokens, d);
+            self.rms_fwd(
+                &self.normed2_dev[l],
+                &self.x_attn_dev[l],
+                self.gain_off[l][1],
+                tokens,
+                d,
+            );
             for j in 0..2 {
                 let p = &ps[4 + j];
                 let out_view = slot_view_f32(&self.gu_dev[l], j * tokens * f, tokens * f);
@@ -651,13 +726,23 @@ impl GpuOffload {
                 .expect("offload silu-glu fwd");
             // h device-resident for the backward's ffn_sub site → ONE
             // rmsnorm launch into the n_d STE operand
-            self.rms_fwd(&self.n_d_dev[l], &self.h_dev[l], self.gain_off[l][3], tokens, f);
+            self.rms_fwd(
+                &self.n_d_dev[l],
+                &self.h_dev[l],
+                self.gain_off[l][3],
+                tokens,
+                f,
+            );
             let p_down = &ps[6];
             self.tern
                 .accumulate_batched_wide_into(
                     &slot_view_f32(&self.down_out_dev, 0, tokens * d),
                     &self.n_d_dev[l],
-                    &Arc::new(slot_view_i8(&self.codes_dev, p_down.lat_off, p_down.n * p_down.k)),
+                    &Arc::new(slot_view_i8(
+                        &self.codes_dev,
+                        p_down.lat_off,
+                        p_down.n * p_down.k,
+                    )),
                     scales[l * 7 + 6],
                     tokens,
                     p_down.n,
@@ -669,7 +754,8 @@ impl GpuOffload {
             let mut x_out = x_attn.clone();
             for ti in 0..tokens {
                 for e in 0..d {
-                    x_out[ti * d + e] = x_out[ti * d + e] + self.down_out_pin.as_slice()[ti * d + e];
+                    x_out[ti * d + e] =
+                        x_out[ti * d + e] + self.down_out_pin.as_slice()[ti * d + e];
                 }
             }
 
@@ -685,11 +771,27 @@ impl GpuOffload {
         // final-norm site
         self.x_pin.as_mut_slice().copy_from_slice(&x);
         self.h2d(&self.x_final_dev, &self.x_pin);
-        self.rms_fwd(&self.normed_f_dev, &self.x_final_dev, self.final_gain_off, tokens, d);
-        self.w_lm_pin.as_mut_slice().copy_from_slice(model.params.view_at(model.lm_head));
+        self.rms_fwd(
+            &self.normed_f_dev,
+            &self.x_final_dev,
+            self.final_gain_off,
+            tokens,
+            d,
+        );
+        self.w_lm_pin
+            .as_mut_slice()
+            .copy_from_slice(model.params.view_at(model.lm_head));
         self.h2d(&self.w_lm_dev, &self.w_lm_pin);
         self.rung4
-            .lm_head_forward_wide_into(&self.logits_dev, &self.normed_f_dev, &self.w_lm_dev, tokens, v, d, W)
+            .lm_head_forward_wide_into(
+                &self.logits_dev,
+                &self.normed_f_dev,
+                &self.w_lm_dev,
+                tokens,
+                v,
+                d,
+                W,
+            )
             .expect("offload lm fwd");
         d2h(&self.stream, &mut self.logits_pin, &self.logits_dev);
 
@@ -709,7 +811,13 @@ impl GpuOffload {
         }
         self.h2d(&self.ce_target_dev, &self.ce_target_pin);
         self.rung4
-            .softmax_ce_forward_bitexact_into(&self.ce_loss_dev, &self.logits_dev, &self.ce_target_dev, tokens, v)
+            .softmax_ce_forward_bitexact_into(
+                &self.ce_loss_dev,
+                &self.logits_dev,
+                &self.ce_target_dev,
+                tokens,
+                v,
+            )
             .expect("offload ce fwd");
         d2h(&self.stream, &mut self.ce_loss_pin, &self.ce_loss_dev);
         let mut batch_loss_sum = 0.0f32;
@@ -769,7 +877,15 @@ impl GpuOffload {
                 )
                 .expect("offload ce bwd");
             self.rung4
-                .lm_head_dx_wide_into(&self.dn_dev, &self.w_lm_dev, &self.d_logits_dev, tokens, v, d, W)
+                .lm_head_dx_wide_into(
+                    &self.dn_dev,
+                    &self.w_lm_dev,
+                    &self.d_logits_dev,
+                    tokens,
+                    v,
+                    d,
+                    W,
+                )
                 .expect("offload lm dx");
             self.rung4
                 .lm_head_dw_segmented_wide_into(
@@ -783,7 +899,13 @@ impl GpuOffload {
                     W,
                 )
                 .expect("offload lm dw");
-            self.rms_bwd(&self.x_final_dev, self.final_gain_off, &self.dn_dev, tokens, d);
+            self.rms_bwd(
+                &self.x_final_dev,
+                self.final_gain_off,
+                &self.dn_dev,
+                tokens,
+                d,
+            );
             d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
             d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
             let mut final_scratch = vec![0.0f32; d];
@@ -832,7 +954,11 @@ impl GpuOffload {
                 .transpose_batched_wide_into(
                     &slot_view_f32(&self.d_nd_dev, 0, tokens * f),
                     &self.d_resid_dev,
-                    &Arc::new(slot_view_i8(&self.codes_dev, p_down.lat_off, p_down.n * p_down.k)),
+                    &Arc::new(slot_view_i8(
+                        &self.codes_dev,
+                        p_down.lat_off,
+                        p_down.n * p_down.k,
+                    )),
                     scales[l * 7 + 6],
                     tokens,
                     p_down.n,
@@ -855,7 +981,13 @@ impl GpuOffload {
             // ffn_sub backward: ONE launch (h device-resident from the
             // forward, d_nd straight off the transpose output), then the
             // per-seq accumulation loop reads the precomputed rows
-            self.rms_bwd(&self.h_dev[l], self.gain_off[l][3], &self.d_nd_dev, tokens, f);
+            self.rms_bwd(
+                &self.h_dev[l],
+                self.gain_off[l][3],
+                &self.d_nd_dev,
+                tokens,
+                f,
+            );
             d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * f);
 
             // silu-glu backward ON GPU (the silu-glu rung): d_h reads
@@ -866,7 +998,13 @@ impl GpuOffload {
             // ELEMENTWISE, so the whole-batch launch is bit-identical
             // to the companion's per-row form (GL2)
             self.rung4
-                .silu_glu_backward_wide_into(&self.dgu_dev, &self.gu_dev[l], &self.dx_dev, tokens * f, W)
+                .silu_glu_backward_wide_into(
+                    &self.dgu_dev,
+                    &self.gu_dev[l],
+                    &self.dx_dev,
+                    tokens * f,
+                    W,
+                )
                 .expect("offload silu-glu bwd");
 
             let mut fsub_scratch = vec![0.0f32; f];
@@ -929,7 +1067,13 @@ impl GpuOffload {
                 }
             }
             self.h2d(&self.dn_dev, &self.dn_pin);
-            self.rms_bwd(&self.x_attn_dev[l], self.gain_off[l][1], &self.dn_dev, tokens, d);
+            self.rms_bwd(
+                &self.x_attn_dev[l],
+                self.gain_off[l][1],
+                &self.dn_dev,
+                tokens,
+                d,
+            );
             d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
             d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
             let mut fnorm_scratch = vec![0.0f32; d];
@@ -944,7 +1088,8 @@ impl GpuOffload {
                         fnorm_scratch[e] += self.dw_pin.as_slice()[ti * d + e];
                     }
                     for e in 0..d {
-                        d_x_attn[ti * d + e] = d_x_attn[ti * d + e] + self.dx_pin.as_slice()[ti * d + e];
+                        d_x_attn[ti * d + e] =
+                            d_x_attn[ti * d + e] + self.dx_pin.as_slice()[ti * d + e];
                     }
                 }
                 for e in 0..d {
@@ -985,7 +1130,13 @@ impl GpuOffload {
             // attn_sub backward: ONE launch (attn_raw device-resident from
             // the forward, d_no straight off the transpose output); the
             // d_attn_raw rows come back for the CPU attention backward
-            self.rms_bwd(&self.attn_raw_dev[l], self.gain_off[l][2], &self.d_no_dev, tokens, d);
+            self.rms_bwd(
+                &self.attn_raw_dev[l],
+                self.gain_off[l][2],
+                &self.d_no_dev,
+                tokens,
+                d,
+            );
             d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
             d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
 
@@ -1081,7 +1232,13 @@ impl GpuOffload {
                 }
             }
             self.h2d(&self.dn_dev, &self.dn_pin);
-            self.rms_bwd(&self.x_in_dev[l], self.gain_off[l][0], &self.dn_dev, tokens, d);
+            self.rms_bwd(
+                &self.x_in_dev[l],
+                self.gain_off[l][0],
+                &self.dn_dev,
+                tokens,
+                d,
+            );
             d2h_len(&self.stream, &mut self.dx_pin, &self.dx_dev, tokens * d);
             d2h_len(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
             let mut anorm_scratch = vec![0.0f32; d];
@@ -1096,7 +1253,8 @@ impl GpuOffload {
                         anorm_scratch[e] += self.dw_pin.as_slice()[ti * d + e];
                     }
                     for e in 0..d {
-                        d_x_in[ti * d + e] = d_x_in[ti * d + e] + self.dx_pin.as_slice()[ti * d + e];
+                        d_x_in[ti * d + e] =
+                            d_x_in[ti * d + e] + self.dx_pin.as_slice()[ti * d + e];
                     }
                 }
                 for e in 0..d {
@@ -1147,7 +1305,15 @@ impl LayerIdx {
     /// order the offload's slot table uses (== the quantization order
     /// [`crate::tiny`]'s forward establishes).
     fn idxs(&self) -> [usize; 7] {
-        [self.wq, self.wk, self.wv, self.wo, self.w_gate, self.w_up, self.w_down]
+        [
+            self.wq,
+            self.wk,
+            self.wv,
+            self.wo,
+            self.w_gate,
+            self.w_up,
+            self.w_down,
+        ]
     }
 }
 
@@ -1268,7 +1434,10 @@ mod tests {
                 total_mm += mm;
             }
         }
-        println!("offload-vs-cpu grads: {total_mm}/{} mismatched elements", ref_grads.len());
+        println!(
+            "offload-vs-cpu grads: {total_mm}/{} mismatched elements",
+            ref_grads.len()
+        );
         assert_eq!(total_mm, 0, "offload diverged from the production path");
     }
 }

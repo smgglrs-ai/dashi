@@ -54,7 +54,11 @@ fn first_line(cmd: &str, args: &[&str]) -> String {
         .filter(|o| o.status.success())
         .map(|o| {
             let text = String::from_utf8_lossy(&o.stdout);
-            text.lines().next().unwrap_or("unavailable").trim().to_string()
+            text.lines()
+                .next()
+                .unwrap_or("unavailable")
+                .trim()
+                .to_string()
         })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unavailable".to_string())
@@ -141,7 +145,10 @@ impl RunManifest {
     /// The first payload value recorded under `key` (segments read the
     /// parent's citation lines through this — one writer, one reader).
     pub fn payload_get(&self, key: &str) -> Option<&str> {
-        self.payload.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+        self.payload
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
     }
 
     pub fn to_text(&self) -> String {
@@ -187,7 +194,9 @@ impl RunManifest {
             if line.is_empty() {
                 continue;
             }
-            let (key, value) = line.split_once(": ").ok_or_else(|| bad("line without 'key: value' form"))?;
+            let (key, value) = line
+                .split_once(": ")
+                .ok_or_else(|| bad("line without 'key: value' form"))?;
             if key.is_empty() {
                 return Err(bad("empty key"));
             }
@@ -206,7 +215,9 @@ impl RunManifest {
                     resume_from = Some(v);
                 }
                 "fingerprint" => {
-                    let hex = value.strip_prefix("0x").ok_or_else(|| bad("bad fingerprint"))?;
+                    let hex = value
+                        .strip_prefix("0x")
+                        .ok_or_else(|| bad("bad fingerprint"))?;
                     let v = u64::from_str_radix(hex, 16).map_err(|_| bad("bad fingerprint"))?;
                     fingerprint = Some(v);
                 }
@@ -226,10 +237,16 @@ impl RunManifest {
         let host_uname_m = host_uname_m.ok_or_else(|| bad("missing host_uname_m"))?;
         let host_glibc = host_glibc.ok_or_else(|| bad("missing host_glibc"))?;
         let host_rustc = host_rustc.ok_or_else(|| bad("missing host_rustc"))?;
-        Ok(RunManifest {            tag,
+        Ok(RunManifest {
+            tag,
             resume_from,
             fingerprint,
-            host: HostFacts { arch: host_arch, uname_m: host_uname_m, glibc: host_glibc, rustc: host_rustc },
+            host: HostFacts {
+                arch: host_arch,
+                uname_m: host_uname_m,
+                glibc: host_glibc,
+                rustc: host_rustc,
+            },
             payload,
         })
     }
@@ -348,7 +365,10 @@ mod tests {
         let text = demo_manifest().to_text();
 
         // bad header
-        assert!(RunManifest::from_text(&text.replace("dashi-manifest: 1", "dashi-manifest: 9")).is_err());
+        assert!(
+            RunManifest::from_text(&text.replace("dashi-manifest: 1", "dashi-manifest: 9"))
+                .is_err()
+        );
         // empty file
         assert!(RunManifest::from_text("").is_err());
         // truncation classes: dropping trailing lines either shortens the
@@ -372,10 +392,14 @@ mod tests {
         // duplicate key
         assert!(RunManifest::from_text(&format!("{text}tag: again\n")).is_err());
         // bad fingerprint value
-        assert!(RunManifest::from_text(&text.replace("fingerprint: 0x", "fingerprint: 0z")).is_err());
+        assert!(
+            RunManifest::from_text(&text.replace("fingerprint: 0x", "fingerprint: 0z")).is_err()
+        );
         // bad resume_from value
         let resumed = RunManifest::new("t", Some(3)).to_text();
-        assert!(RunManifest::from_text(&resumed.replace("resume_from: 3", "resume_from: x")).is_err());
+        assert!(
+            RunManifest::from_text(&resumed.replace("resume_from: 3", "resume_from: x")).is_err()
+        );
     }
 
     #[test]
@@ -396,7 +420,10 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
         // load of a missing file is an error, not a panic
-        assert!(matches!(RunManifest::load(&dir.join("nope.txt")), Err(ManifestError::Io(_))));
+        assert!(matches!(
+            RunManifest::load(&dir.join("nope.txt")),
+            Err(ManifestError::Io(_))
+        ));
         // load of a corrupt file is an error, not a panic
         std::fs::write(dir.join("bad.txt"), "not a manifest").unwrap();
         assert!(matches!(
