@@ -1315,74 +1315,107 @@ impl TinyMLM {
             let q_g = QuantW::of(self.params.view_at(li.mixer.w_g));
             let q_o = QuantW::of(self.params.view_at(li.mixer.w_o));
 
-            // ---- the input side, per seq (the OFF-arm loops verbatim
-            // on the seq's slices) ----
-            for s in 0..b {
-                let x_in = &x_in[s * m..(s + 1) * m];
-                let n1 = &mut n1[s * m..(s + 1) * m];
-                let nf = &mut nf[s * m..(s + 1) * m];
-                let nc = &mut nc[s * m..(s + 1) * m];
-                let ng = &mut ng[s * m..(s + 1) * m];
-                let a_f = &mut a_f[s * m..(s + 1) * m];
-                let a_c = &mut a_c[s * m..(s + 1) * m];
-                let a_g = &mut a_g[s * m..(s + 1) * m];
-                let w_attn_norm = self.params.view_at(li.attn_norm);
-                for t in 0..t_len {
-                    rmsnorm_forward_f32(
-                        &x_in[t * d..(t + 1) * d],
-                        w_attn_norm,
-                        EPS,
-                        &mut n1[t * d..(t + 1) * d],
-                    );
-                }
-                for t in 0..t_len {
-                    let n1_row = &n1[t * d..(t + 1) * d];
-                    rmsnorm_forward_f32(
-                        n1_row,
-                        self.params.view_at(li.mixer.gain_f),
-                        EPS,
-                        &mut nf[t * d..(t + 1) * d],
-                    );
-                    rmsnorm_forward_f32(
-                        n1_row,
-                        self.params.view_at(li.mixer.gain_c),
-                        EPS,
-                        &mut nc[t * d..(t + 1) * d],
-                    );
-                    rmsnorm_forward_f32(
-                        n1_row,
-                        self.params.view_at(li.mixer.gain_g),
-                        EPS,
-                        &mut ng[t * d..(t + 1) * d],
-                    );
-                    ternary_accumulate(
-                        d,
-                        &nf[t * d..(t + 1) * d],
-                        &q_f.codes,
-                        q_f.scale,
-                        &mut a_f[t * d..(t + 1) * d],
-                    );
-                    ternary_accumulate(
-                        d,
-                        &nc[t * d..(t + 1) * d],
-                        &q_c.codes,
-                        q_c.scale,
-                        &mut a_c[t * d..(t + 1) * d],
-                    );
-                    ternary_accumulate(
-                        d,
-                        &ng[t * d..(t + 1) * d],
-                        &q_g.codes,
-                        q_g.scale,
-                        &mut a_g[t * d..(t + 1) * d],
-                    );
-                    let b_f = self.params.view_at(li.mixer.b_f);
-                    let b_c = self.params.view_at(li.mixer.b_c);
-                    let b_g = self.params.view_at(li.mixer.b_g);
-                    for e in 0..d {
-                        a_f[t * d + e] += b_f[e];
-                        a_c[t * d + e] += b_c[e];
-                        a_g[t * d + e] += b_g[e];
+            // ---- the input side (the M1b class-2 form): ONE batched
+            // GPU phase per layer — attn_norm rmsnorm, the 3 gain
+            // rmsnorms, the 3 ternary accumulates, all over the
+            // batch's 256-token rows — with the per-seq CPU loops as
+            // the fallback (the arms agree through the dispatcher's
+            // own liveness check) ----
+            if !crate::tinymlm_gpu::forward_input_batched(
+                li_ix,
+                t_len,
+                d,
+                b,
+                EPS,
+                &x_in,
+                self.params.view_at(li.attn_norm),
+                self.params.view_at(li.mixer.gain_f),
+                self.params.view_at(li.mixer.gain_c),
+                self.params.view_at(li.mixer.gain_g),
+                self.params.view_at(li.mixer.b_f),
+                self.params.view_at(li.mixer.b_c),
+                self.params.view_at(li.mixer.b_g),
+                &q_f.codes,
+                q_f.scale,
+                &q_c.codes,
+                q_c.scale,
+                &q_g.codes,
+                q_g.scale,
+                &mut a_f,
+                &mut a_c,
+                &mut a_g,
+            ) {
+                // the fallback: the OFF-arm loops verbatim on the seq's
+                // slices (in the GPU arm n1/nf/nc/ng stay ZERO — the
+                // state is device-resident, the backward's own sites
+                // read it; the host cache slots are never read)
+                for s in 0..b {
+                    let x_in = &x_in[s * m..(s + 1) * m];
+                    let n1 = &mut n1[s * m..(s + 1) * m];
+                    let nf = &mut nf[s * m..(s + 1) * m];
+                    let nc = &mut nc[s * m..(s + 1) * m];
+                    let ng = &mut ng[s * m..(s + 1) * m];
+                    let a_f = &mut a_f[s * m..(s + 1) * m];
+                    let a_c = &mut a_c[s * m..(s + 1) * m];
+                    let a_g = &mut a_g[s * m..(s + 1) * m];
+                    let w_attn_norm = self.params.view_at(li.attn_norm);
+                    for t in 0..t_len {
+                        rmsnorm_forward_f32(
+                            &x_in[t * d..(t + 1) * d],
+                            w_attn_norm,
+                            EPS,
+                            &mut n1[t * d..(t + 1) * d],
+                        );
+                    }
+                    for t in 0..t_len {
+                        let n1_row = &n1[t * d..(t + 1) * d];
+                        rmsnorm_forward_f32(
+                            n1_row,
+                            self.params.view_at(li.mixer.gain_f),
+                            EPS,
+                            &mut nf[t * d..(t + 1) * d],
+                        );
+                        rmsnorm_forward_f32(
+                            n1_row,
+                            self.params.view_at(li.mixer.gain_c),
+                            EPS,
+                            &mut nc[t * d..(t + 1) * d],
+                        );
+                        rmsnorm_forward_f32(
+                            n1_row,
+                            self.params.view_at(li.mixer.gain_g),
+                            EPS,
+                            &mut ng[t * d..(t + 1) * d],
+                        );
+                        ternary_accumulate(
+                            d,
+                            &nf[t * d..(t + 1) * d],
+                            &q_f.codes,
+                            q_f.scale,
+                            &mut a_f[t * d..(t + 1) * d],
+                        );
+                        ternary_accumulate(
+                            d,
+                            &nc[t * d..(t + 1) * d],
+                            &q_c.codes,
+                            q_c.scale,
+                            &mut a_c[t * d..(t + 1) * d],
+                        );
+                        ternary_accumulate(
+                            d,
+                            &ng[t * d..(t + 1) * d],
+                            &q_g.codes,
+                            q_g.scale,
+                            &mut a_g[t * d..(t + 1) * d],
+                        );
+                        let b_f = self.params.view_at(li.mixer.b_f);
+                        let b_c = self.params.view_at(li.mixer.b_c);
+                        let b_g = self.params.view_at(li.mixer.b_g);
+                        for e in 0..d {
+                            a_f[t * d + e] += b_f[e];
+                            a_c[t * d + e] += b_c[e];
+                            a_g[t * d + e] += b_g[e];
+                        }
                     }
                 }
             }
@@ -1394,10 +1427,63 @@ impl TinyMLM {
                 li_ix, t_len, d, b, &a_f, &a_c, &a_g, &mut h, &mut op,
             );
 
-            // ---- the output side + FFN, per seq (the OFF-arm loops
-            // verbatim on the seq's slices) ----
+            // ---- the output side (the M1b class-2 form): gain_o
+            // rmsnorm + w_o accumulate + the residual add as ONE
+            // batched GPU phase (the per-seq loops as the fallback),
+            // then the FFN per seq (verbatim) ----
             let mut no = vec![0.0f32; bm];
             let mut x_attn = vec![0.0f32; bm];
+            if !crate::tinymlm_gpu::forward_output_batched(
+                li_ix,
+                t_len,
+                d,
+                b,
+                EPS,
+                &x_in,
+                self.params.view_at(li.mixer.gain_o),
+                self.params.view_at(li.mixer.b_o),
+                &q_o.codes,
+                q_o.scale,
+                &mut x_attn,
+            ) {
+                // the fallback: the OFF-arm o-site loop verbatim on the
+                // seq's slices (in the GPU arm no stays ZERO — the
+                // device twin is the backward o-site STE's own operand)
+                for s in 0..b {
+                    let x_in = &x_in[s * m..(s + 1) * m];
+                    let op = &op[s * m..(s + 1) * m];
+                    let no = &mut no[s * m..(s + 1) * m];
+                    let x_attn = &mut x_attn[s * m..(s + 1) * m];
+                    // the residual base: x_attn starts as x_in (the OFF
+                    // arm's `x_in.clone()`)
+                    x_attn.copy_from_slice(x_in);
+                    {
+                        let q_o = &q_o;
+                        let w_gain_o = self.params.view_at(li.mixer.gain_o);
+                        let b_o = self.params.view_at(li.mixer.b_o);
+                        let mut o_row = vec![0.0f32; d];
+                        for t in 0..t_len {
+                            rmsnorm_forward_f32(
+                                &op[t * d..(t + 1) * d],
+                                w_gain_o,
+                                EPS,
+                                &mut no[t * d..(t + 1) * d],
+                            );
+                            ternary_accumulate(
+                                d,
+                                &no[t * d..(t + 1) * d],
+                                &q_o.codes,
+                                q_o.scale,
+                                &mut o_row,
+                            );
+                            // residual add: resid + block_out, residual first operand
+                            for e in 0..d {
+                                x_attn[t * d + e] = x_attn[t * d + e] + (o_row[e] + b_o[e]);
+                            }
+                        }
+                    }
+                }
+            }
             let mut n2 = vec![0.0f32; bm];
             let q_gate = QuantW::of(self.params.view_at(li.ffn.w_gate));
             let q_up = QuantW::of(self.params.view_at(li.ffn.w_up));
@@ -1410,38 +1496,7 @@ impl TinyMLM {
             let mut nd = vec![0.0f32; btf];
             let mut x_out = vec![0.0f32; bm];
             for s in 0..b {
-                let x_in = &x_in[s * m..(s + 1) * m];
-                let op = &op[s * m..(s + 1) * m];
-                let no = &mut no[s * m..(s + 1) * m];
-                let x_attn = &mut x_attn[s * m..(s + 1) * m];
-                // the residual base: x_attn starts as x_in (the OFF
-                // arm's `x_in.clone()`)
-                x_attn.copy_from_slice(x_in);
-                {
-                    let q_o = &q_o;
-                    let w_gain_o = self.params.view_at(li.mixer.gain_o);
-                    let b_o = self.params.view_at(li.mixer.b_o);
-                    let mut o_row = vec![0.0f32; d];
-                    for t in 0..t_len {
-                        rmsnorm_forward_f32(
-                            &op[t * d..(t + 1) * d],
-                            w_gain_o,
-                            EPS,
-                            &mut no[t * d..(t + 1) * d],
-                        );
-                        ternary_accumulate(
-                            d,
-                            &no[t * d..(t + 1) * d],
-                            &q_o.codes,
-                            q_o.scale,
-                            &mut o_row,
-                        );
-                        // residual add: resid + block_out, residual first operand
-                        for e in 0..d {
-                            x_attn[t * d + e] = x_attn[t * d + e] + (o_row[e] + b_o[e]);
-                        }
-                    }
-                }
+                let x_attn = &x_attn[s * m..(s + 1) * m];
                 let w_ffn_norm = self.params.view_at(li.ffn_norm);
                 let n2 = &mut n2[s * m..(s + 1) * m];
                 for t in 0..t_len {
@@ -1726,15 +1781,20 @@ impl TinyMLM {
             let off_gain_down = self.params.entry(li.ffn.gain_down).offset;
             let off_ffn_norm = self.params.entry(li.ffn_norm).offset;
 
-            // ---- FFN + o_proj backward per seq (the OFF-arm loops
-            // verbatim): the residual split + the sublayer adjoints,
-            // positions ascending; `d_op` staged seq-major for the
-            // ONE batched launch ----
+            // ---- FFN backward per seq (the OFF-arm loop verbatim):
+            // the residual split + the sublayer adjoints, positions
+            // ascending. The o-site follows as its own phase (the
+            // M1b class-2 batched form) — it needs the WHOLE batch's
+            // d_x_attn, so it hoists out of the per-seq loop ----
+            // ---- FFN backward per seq (the OFF-arm loop verbatim):
+            // the residual split + the sublayer adjoints, positions
+            // ascending. The o-site follows as its own phase (the
+            // M1b class-2 batched form) — it needs the WHOLE batch's
+            // d_x_attn, so it hoists out of the per-seq loop ----
             let mut d_x_attn = d_resid.clone();
             for s in 0..b {
                 let d_resid_s = &d_resid[s * m..(s + 1) * m];
                 let d_x_attn = &mut d_x_attn[s * m..(s + 1) * m];
-                let d_op = &mut d_op[s * m..(s + 1) * m];
                 let x_attn = &lc.x_attn[s * m..(s + 1) * m];
                 let n2 = &lc.n2[s * m..(s + 1) * m];
                 let ngate = &lc.ngate[s * m..(s + 1) * m];
@@ -1743,8 +1803,6 @@ impl TinyMLM {
                 let up = &lc.up[s * tf..(s + 1) * tf];
                 let p = &lc.p[s * tf..(s + 1) * tf];
                 let nd = &lc.nd[s * tf..(s + 1) * tf];
-                let op = &lc.op[s * m..(s + 1) * m];
-                let no = &lc.no[s * m..(s + 1) * m];
                 // ---- FFN sublayer backward: d_resid splits over
                 // x_attn (residual, first) and the sublayer path.
                 // Positions ascending (verbatim) ----
@@ -1853,45 +1911,82 @@ impl TinyMLM {
                         d_x_attn[t * d + e] = d_x_attn[t * d + e] + d_sub[e];
                     }
                 }
+            }
 
-                // ---- o_proj BitLinear backward, positions ascending
-                // (verbatim): the residual path of the mixer sublayer
-                // is d_x_attn itself; d_op per position ----
-                {
+            // ---- the o_proj site (the M1b class-2 form): ONE batched
+            // GPU phase — the o transpose, the w_o STE (the segmented
+            // two-level tree), the gain_o rmsnorm backward — with the
+            // per-seq CPU loops as the fallback ----
+            {
+                let off_w_o = self.params.entry(li.mixer.w_o).offset;
+                let off_gain_o = self.params.entry(li.mixer.gain_o).offset;
+                let off_b_o = self.params.entry(li.mixer.b_o).offset;
+                let mut gain_o_dw = vec![0.0f32; bm];
+                let mut o_ste = vec![0.0f32; d * d];
+                if crate::tinymlm_gpu::backward_output_batched(
+                    l,
+                    t_len,
+                    d,
+                    b,
+                    EPS,
+                    &d_x_attn,
+                    &lc.op,
+                    lc.q_o.scale,
+                    &mut d_op,
+                    &mut gain_o_dw,
+                    &mut o_ste,
+                ) {
+                    // the folds — the OFF arm's own two-level trees
+                    // (per-seq t-ascending sums folded s-ascending;
+                    // each parameter offset is touched by exactly one
+                    // site, so per-element the trees are identical —
+                    // gated bit-equal by the fold test + the det-gate)
+                    fold_dw_rows(&mut grads, off_gain_o, &gain_o_dw, t_len, d, b);
+                    for (g, x) in grads[off_w_o..off_w_o + d * d].iter_mut().zip(&o_ste) {
+                        *g += *x;
+                    }
+                    fold_dw_rows(&mut grads, off_b_o, &d_x_attn, t_len, d, b);
+                } else {
+                    // the fallback: the OFF-arm o-site loop verbatim on
+                    // the seq's slices (positions ascending — the
+                    // parameter accumulation order)
                     let gain_o = self.params.view_at(li.mixer.gain_o);
-                    let off_w_o = self.params.entry(li.mixer.w_o).offset;
-                    let off_gain_o = self.params.entry(li.mixer.gain_o).offset;
-                    let off_b_o = self.params.entry(li.mixer.b_o).offset;
-                    for t in 0..t_len {
-                        let d_o_row = &d_x_attn[t * d..(t + 1) * d];
-                        ternary_accumulate_transpose(
-                            d,
-                            d,
-                            d_o_row,
-                            &lc.q_o.codes,
-                            lc.q_o.scale,
-                            &mut d_no,
-                        );
-                        ternary_weight_grad(
-                            d,
-                            d,
-                            d_o_row,
-                            &no[t * d..(t + 1) * d],
-                            &mut d_w_scratch[..d * d],
-                        );
-                        add_into(&mut slab[s], off_w_o, &d_w_scratch[..d * d]);
-                        for e in 0..d {
-                            slab[s][off_b_o + e] += d_o_row[e];
+                    for s in 0..b {
+                        let d_x_attn = &d_x_attn[s * m..(s + 1) * m];
+                        let op = &lc.op[s * m..(s + 1) * m];
+                        let no = &lc.no[s * m..(s + 1) * m];
+                        let d_op = &mut d_op[s * m..(s + 1) * m];
+                        for t in 0..t_len {
+                            let d_o_row = &d_x_attn[t * d..(t + 1) * d];
+                            ternary_accumulate_transpose(
+                                d,
+                                d,
+                                d_o_row,
+                                &lc.q_o.codes,
+                                lc.q_o.scale,
+                                &mut d_no,
+                            );
+                            ternary_weight_grad(
+                                d,
+                                d,
+                                d_o_row,
+                                &no[t * d..(t + 1) * d],
+                                &mut d_w_scratch[..d * d],
+                            );
+                            add_into(&mut slab[s], off_w_o, &d_w_scratch[..d * d]);
+                            for e in 0..d {
+                                slab[s][off_b_o + e] += d_o_row[e];
+                            }
+                            rmsnorm_backward_f32(
+                                &op[t * d..(t + 1) * d],
+                                gain_o,
+                                EPS,
+                                &d_no,
+                                &mut d_op[t * d..(t + 1) * d],
+                                &mut d_gain_scratch[..d],
+                            );
+                            add_into(&mut slab[s], off_gain_o, &d_gain_scratch[..d]);
                         }
-                        rmsnorm_backward_f32(
-                            &op[t * d..(t + 1) * d],
-                            gain_o,
-                            EPS,
-                            &d_no,
-                            &mut d_op[t * d..(t + 1) * d],
-                            &mut d_gain_scratch[..d],
-                        );
-                        add_into(&mut slab[s], off_gain_o, &d_gain_scratch[..d]);
                     }
                 }
             }
@@ -1905,14 +2000,13 @@ impl TinyMLM {
                 &mut d_a_g,
             );
 
-            // ---- f/c/g BitLinears + attn_norm + residual assembly,
-            // per seq, positions ascending (the OFF-arm loop verbatim
-            // — the parameter accumulation order) ----
+            // ---- f/c/g BitLinears + attn_norm + residual assembly
+            // (the M1b class-2 form): ONE batched GPU phase — the 3
+            // transposes, the 3 segmented STEs, the 3 gain rmsnorm
+            // backwards, the host d_n1 assembly (the OFF arm's own
+            // `(d_f + d_c) + d_g` order), the attn_norm backward —
+            // with the per-seq CPU loops as the fallback ----
             {
-                let gain_f = self.params.view_at(li.mixer.gain_f);
-                let gain_c = self.params.view_at(li.mixer.gain_c);
-                let gain_g = self.params.view_at(li.mixer.gain_g);
-                let w_attn_norm = self.params.view_at(li.attn_norm);
                 let off_w_f = self.params.entry(li.mixer.w_f).offset;
                 let off_gain_f = self.params.entry(li.mixer.gain_f).offset;
                 let off_b_f = self.params.entry(li.mixer.b_f).offset;
@@ -1923,123 +2017,184 @@ impl TinyMLM {
                 let off_gain_g = self.params.entry(li.mixer.gain_g).offset;
                 let off_b_g = self.params.entry(li.mixer.b_g).offset;
                 let off_attn_norm = self.params.entry(li.attn_norm).offset;
-                for s in 0..b {
-                    let d_x_attn = &mut d_x_attn[s * m..(s + 1) * m];
-                    let d_a_f = &d_a_f[s * m..(s + 1) * m];
-                    let d_a_c = &d_a_c[s * m..(s + 1) * m];
-                    let d_a_g = &d_a_g[s * m..(s + 1) * m];
-                    let n1 = &lc.n1[s * m..(s + 1) * m];
-                    let nf = &lc.nf[s * m..(s + 1) * m];
-                    let nc = &lc.nc[s * m..(s + 1) * m];
-                    let ng = &lc.ng[s * m..(s + 1) * m];
-                    let x_in = &lc.x_in[s * m..(s + 1) * m];
-                    for t in 0..t_len {
-                        let d_a_f_row = &d_a_f[t * d..(t + 1) * d];
-                        let d_a_c_row = &d_a_c[t * d..(t + 1) * d];
-                        let d_a_g_row = &d_a_g[t * d..(t + 1) * d];
-                        // f
-                        ternary_accumulate_transpose(
-                            d,
-                            d,
-                            d_a_f_row,
-                            &lc.q_f.codes,
-                            lc.q_f.scale,
-                            &mut d_nf,
-                        );
-                        ternary_weight_grad(
-                            d,
-                            d,
-                            d_a_f_row,
-                            &nf[t * d..(t + 1) * d],
-                            &mut d_w_scratch[..d * d],
-                        );
-                        add_into(&mut slab[s], off_w_f, &d_w_scratch[..d * d]);
-                        for e in 0..d {
-                            slab[s][off_b_f + e] += d_a_f_row[e];
-                        }
-                        rmsnorm_backward_f32(
-                            &n1[t * d..(t + 1) * d],
-                            gain_f,
-                            EPS,
-                            &d_nf,
-                            &mut d_f_x,
-                            &mut d_gain_scratch[..d],
-                        );
-                        add_into(&mut slab[s], off_gain_f, &d_gain_scratch[..d]);
-                        // c
-                        ternary_accumulate_transpose(
-                            d,
-                            d,
-                            d_a_c_row,
-                            &lc.q_c.codes,
-                            lc.q_c.scale,
-                            &mut d_nc,
-                        );
-                        ternary_weight_grad(
-                            d,
-                            d,
-                            d_a_c_row,
-                            &nc[t * d..(t + 1) * d],
-                            &mut d_w_scratch[..d * d],
-                        );
-                        add_into(&mut slab[s], off_w_c, &d_w_scratch[..d * d]);
-                        for e in 0..d {
-                            slab[s][off_b_c + e] += d_a_c_row[e];
-                        }
-                        rmsnorm_backward_f32(
-                            &n1[t * d..(t + 1) * d],
-                            gain_c,
-                            EPS,
-                            &d_nc,
-                            &mut d_c_x,
-                            &mut d_gain_scratch[..d],
-                        );
-                        add_into(&mut slab[s], off_gain_c, &d_gain_scratch[..d]);
-                        // g
-                        ternary_accumulate_transpose(
-                            d,
-                            d,
-                            d_a_g_row,
-                            &lc.q_g.codes,
-                            lc.q_g.scale,
-                            &mut d_ng,
-                        );
-                        ternary_weight_grad(
-                            d,
-                            d,
-                            d_a_g_row,
-                            &ng[t * d..(t + 1) * d],
-                            &mut d_w_scratch[..d * d],
-                        );
-                        add_into(&mut slab[s], off_w_g, &d_w_scratch[..d * d]);
-                        for e in 0..d {
-                            slab[s][off_b_g + e] += d_a_g_row[e];
-                        }
-                        rmsnorm_backward_f32(
-                            &n1[t * d..(t + 1) * d],
-                            gain_g,
-                            EPS,
-                            &d_ng,
-                            &mut d_g_x,
-                            &mut d_gain_scratch[..d],
-                        );
-                        add_into(&mut slab[s], off_gain_g, &d_gain_scratch[..d]);
-                        // d_n1 = (d_f + d_c) + d_g, f/c/g order — fixed
-                        for e in 0..d {
-                            d_n1[e] = (d_f_x[e] + d_c_x[e]) + d_g_x[e];
-                        }
-                        rmsnorm_backward_f32(
-                            &x_in[t * d..(t + 1) * d],
-                            w_attn_norm,
-                            EPS,
-                            &d_n1,
-                            &mut d_sub,
-                            &mut d_gain_scratch[..d],
-                        );
-                        add_into(&mut slab[s], off_attn_norm, &d_gain_scratch[..d]);
-                        // residual accumulation into the layer-input adjoint
-                        for e in 0..d {
-                            d_x_attn[t * d + e] = d_x_attn[t * d + e] + d_sub[e];
+                let mut gain_f_dw = vec![0.0f32; bm];
+                let mut gain_c_dw = vec![0.0f32; bm];
+                let mut gain_g_dw = vec![0.0f32; bm];
+                let mut ste_f = vec![0.0f32; d * d];
+                let mut ste_c = vec![0.0f32; d * d];
+                let mut ste_g = vec![0.0f32; d * d];
+                let mut d_x_in = vec![0.0f32; bm];
+                let mut attn_norm_dw = vec![0.0f32; bm];
+                if crate::tinymlm_gpu::backward_input_batched(
+                    l,
+                    t_len,
+                    d,
+                    b,
+                    EPS,
+                    &d_a_f,
+                    &d_a_c,
+                    &d_a_g,
+                    lc.q_f.scale,
+                    lc.q_c.scale,
+                    lc.q_g.scale,
+                    &mut gain_f_dw,
+                    &mut gain_c_dw,
+                    &mut gain_g_dw,
+                    &mut ste_f,
+                    &mut ste_c,
+                    &mut ste_g,
+                    &mut d_x_in,
+                    &mut attn_norm_dw,
+                ) {
+                    // the folds — the OFF arm's own two-level trees
+                    // (gated bit-equal by the fold test + the det-gate)
+                    fold_dw_rows(&mut grads, off_gain_f, &gain_f_dw, t_len, d, b);
+                    fold_dw_rows(&mut grads, off_gain_c, &gain_c_dw, t_len, d, b);
+                    fold_dw_rows(&mut grads, off_gain_g, &gain_g_dw, t_len, d, b);
+                    for (g, x) in grads[off_w_f..off_w_f + d * d].iter_mut().zip(&ste_f) {
+                        *g += *x;
+                    }
+                    for (g, x) in grads[off_w_c..off_w_c + d * d].iter_mut().zip(&ste_c) {
+                        *g += *x;
+                    }
+                    for (g, x) in grads[off_w_g..off_w_g + d * d].iter_mut().zip(&ste_g) {
+                        *g += *x;
+                    }
+                    fold_dw_rows(&mut grads, off_b_f, &d_a_f, t_len, d, b);
+                    fold_dw_rows(&mut grads, off_b_c, &d_a_c, t_len, d, b);
+                    fold_dw_rows(&mut grads, off_b_g, &d_a_g, t_len, d, b);
+                    fold_dw_rows(&mut grads, off_attn_norm, &attn_norm_dw, t_len, d, b);
+                    // the residual accumulation into the layer-input
+                    // adjoint — the OFF arm's own per-element order
+                    for r in 0..bm {
+                        d_x_attn[r] = d_x_attn[r] + d_x_in[r];
+                    }
+                } else {
+                    // the fallback: the OFF-arm loop verbatim, per seq
+                    // positions ascending (the parameter accumulation
+                    // order)
+                    let gain_f = self.params.view_at(li.mixer.gain_f);
+                    let gain_c = self.params.view_at(li.mixer.gain_c);
+                    let gain_g = self.params.view_at(li.mixer.gain_g);
+                    let w_attn_norm = self.params.view_at(li.attn_norm);
+                    for s in 0..b {
+                        let d_x_attn = &mut d_x_attn[s * m..(s + 1) * m];
+                        let d_a_f = &d_a_f[s * m..(s + 1) * m];
+                        let d_a_c = &d_a_c[s * m..(s + 1) * m];
+                        let d_a_g = &d_a_g[s * m..(s + 1) * m];
+                        let n1 = &lc.n1[s * m..(s + 1) * m];
+                        let nf = &lc.nf[s * m..(s + 1) * m];
+                        let nc = &lc.nc[s * m..(s + 1) * m];
+                        let ng = &lc.ng[s * m..(s + 1) * m];
+                        let x_in = &lc.x_in[s * m..(s + 1) * m];
+                        for t in 0..t_len {
+                            let d_a_f_row = &d_a_f[t * d..(t + 1) * d];
+                            let d_a_c_row = &d_a_c[t * d..(t + 1) * d];
+                            let d_a_g_row = &d_a_g[t * d..(t + 1) * d];
+                            // f
+                            ternary_accumulate_transpose(
+                                d,
+                                d,
+                                d_a_f_row,
+                                &lc.q_f.codes,
+                                lc.q_f.scale,
+                                &mut d_nf,
+                            );
+                            ternary_weight_grad(
+                                d,
+                                d,
+                                d_a_f_row,
+                                &nf[t * d..(t + 1) * d],
+                                &mut d_w_scratch[..d * d],
+                            );
+                            add_into(&mut slab[s], off_w_f, &d_w_scratch[..d * d]);
+                            for e in 0..d {
+                                slab[s][off_b_f + e] += d_a_f_row[e];
+                            }
+                            rmsnorm_backward_f32(
+                                &n1[t * d..(t + 1) * d],
+                                gain_f,
+                                EPS,
+                                &d_nf,
+                                &mut d_f_x,
+                                &mut d_gain_scratch[..d],
+                            );
+                            add_into(&mut slab[s], off_gain_f, &d_gain_scratch[..d]);
+                            // c
+                            ternary_accumulate_transpose(
+                                d,
+                                d,
+                                d_a_c_row,
+                                &lc.q_c.codes,
+                                lc.q_c.scale,
+                                &mut d_nc,
+                            );
+                            ternary_weight_grad(
+                                d,
+                                d,
+                                d_a_c_row,
+                                &nc[t * d..(t + 1) * d],
+                                &mut d_w_scratch[..d * d],
+                            );
+                            add_into(&mut slab[s], off_w_c, &d_w_scratch[..d * d]);
+                            for e in 0..d {
+                                slab[s][off_b_c + e] += d_a_c_row[e];
+                            }
+                            rmsnorm_backward_f32(
+                                &n1[t * d..(t + 1) * d],
+                                gain_c,
+                                EPS,
+                                &d_nc,
+                                &mut d_c_x,
+                                &mut d_gain_scratch[..d],
+                            );
+                            add_into(&mut slab[s], off_gain_c, &d_gain_scratch[..d]);
+                            // g
+                            ternary_accumulate_transpose(
+                                d,
+                                d,
+                                d_a_g_row,
+                                &lc.q_g.codes,
+                                lc.q_g.scale,
+                                &mut d_ng,
+                            );
+                            ternary_weight_grad(
+                                d,
+                                d,
+                                d_a_g_row,
+                                &ng[t * d..(t + 1) * d],
+                                &mut d_w_scratch[..d * d],
+                            );
+                            add_into(&mut slab[s], off_w_g, &d_w_scratch[..d * d]);
+                            for e in 0..d {
+                                slab[s][off_b_g + e] += d_a_g_row[e];
+                            }
+                            rmsnorm_backward_f32(
+                                &n1[t * d..(t + 1) * d],
+                                gain_g,
+                                EPS,
+                                &d_ng,
+                                &mut d_g_x,
+                                &mut d_gain_scratch[..d],
+                            );
+                            add_into(&mut slab[s], off_gain_g, &d_gain_scratch[..d]);
+                            // d_n1 = (d_f + d_c) + d_g, f/c/g order — fixed
+                            for e in 0..d {
+                                d_n1[e] = (d_f_x[e] + d_c_x[e]) + d_g_x[e];
+                            }
+                            rmsnorm_backward_f32(
+                                &x_in[t * d..(t + 1) * d],
+                                w_attn_norm,
+                                EPS,
+                                &d_n1,
+                                &mut d_sub,
+                                &mut d_gain_scratch[..d],
+                            );
+                            add_into(&mut slab[s], off_attn_norm, &d_gain_scratch[..d]);
+                            // residual accumulation into the layer-input adjoint
+                            for e in 0..d {
+                                d_x_attn[t * d + e] = d_x_attn[t * d + e] + d_sub[e];
+                            }
                         }
                     }
                 }
@@ -2074,6 +2229,37 @@ impl TinyMLM {
             }
         }
         grads
+    }
+}
+
+/// The OFF arm's own two-level gradient fold for a per-row gradient
+/// buffer (`rows` = the batch's per-token rows, seq-major): each seq's
+/// rows sum positions-ascending from zero (the per-position `add_into`
+/// chain into the per-seq slab), and the per-seq sums fold
+/// sequences-ascending into the accumulator (the harness caller's own
+/// `grad_acc += grads_s` loop) — the exact reduction tree the per-seq
+/// composition performs. Used by the M1b class-2 GPU arms (the gain
+/// `d_w` row folds, the bias-grad folds); each parameter offset is
+/// touched by exactly ONE site, so per-element this tree is identical
+/// to the slab path's. Gated bit-equal by
+/// `fold_dw_rows_matches_per_position_slab_fold` plus the det-gate's
+/// ON≡OFF bit-identity.
+#[cfg(feature = "cutile")]
+fn fold_dw_rows(grads: &mut [f32], off: usize, rows: &[f32], t_len: usize, d: usize, seqs: usize) {
+    let m = t_len * d;
+    let mut scratch = vec![0.0f32; d];
+    for s in 0..seqs {
+        for e in scratch.iter_mut() {
+            *e = 0.0;
+        }
+        for t in 0..t_len {
+            for e in 0..d {
+                scratch[e] += rows[s * m + t * d + e];
+            }
+        }
+        for e in 0..d {
+            grads[off + e] += scratch[e];
+        }
     }
 }
 
@@ -2388,6 +2574,49 @@ mod tests {
                 grads_ref.len(),
                 first,
                 model.config.d_model
+            );
+        }
+    }
+
+    /// The M1b class-2 GPU arms' gradient-fold tree vs the OFF arm's
+    /// own per-position slab accumulation + the s-ascending harness
+    /// fold (dashi #4): `fold_dw_rows` must reproduce the two-level
+    /// tree BIT-EXACTLY — per-seq positions-ascending sums from zero,
+    /// folded sequences-ascending into the accumulator — because the
+    /// GPU arms bypass the slabs (each parameter offset is touched by
+    /// exactly one site, so per-element the trees are identical). A
+    /// random-row check at an awkward shape (odd t_len, non-power d).
+    #[cfg(feature = "cutile")]
+    #[test]
+    fn fold_dw_rows_matches_per_position_slab_fold() {
+        let (t_len, d, seqs) = (3usize, 5usize, 7usize);
+        let mut rng = dashi_data::SplitMix64::new(0xF01D);
+        let rows: Vec<f32> = (0..seqs * t_len * d)
+            .map(|_| (rng.uniform(-3.0, 3.0) as f64) as f32)
+            .collect();
+        // the OFF arm's tree: per-seq slabs accumulated per position
+        // (the `add_into` chain), then folded s-ascending
+        let mut slab: Vec<Vec<f32>> = (0..seqs).map(|_| vec![0.0f32; d]).collect();
+        for s in 0..seqs {
+            for t in 0..t_len {
+                for e in 0..d {
+                    slab[s][e] += rows[s * t_len * d + t * d + e];
+                }
+            }
+        }
+        let mut expected = vec![0.0f32; d];
+        for s in 0..seqs {
+            for e in 0..d {
+                expected[e] += slab[s][e];
+            }
+        }
+        let mut got = vec![0.0f32; d];
+        fold_dw_rows(&mut got, 0, &rows, t_len, d, seqs);
+        for e in 0..d {
+            assert_eq!(
+                expected[e].to_bits(),
+                got[e].to_bits(),
+                "fold diverged at element {e}"
             );
         }
     }

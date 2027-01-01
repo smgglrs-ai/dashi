@@ -112,6 +112,15 @@ impl ModelKind {
 pub enum OffloadMode {
     Auto,
     Off,
+    /// `--gpu-offload` on the run path (the M1b round, dashi #4): force
+    /// the tinymlm BATCHED arm — the mixer bridge + the input side,
+    /// ONE launch per site per layer per step, the det-gate-proven
+    /// bit-identical GPU composition. `Auto` deliberately keeps the
+    /// companion arm for tinymlm (the production flip is the owner's
+    /// call — the class-1 record's next-decision); this variant is the
+    /// anchor's explicit ON-arm driver. For the ternary model it
+    /// behaves as `Auto`.
+    MlmBatched,
 }
 
 fn mix(mut z: u64) -> u64 {
@@ -612,6 +621,41 @@ fn build_offload(
     }
 }
 
+/// The M1b batched arm's constructor (dashi #4, behind `cutile`): with
+/// `--gpu-offload` on a tinymlm run, initialize the mixer GPU state
+/// (paying the JIT for BOTH launch forms + the input side's five
+/// kernel forms) and route the training step through
+/// [`dashi_model::tinymlm_gpu::batch_step`]. FAILS CLOSED on any CUDA
+/// error — an explicitly requested ON arm that silently fell back to
+/// the companion path is a VACUOUS PASS, and the run's closing
+/// anti-vacuity assert (run_loop) is the tripwire. The arm is
+/// bit-identical to the companion path (the det-gate's ON≡OFF
+/// bit-identity at 8 AND 64 steps), so the recorded trajectory is the
+/// companion's own — the M1b anchor rides this arm.
+#[cfg(feature = "cutile")]
+fn mlm_batched_arm(cfg: &GrokConfig) -> bool {
+    if cfg.gpu_offload != OffloadMode::MlmBatched || cfg.model != ModelKind::TinyMLM {
+        return false;
+    }
+    match dashi_model::tinymlm_gpu::init(SEQ_LEN, cfg.d_model, cfg.n_layers, cfg.batch) {
+        Ok(()) => {
+            println!(
+                "run: tinymlm batched GPU arm ACTIVE (dashi #4 M1b: one launch per site per \
+                 layer per step — the mixer bridge + the input side, bit-identical to CPU)"
+            );
+            true
+        }
+        Err(e) => {
+            println!(
+                "run: tinymlm batched GPU arm UNAVAILABLE ({e}) — FAIL CLOSED (the \
+                 --gpu-offload arm must not silently fall back; use --no-gpu-offload for the \
+                 companion arm)"
+            );
+            std::process::exit(1);
+        }
+    }
+}
+
 pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
     let data = GrokData::new(cfg);
     assert!(
@@ -633,7 +677,18 @@ pub fn run(cfg: &GrokConfig, out: &mut Option<RunOutput>) -> RunResult {
     #[cfg(feature = "cutile")]
     let mut offload = build_offload(cfg, model.as_ref());
     #[cfg(feature = "cutile")]
-    let result = run_loop(cfg, &data, 0, model, &mut opt, out, offload.as_mut());
+    let mlm_batched = mlm_batched_arm(cfg);
+    #[cfg(feature = "cutile")]
+    let result = run_loop(
+        cfg,
+        &data,
+        0,
+        model,
+        &mut opt,
+        out,
+        offload.as_mut(),
+        mlm_batched,
+    );
     #[cfg(not(feature = "cutile"))]
     let result = run_loop(cfg, &data, 0, model, &mut opt, out);
     result
@@ -722,6 +777,8 @@ pub fn run_resumed(
     #[cfg(feature = "cutile")]
     let mut offload = build_offload(cfg, start.model.as_ref());
     #[cfg(feature = "cutile")]
+    let mlm_batched = mlm_batched_arm(cfg);
+    #[cfg(feature = "cutile")]
     let result = run_loop(
         cfg,
         &data,
@@ -730,6 +787,7 @@ pub fn run_resumed(
         &mut opt,
         out,
         offload.as_mut(),
+        mlm_batched,
     );
     #[cfg(not(feature = "cutile"))]
     let result = run_loop(cfg, &data, start.step, start.model, &mut opt, out);
@@ -777,6 +835,7 @@ fn run_loop(
     opt: &mut AdamW,
     out: &mut Option<RunOutput>,
     #[cfg(feature = "cutile")] mut offload: Option<&mut dashi_model::tiny::gpu_offload::GpuOffload>,
+    #[cfg(feature = "cutile")] mlm_batched: bool,
 ) -> RunResult {
     let n_params = model.param_count();
     let mut combine = LocalCombine;
@@ -824,6 +883,24 @@ fn run_loop(
                 grad_acc.copy_from_slice(&grads);
                 loss_sum
             }
+            None if mlm_batched => {
+                // the M1b batched arm (dashi #4): ONE mixer launch per
+                // layer per step + the input side offloaded — the
+                // det-gate-proven bit-identical composition (the
+                // class-1 protocol extended to class 2)
+                let seqs: Vec<Vec<u32>> = batch
+                    .iter()
+                    .map(|&(a, b)| encode(a, b, cfg.p).to_vec())
+                    .collect();
+                let mlm = model
+                    .as_ref()
+                    .as_any()
+                    .downcast_ref::<TinyMLM>()
+                    .expect("--gpu-offload constructs the batched arm only for tinymlm");
+                let (loss_sum, grads) = dashi_model::tinymlm_gpu::batch_step(mlm, &seqs, d_loss);
+                grad_acc.copy_from_slice(&grads);
+                loss_sum
+            }
             None => train_batch_cpu(model.as_ref(), &batch, cfg.p, d_loss, &mut grad_acc),
         };
         #[cfg(not(feature = "cutile"))]
@@ -846,6 +923,33 @@ fn run_loop(
             });
             o.checkpoint(step + 1, model.params_data(), opt);
         }
+    }
+    // anti-vacuity (dashi #4 M1b): the explicitly requested batched
+    // arm must have ACTUALLY run — exactly one input-side launch set
+    // (22 per layer per step: 9 fwd + 13 bwd) plus one mixer launch
+    // pair per layer per step. A green run whose ON arm silently fell
+    // back to the per-seq loops is a VACUOUS PASS = a red run; the
+    // counters make it detectable. Prints the measured windows for
+    // the receipts.
+    #[cfg(feature = "cutile")]
+    if mlm_batched {
+        let steps_run = cfg.steps - start_step as usize;
+        let exp_input = steps_run * cfg.n_layers * 22;
+        let exp_mixer = steps_run * cfg.n_layers * 2;
+        let got_input = dashi_model::tinymlm_gpu::input_launches();
+        let got_mixer = dashi_model::tinymlm_gpu::batched_launches();
+        assert!(
+            got_input == exp_input && got_mixer == exp_mixer,
+            "anti-vacuity: input-side {got_input} != {exp_input} or mixer {got_mixer} != \
+             {exp_mixer} (steps x layers x sites) — the ON arm fell back"
+        );
+        println!(
+            "run: tinymlm batched arm anti-vacuity OK — {got_input} input-side + {got_mixer} \
+             mixer launches (steps x layers x 24); input window {:.3} ms/step, mixer window \
+             {:.3} ms/step",
+            dashi_model::tinymlm_gpu::input_window_secs() * 1e3 / steps_run.max(1) as f64,
+            dashi_model::tinymlm_gpu::batched_window_secs() * 1e3 / steps_run.max(1) as f64,
+        );
     }
     let verdict = analyze(&records);
     RunResult {
@@ -1349,7 +1453,22 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         "anti-vacuity: batched launches {batched_launches} != expected \
          {expected_launches} (steps x layers x 2) — the ON arm fell back"
     );
+    // anti-vacuity, part 3 (the M1b class-2 extension): the input side
+    // must have ACTUALLY run — exactly 22 launches per layer per step
+    // (9 fwd: attn_norm rmsnorm + 3 gain rmsnorms + 3 accumulates +
+    // gain_o rmsnorm + w_o accumulate; 13 bwd: the o transpose/STE/
+    // rmsnorm-bwd + the f/c/g transposes/STEs/rmsnorm-bwds + the
+    // attn_norm rmsnorm-bwd). A green gate whose ON arm silently fell
+    // back to the per-seq loops is a VACUOUS PASS = a red gate.
+    let expected_input = cfg.steps * cfg.n_layers * 22;
+    let input_launches = dashi_model::tinymlm_gpu::input_launches();
+    assert!(
+        input_launches > 0 && input_launches == expected_input,
+        "anti-vacuity: input-side launches {input_launches} != expected \
+         {expected_input} (steps x layers x 22) — the ON arm fell back"
+    );
     let mixer_window_secs = dashi_model::tinymlm_gpu::batched_window_secs();
+    let input_window_secs = dashi_model::tinymlm_gpu::input_window_secs();
 
     let mut ok = true;
     // B == A: the driver is the production path (losses + records)
@@ -1459,6 +1578,11 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         "det-gate-gpu-mlm: batched mixer window {:.3} ms/step ({} batched launches = steps x layers x 2, CPU companion window 1.301 ms/step at this shape)",
         mixer_window_secs * 1e3 / cfg.steps.max(1) as f64,
         batched_launches,
+    );
+    println!(
+        "det-gate-gpu-mlm: input-side window {:.3} ms/step ({} input-side launches = steps x layers x 22)",
+        input_window_secs * 1e3 / cfg.steps.max(1) as f64,
+        input_launches,
     );
     println!(
         "det-gate-gpu-mlm: param checksums cpu=0x{:016x} gpu=0x{:016x} (identical: {})",
