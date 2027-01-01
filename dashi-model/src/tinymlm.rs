@@ -78,6 +78,7 @@
 use dashi_kernels::glu::{silu_glu_backward, silu_glu_forward};
 use dashi_kernels::linear::{linear_backward, linear_forward};
 use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
+#[cfg(not(feature = "cutile"))]
 use dashi_kernels::mlgru::{mlgru_backward, mlgru_forward};
 use dashi_kernels::rmsnorm::{rmsnorm_backward_f32, rmsnorm_forward_f32};
 use dashi_kernels::ternary::{
@@ -86,6 +87,81 @@ use dashi_kernels::ternary::{
 
 use crate::param_store::{Init, ParamSpec, ParamStore};
 use crate::tiny::{add_into, mean_over_positions, QuantW};
+
+/// The mixer recurrence dispatch (dashi #4 M1a): under `cutile` the
+/// t-scan dispatcher (the G20-gated GPU kernels when the state is
+/// initialized, the CPU bitexact companion otherwise — BOTH arms the
+/// bitexact class, so ON≡OFF holds bit-for-bit; a cutile tinymlm run is
+/// a NEW experiment identity by declaration); feature-off keeps the
+/// production libm kernels verbatim.
+#[cfg(feature = "cutile")]
+fn mixer_fwd(
+    layer: usize,
+    t_len: usize,
+    d: usize,
+    a_f: &[f32],
+    a_c: &[f32],
+    a_g: &[f32],
+    h: &mut [f32],
+    op: &mut [f32],
+) {
+    crate::tinymlm_gpu::forward_mixer(layer, t_len, d, a_f, a_c, a_g, h, op);
+}
+
+#[cfg(not(feature = "cutile"))]
+fn mixer_fwd(
+    _layer: usize,
+    t_len: usize,
+    d: usize,
+    a_f: &[f32],
+    a_c: &[f32],
+    a_g: &[f32],
+    h: &mut [f32],
+    op: &mut [f32],
+) {
+    mlgru_forward(t_len, d, a_f, a_c, a_g, h, op);
+}
+
+/// The mixer backward dispatch — the twin of [`mixer_fwd`] (the
+/// state-adjoint chain t-descending; the GPU arm reads the forward's
+/// device-resident h, the host cache slot is never consulted).
+#[cfg(feature = "cutile")]
+#[allow(clippy::too_many_arguments)]
+fn mixer_bwd(
+    layer: usize,
+    t_len: usize,
+    d: usize,
+    a_f: &[f32],
+    a_c: &[f32],
+    a_g: &[f32],
+    h: &[f32],
+    d_op: &[f32],
+    d_a_f: &mut [f32],
+    d_a_c: &mut [f32],
+    d_a_g: &mut [f32],
+) {
+    crate::tinymlm_gpu::backward_mixer(
+        layer, t_len, d, a_f, a_c, a_g, h, d_op, d_a_f, d_a_c, d_a_g,
+    );
+}
+
+#[cfg(not(feature = "cutile"))]
+#[allow(clippy::too_many_arguments)]
+fn mixer_bwd(
+    _layer: usize,
+    t_len: usize,
+    d: usize,
+    a_f: &[f32],
+    a_c: &[f32],
+    a_g: &[f32],
+    h: &[f32],
+    d_op: &[f32],
+    d_a_f: &mut [f32],
+    d_a_c: &mut [f32],
+    d_a_g: &mut [f32],
+) {
+    mlgru_backward(t_len, d, a_f, a_c, a_g, h, d_op, d_a_f, d_a_c, d_a_g);
+}
 
 /// RMSNorm epsilon — matches the kernel fixtures / the paper's 1e-6.
 const EPS: f32 = 1e-6;
@@ -409,7 +485,7 @@ impl TinyMLM {
         );
 
         let mut layers = Vec::with_capacity(c.n_layers);
-        for li in &self.layers {
+        for (li_ix, li) in self.layers.iter().enumerate() {
             let x_in = x;
             let w_attn_norm = self.params.view_at(li.attn_norm);
 
@@ -488,7 +564,7 @@ impl TinyMLM {
 
             let mut h = vec![0.0f32; t_len * d];
             let mut op = vec![0.0f32; t_len * d];
-            mlgru_forward(t_len, d, &a_f, &a_c, &a_g, &mut h, &mut op);
+            mixer_fwd(li_ix, t_len, d, &a_f, &a_c, &a_g, &mut h, &mut op);
 
             let mut no = vec![0.0f32; t_len * d];
             let mut x_attn = x_in.clone();
@@ -925,8 +1001,8 @@ impl TinyMLM {
 
             // ---- the recurrence backward: state chain DESCENDING (forced
             // direction), producing the gate pre-activation adjoints ----
-            mlgru_backward(
-                t_len, d, &lc.a_f, &lc.a_c, &lc.a_g, &lc.h, &d_op, &mut d_a_f, &mut d_a_c,
+            mixer_bwd(
+                l, t_len, d, &lc.a_f, &lc.a_c, &lc.a_g, &lc.h, &d_op, &mut d_a_f, &mut d_a_c,
                 &mut d_a_g,
             );
 

@@ -1,5 +1,60 @@
 # dashi status — current
 
+Last updated: 2027-01-01 evening (dashi #4 **M1a — THE TINYMLM BRIDGE'S
+OPENING SPIKE: THE MLGRU T-SCAN KERNELS ARE BIT-EXACT, THE RECOVERY
+VERDICT IS MEASURED BOTH WAYS, AND THE ANCHOR IS LAID**. The groom's
+design record: issuecomment-8285263700; this round's receipts:
+`results/m1a-mlgru-spike/` (the full gate transcripts + nsys + the
+anchor shas); branch `dashi4-m1a-mlgru` @ 2efdf510, pushed NOT merged.
+THE KERNELS: `dashi-kernels/src/cutile_mlgru.rs` — the matched-companion
+twins (`mlgru_forward/backward_bitexact`, the production op sequences
+with the ONE exp site swapped, the silu-glu rule) + the t-scan (the ONE
+genuinely new grammar the bridge needs): grid over (seq, d/W-block),
+serial t-loop inside one program (ascending fwd / descending bwd), the
+state REGISTER-RESIDENT, `[W]`-wide computed-index loads (the STE
+class), scatter stores through `GatherScatterView`/`store_view_raw`
+(the flash-attn epilogue class, FIRST dashi use — [T][d] stays native,
+T runtime, W the only const generic). THE GATES (a772, the MG battery
+in its own process): **MG1/MG2 zero-delta at max|Δ|=0.000e0 EXACTLY on
+every arm** (30 arms: 3 shapes × 2 draws × W∈{8,16,32} + genericity;
+the FMA seam did NOT materialize — the STE-class uncontracted pin held);
+MG3 fault injection TRIPPED; MG4 fd/band PASS (the probe's own FD arm
+had a base-vs-minus bug — the exact an/2 signature found it; the kernels
+were never wrong); MG5 the libm-seam REAL (32339/32768 mismatches,
+max 2.1e-5 — the declared identity boundary); MG6 batched≡per-seq 0
+mismatches; **G20 `0x26606e4682d92640`** stable across runs. THE
+WIRING (`tinymlm_gpu.rs` + the tinymlm dispatch twins): the mixer runs
+on GPU PER SEQUENCE inside the CPU-composed step (3 async H2D + launch
++ D2H + one stream-scoped join; per-layer device slots persist a_*/h);
+**the det-gate grew the tinymlm arm — M1a's OWN ON≡OFF pair**:
+`0x1715b46384822e24` cpu==gpu EXACT at 64 steps (8-step pair
+`0xb8d5145adc928b84`; every loss/record/weight/moment bit-identical;
+NO wedge at ~256 stream-syncs/step). THE RECOVERY VERDICT (the
+spike-B template, measured before projected): the mixer window at the
+science shape (64 seqs × T=4 × d=128, fwd+bwd) — CPU companion 1.301
+ms vs GPU **batched 0.030 ms (43×)** vs GPU **per-seq 13.412 ms
+(0.10× — the NEGATIVE at the M1a wiring form, the recorded finding)**;
+the scan profile: T=4 → 13 μs, T=64 → 46 μs (the t-chain marginal
+~0.55 μs/timestep — the register-resident scan is NOT the throughput
+floor at science scale); the nsys decomposition: kernel exec 3.08
+(fwd)/3.89 (bwd) μs vs ~27 μs host-API per mixer call — **88% launch/
+sync overhead at the per-seq form: the [1]-load lesson at the wiring
+level — the kernel is cheap, the per-call API floor is the wall; M1b's
+batched bridge projects ~0.08 ms/step vs the CPU 1.3 ms window (~16×)
+FROM MEASUREMENT**. End-to-end at the 64-step det-gate: 800.9 vs 814.9
+ms/step (0.98× — the mixer is ~0.2% of the composed tinymlm step at
+this scale; the BitLinear/rmsnorm/FFN CPU kernels dominate — M1b's
+real lever). THE ANCHOR (the gen-2 pattern, the cutile tinymlm
+identity): fresh 0→200 vs resumed 100→200 — `chronology.dshl`
+BYTE-IDENTICAL + step-200/resume-200 MATCH; shas in
+`results/m1a-mlgru-spike/tinymlm-m1a-anchor-shas.txt`. NEXT-DECISION
+(the owner's): fund M1b — the batched step-level mixer bridge (one
+launch per layer per step, the join restructure; the ~16× window
+recovery is measured available) + the BitLinear/rmsnorm offload of the
+mixer's input side (the step's actual dominator), both M1b-scope per
+the groom's ladder; the tempura half (tempura #62) composes
+independently.
+
 Last updated: 2027-01-01 (dashi #4 **THE [W]-LANE GRAMMAR ROUND — the
 second funded class EXECUTED AND LANDED, AND SPIKE B'S SIGN IS FLIPPED: the
 attention backward goes stash-reading at the [W]-lane grammar and the step

@@ -22,4 +22,9 @@ pub mod manifest;
 pub mod param_store;
 pub mod tiny;
 pub mod tinymlm;
+/// The TinyMLM mixer's GPU offload state (dashi #4 M1a — behind
+/// `cutile`): the MLGRU t-scan dispatch with the CPU bitexact
+/// companions as the always-available fallback.
+#[cfg(feature = "cutile")]
+pub mod tinymlm_gpu;
 pub mod train;

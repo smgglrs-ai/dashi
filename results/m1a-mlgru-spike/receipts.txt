@@ -1,0 +1,59 @@
+dashi #4 M1a — the MLGRU t-scan spike: receipts
+=================================================
+Host: gx10-a772.local (aarch64, GB10, sm_121), driver 620.70.10, kernel 6.12.0-264.24.1 RUNNING.
+Toolchain: rustc 1.101.0 (4fe83d837 2026-12-22), CUDA 13.5, cuda-oxide fork 9ecaa52e562f12be4fccb57ef6a99352c231b694
+(v2027.01-ww1+hooks — verified IDENTICAL to the laptop tree before the build; restored on a772 from
+~/git-bundles/cuda-oxide-ww1h.bundle after the [W]-lane round close drained the previous checkout).
+Branch: dashi4-m1a-mlgru @ 2efdf510 (base: main @ 8acfdaa). Binaries built --release --features cutile
+on the host; benches X925-pinned (taskset -c 5-9,15-19).
+
+THE GATE BATTERY (probe-mg-battery.log — examples/mlgru_gpu_probe, its own process):
+- MG1/MG2 (fwd+bwd zero-delta vs the bitexact companions): PASS at max_delta=0.000e0 EXACTLY on
+  EVERY arm — shapes (T=4,d=128,seqs=64) step-class / (4,128,1) wiring / (64,128,4) scan /
+  (1,8,1) / (5,48,3) genericity, draws realistic+stress, W in {8,16,32} — 30 arms, launch
+  determinism gated on all. The mul+add pairs (f*h_prev + (1-f)*c, carry + d_op*a_g*shp) rode
+  the STE-class uncontracted pin: the FMA seam did NOT materialize anywhere.
+- MG3 fault injection: TRIPPED (4 mismatches = exactly the perturbed element t-chain column).
+- MG4 FD/band: fd_formula PASS + f32_band PASS + gpu_eq_companion PASS (the mlgru proptest own J,
+  f64 central differences at 1e-6; the probe FD arm had a base-vs-minus bug found by the exact
+  an/2 signature, fix 7 — the kernels were never wrong).
+- MG5 libm-seam: REAL — 32339+31730/32768 mismatches vs the production libm mlgru, max_delta
+  2.146e-5/2.301e-5 (the declared identity boundary; a cutile tinymlm run is a NEW identity).
+- MG6 batched-vs-per-seq: 0 mismatches (the wiring per-seq form == the batched form).
+- G20 gpu-output fingerprint: 0x26606e4682d92640 (stable across two independent full runs).
+
+THE DET-GATE (M1a own ON=OFF pair — detgate-8steps.log / detgate-64steps.log):
+- 8 steps:  PASS — 8 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL;
+  checksums cpu=gpu=0xb8d5145adc928b84.
+- 64 steps: PASS — 64 step losses + 2 eval records + weights + moments BIT-IDENTICAL;
+  checksums cpu=gpu=0x1715b46384822e24. cpu=800.9 ms/step, gpu-mixer=814.9 ms/step (0.98x).
+- NO wedge at this sync density (~256 stream-syncs/step in arm C; the a772 wedge class watched).
+
+THE MIXER-WINDOW BENCH (the recovery verdict, measured before projected):
+- BENCH-a CPU companion window (64 seqs fwd+bwd, per-seq): 1.301 ms/window
+- BENCH-b GPU batched (1+1 launches):                  0.030 ms/window  (43x)
+- BENCH-c GPU per-seq (the M1a wiring form):           13.412 ms/window (0.10x — the NEGATIVE)
+- BENCH-d scan profile at matched 32768 elems: T=4 -> 13 us; T=64 -> 46 us
+  (the t-chain marginal cost ~0.55 us/timestep — the register-resident scan is NOT the floor).
+
+THE NSYS DECOMPOSITION (nsys-kern-sum.txt / nsys-api-sum.txt; 4-step det-gate, arm C + evals):
+- kernel exec: mlgru_forward_wide 3.08 us avg (20513 inst), mlgru_backward_wide 3.89 us (513).
+- host API: cuMemcpyHtoDAsync 4.1 us x 62052 (43.6%), cuLaunchKernel 6.3 us x 21039 (22.6%),
+  cuStreamSynchronize 4.4 us x 21038 (15.9%), cuMemcpyDtoHAsync 4.1 us x 22048 (15.6%)
+  ~= 27 us host-API per mixer call vs ~3.5 us kernel exec = ~88% overhead at the per-seq form.
+  THE [1]-LOAD LESSON AT THE WIRING LEVEL: the kernel is cheap; the per-call API floor is the wall.
+  M1b batched projection FROM MEASUREMENT: 2 fwd + 2 bwd launches + 2 batched transfers per STEP
+  ~= 0.08 ms/step vs the CPU 1.3 ms window (~16x recovery available at this shape).
+
+THE RESUME-TAIL ANCHOR (the gen-2 pattern, the cutile tinymlm identity):
+- fresh 0->200 (grok-tinymlm-m1a-full) vs resumed 100->200 (grok-tinymlm-m1a-resume,
+  --resume resume-100.dshk --parent-manifest grok-tinymlm-m1a.manifest):
+  chronology.dshl BYTE-IDENTICAL (sha f8e6208b8dd02199...), step-200.dshk MATCH
+  (c5d4c42fbc8096b0...), resume-200.dshk MATCH (94bd185cf2576555...).
+  (step-100/resume-100 differ as expected — segment-structural midpoints.)
+- The run path pins the cutile CPU-companion arm; the det-gate proved GPU-mixer == companion
+  bit-for-bit, so this anchor covers both arms of the new identity.
+
+Verdict: the MLGRU recurrence IS GPU-offloadable at bit-exactness (zero delta everywhere, G20
+declared); the recovery at the M1a per-seq wiring is NEGATIVE at science scale (the launch-bound
+negative, recorded as the finding the spike-B template predicts); the batched form is the M1b lever.

@@ -5,3 +5,7 @@ results/checkpoints-grok-long/
 results/*-checkpoints-*/
 results/checkpoints-*/
 results/*-store/
+
+# dashi #4 M1a: the spike run-artifacts subtree (the store is regenerable
+# by replay; the committed shas + receipts are the durable record)
+results/m1a-mlgru-spike/results/
