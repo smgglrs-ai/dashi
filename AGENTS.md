@@ -601,6 +601,51 @@ locally with `zola build` in docs/ (Zola 0.19.2); the site deploys on
 pushes touching docs/** via pages.yml. Update AGENTS.md, README and the
 curriculum in the same commit that adds a capability an article covers.
 
+## The commit gate
+
+The tool-gating ruling (org practice 22, org@e8b7581): the
+fmt/actionlint/zola set gates COMMITS via the tracked `.githooks/`
+directory — the gate set mirrors this repo's CI set, never invented,
+never weakened. CI has no lint arms (deny.yml is the supply-chain
+network class, never a commit gate; pages.yml is the site build), so
+this gate IS dashi's first fmt-class enforcement. Setup once per clone:
+
+    git config core.hooksPath .githooks
+
+`.githooks/pre-commit`, everything under the `rust-toolchain.toml`
+pin (plain-PATH cargo is the host's ambient build and ignores the
+pin):
+
+- `cargo fmt -p dashi-kernel-api -p dashi-kernels -p dashi-opt -p
+  dashi-data -p dashi-train -p dashi-model -p dashi-exp -- --check` —
+  always, sub-second. SCOPED `-p`, NEVER `--all`: cargo fmt --all also
+  walks local path-based deps, and this workspace's Cargo.lock carries
+  the serve-oracle tempura subtree — `--all` would gate (and in fix
+  mode REWRITE) the sibling repo's tree. Staged `*.rs` additionally
+  gets a direct `rustfmt --check --edition 2021` pass (files not yet
+  mod-declared are invisible to cargo fmt).
+- actionlint — when `.github/workflows/*.yml` is staged.
+- `zola build` in `docs/` (pages.yml's Build site step) — when
+  `docs/**` is staged.
+
+clippy is NOT WIRED: 108 standing findings (46 numerics-adjacent, 15
+structural, 47 mechanically safe; measured under the pin) are recorded
+on org #10 as the debt round — a guaranteed-red gate is never landed
+(the org #9 ledger's "16 sites" was a `-D`-truncated abort:
+dashi-kernels fails, so model/exp never lint). The debt round clears
+them per-class — the numerics-adjacent classes pay the byte-gate
+battery, a GB10/fishtank-class round of their own — then wires
+`cargo clippy --workspace --all-targets -- -D warnings` over the
+DEFAULT features; the `cutile`/`serve-oracle` arms need the CUDA
+toolkit / the tempura sibling and lint on their own hosts, never the
+laptop.
+
+What stays CI-class or battery-class: cargo-deny (supply-chain), Kani
+(fishtank/GB10, never the laptop), the GPU batteries, the resume-tail
+byte-gate (every standing anchor is a GB10 record). `--no-verify` is
+forbidden for agent commits; a red gate is fixed, never bypassed; a
+missing tool fails the gate closed with its install one-liner.
+
 ## Conventions
 
 - All commits must be signed off (`git commit -s`)

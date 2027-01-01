@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# dashi — pre-commit gate (the owner's 2027-01-01 tool-gating ruling; org
+# AGENTS.md practice 22, org@e8b7581). Setup once per clone:
+#   git config core.hooksPath .githooks
+# --no-verify is FORBIDDEN for agent commits (org law): a red gate is
+# fixed, never bypassed.
+#
+# GATE SET — mirrors this repo's CI set, never invented, never weakened.
+# CI has NO lint arms (deny.yml = the supply-chain network class, never a
+# commit gate; pages.yml = the zola site build), so this hook IS dashi's
+# first fmt-class enforcement:
+#   - fmt, ALWAYS (sub-second): rustfmt under the rust-toolchain.toml pin
+#     (1.101.0) over the seven workspace members, plus a direct
+#     rustfmt --check on every staged *.rs. SCOPED -p, NEVER --all:
+#     cargo fmt --all also walks local path-based deps, and this
+#     workspace's Cargo.lock carries the serve-oracle tempura subtree —
+#     --all would gate (and in fix mode REWRITE) the sibling repo's tree.
+#   - actionlint on staged .github/workflows/*.yml
+#   - zola build in docs/ when docs/** is staged (pages.yml's Build site
+#     step; Zola 0.19.2)
+#   - clippy: NOT WIRED — 108 standing findings at the wiring round
+#     (46 numerics-adjacent: needless_range_loop/assign_op_pattern/
+#     unnecessary_cast/manual_is_multiple_of/manual_range_contains/
+#     manual_clamp), recorded on smgglrs-ai/org#10 as the debt round;
+#     a guaranteed-red gate is never landed. That round clears them
+#     per-class and wires: cargo clippy --workspace --all-targets --
+#     -D warnings (DEFAULT features — the cutile/serve-oracle arms need
+#     the CUDA toolkit / the tempura sibling and lint on their own
+#     hosts, never this hook's laptop surface).
+#
+# Fail closed: a missing tool blocks with its install one-liner. The fmt
+# arm loads the workspace manifests, which resolve the serve-oracle/
+# cutile path deps — the sibling tempura + NVLabs/cuda-oxide checkouts
+# must exist at the org layout (deny.yml's header records the same
+# constraint for CI).
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+fail() { echo "pre-commit gate FAILED: $*" >&2; exit 1; }
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+
+# The pin governs: plain-PATH cargo is the host's ambient build and
+# ignores rust-toolchain.toml (this laptop's Fedora cargo does exactly
+# that — the org #9 toolchain round records it).
+command -v rustup >/dev/null 2>&1 \
+  || fail "rustup not installed — the gate runs under the rust-toolchain.toml pin; setup: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+CARGO="$(rustup which cargo)" \
+  || fail "rustup could not resolve the pinned cargo — setup: rustup toolchain install 1.101.0"
+RUSTFMT="$(rustup which rustfmt)" \
+  || fail "rustup could not resolve the pinned rustfmt — setup: rustup component add rustfmt --toolchain 1.101.0"
+
+# fmt arm 1 — the workspace invariant (sub-second, every commit)
+"$CARGO" fmt \
+  -p dashi-kernel-api -p dashi-kernels -p dashi-opt -p dashi-data \
+  -p dashi-train -p dashi-model -p dashi-exp \
+  -- --check \
+  || fail "cargo fmt --check (the 7 workspace members, scoped -p — never --all: it walks the tempura sibling; fix with the same -p list, no --check)"
+
+# fmt arm 2 — staged .rs files (catches sources cargo-fmt cannot
+# enumerate: not-yet-mod-declared files)
+mapfile -t staged_rs < <(grep -E '\.rs$' <<<"$staged" || true)
+for f in "${staged_rs[@]}"; do
+  [ -f "$f" ] || continue
+  "$RUSTFMT" --check --edition 2021 "$f" \
+    || fail "rustfmt --check: $f (fix: rustfmt --edition 2021 $f)"
+done
+
+# actionlint arm — staged workflow YAML
+if grep -qE '^\.github/workflows/[^/]+\.ya?ml$' <<<"$staged"; then
+  command -v actionlint >/dev/null 2>&1 || fail \
+    "actionlint not installed — setup: curl -sL https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz | tar xz -C ~/.local/bin actionlint"
+  mapfile -t yml < <(grep -E '^\.github/workflows/[^/]+\.ya?ml$' <<<"$staged")
+  actionlint "${yml[@]}" || fail "actionlint (workflow yml)"
+fi
+
+# zola arm — pages.yml's Build site step — when docs/** is staged
+if grep -qE '^docs/' <<<"$staged"; then
+  command -v zola >/dev/null 2>&1 || fail \
+    "zola not installed — setup: curl -sL https://github.com/getzola/zola/releases/download/v0.19.2/zola-v0.19.2-x86_64-unknown-linux-gnu.tar.gz | tar xz -C ~/.local/bin zola"
+  (cd docs && zola build >/dev/null) || fail "zola build (pages.yml mirror; needs the adidoks submodule: git submodule update --init --recursive docs/themes/adidoks)"
+fi
+
+echo "dashi pre-commit gates green (fmt always; actionlint/zola per staged scope)"

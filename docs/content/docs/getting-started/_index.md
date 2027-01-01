@@ -49,6 +49,10 @@ These are standing user directives, not suggestions:
   proptest only. Kani runs on fishtank or the GB10s, always under
   `systemd-run --user -p MemoryMax=32G -p MemorySwapMax=0` with a timeout.
 - **The GB10s have no GitHub access** — sync via git bundles over ssh.
+- **Commits run the pre-commit gate** — `git config core.hooksPath
+  .githooks` once per clone (fmt under the `rust-toolchain.toml` pin +
+  actionlint + the zola build for docs changes); `--no-verify` is
+  forbidden for agent commits.
 - **Never stage multi-GB files in `/tmp`** (tmpfs is RAM; it OOMs hosts).
 - **Never run multiple instances; check available memory first.**
 
