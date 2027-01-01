@@ -320,8 +320,17 @@ dashi-model/        the models: flat ParamStore (one
                     seqs=B, the per-seq×per-layer loop interchanged to
                     per-layer phases), the input side + the FFN's
                     identity-neutral sites on the landed rmsnorm/
-                    ternary classes (the silu site + the CE head stay
-                    CPU — the recorded next decisions); the det-gate
+                    ternary classes + the M1c head (the final norm +
+                    the lm_head GEMV as ONE batched phase pair per
+                    step, 5 launches — the L1/L2/L4-pinned lm_head
+                    family at the tiny-ternary offload's own K=128/
+                    W=32/SEQ=4 instantiation; the softmax-CE site
+                    stays CPU in BOTH arms — the libm exp seam, the
+                    silu site's own class) + the M1c packing (the
+                    mixer window's per-tensor staging collapsed to
+                    ONE packed crossing per phase, the op/d_op/d_a_*
+                    handoffs device-resident between the phases, the
+                    unified phase liveness); the det-gate
                     tripwire pair M1a-exact + the M1a-equal anchor
                     (results/m1b-bridge/) + the Lm trait (lm.rs) both models
                     implement so the experiment harness is model-agnostic

@@ -1664,28 +1664,54 @@ impl TinyMLM {
         let x_final = x;
         let mut normed_f = vec![0.0f32; bm];
         let mut logits = vec![0.0f32; b * t_len * c.vocab];
-        for s in 0..b {
-            let x_final_s = &x_final[s * m..(s + 1) * m];
-            let normed_f_s = &mut normed_f[s * m..(s + 1) * m];
-            let w_final = self.params.view_at(self.final_norm);
-            for t in 0..t_len {
-                rmsnorm_forward_f32(
-                    &x_final_s[t * d..(t + 1) * d],
-                    w_final,
-                    EPS,
-                    &mut normed_f_s[t * d..(t + 1) * d],
-                );
-            }
-            let w_lm = self.params.view_at(self.lm_head);
-            let logits_s = &mut logits[s * t_len * c.vocab..(s + 1) * t_len * c.vocab];
-            for t in 0..t_len {
-                linear_forward(
-                    c.vocab,
-                    d,
-                    &normed_f_s[t * d..(t + 1) * d],
-                    w_lm,
-                    &mut logits_s[t * c.vocab..(t + 1) * c.vocab],
-                );
+        // ---- the head (the M1c form): the final norm + the lm_head as
+        // ONE batched GPU phase (2 launches over the batch's token
+        // rows) when the state is live + matched, the per-seq loop
+        // verbatim otherwise. The softmax-CE site stays CPU in BOTH
+        // arms (the exp seam — swapping it is a declared identity
+        // increment, the recorded next decision), so the phase D2Hs
+        // the logits for the host loss fold; in the GPU arm `normed_f`
+        // stays ZERO (the device twin is the backward's own operand —
+        // the M1a h-slot contract; both arms consult the same liveness
+        // condition), while `logits` is ALWAYS written by whichever
+        // arm ran ----
+        if crate::tinymlm_gpu::head_side_ready(t_len, d, b, c.vocab) {
+            let ok = crate::tinymlm_gpu::forward_head_batched(
+                t_len,
+                d,
+                b,
+                c.vocab,
+                EPS,
+                &x_final,
+                self.params.view_at(self.final_norm),
+                self.params.view_at(self.lm_head),
+                &mut logits,
+            );
+            assert!(ok, "the pre-decided head forward arm must not fall back");
+        } else {
+            for s in 0..b {
+                let x_final_s = &x_final[s * m..(s + 1) * m];
+                let normed_f_s = &mut normed_f[s * m..(s + 1) * m];
+                let w_final = self.params.view_at(self.final_norm);
+                for t in 0..t_len {
+                    rmsnorm_forward_f32(
+                        &x_final_s[t * d..(t + 1) * d],
+                        w_final,
+                        EPS,
+                        &mut normed_f_s[t * d..(t + 1) * d],
+                    );
+                }
+                let w_lm = self.params.view_at(self.lm_head);
+                let logits_s = &mut logits[s * t_len * c.vocab..(s + 1) * t_len * c.vocab];
+                for t in 0..t_len {
+                    linear_forward(
+                        c.vocab,
+                        d,
+                        &normed_f_s[t * d..(t + 1) * d],
+                        w_lm,
+                        &mut logits_s[t * c.vocab..(t + 1) * c.vocab],
+                    );
+                }
             }
         }
         BatchForwardCache {
@@ -1744,13 +1770,62 @@ impl TinyMLM {
             .collect();
         let mut d_resid = vec![0.0f32; bm];
 
-        // ---- head: lm_head → final RMSNorm (positions 0..positions),
-        // per seq (the OFF-arm loop verbatim on the seq's slices) ----
-        {
+        // ---- head: lm_head → final RMSNorm (positions 0..positions).
+        // The M1c form: the softmax-CE site hoisted (CPU in BOTH arms —
+        // the libm exp seam, per-position rows into the batch d_logits
+        // flat; the position-(t_len−1) rows stay ZERO by the OFF arm's
+        // own bound), then the lm_head d_x/d_w + the final-norm
+        // backward as ONE batched GPU phase (3 launches reading the
+        // forward's device-resident state); the per-seq loop verbatim
+        // as the fallback. The head's gradient pieces fold AFTER the
+        // slab fold (below) — the harness's own trees, the
+        // off_lm/off_final ranges disjoint from every layer site ----
+        let off_lm = self.params.entry(self.lm_head).offset;
+        let off_final = self.params.entry(self.final_norm).offset;
+        // the head's GPU-arm pieces (None in the fallback arm)
+        let mut head_final_dw_rows: Option<Vec<f32>> = None;
+        let mut head_lm_dw: Option<Vec<f32>> = None;
+        if crate::tinymlm_gpu::head_side_ready(t_len, d, b, v) {
+            // the CPU CE site (both arms' own class — the exp seam):
+            // d_logits rows per seq positions-ascending
+            let mut d_logits = vec![0.0f32; b * t_len * v];
+            {
+                // the d_loss/P scaling is applied ONCE, here, not per
+                // position
+                let d_ce = d_loss / positions as f32;
+                for s in 0..b {
+                    let tokens = &seqs_tokens[s];
+                    let logits = &cache.logits[s * t_len * v..(s + 1) * t_len * v];
+                    let d_logits_s = &mut d_logits[s * t_len * v..(s + 1) * t_len * v];
+                    for t in 0..positions {
+                        softmax_ce_backward(
+                            &logits[t * v..(t + 1) * v],
+                            tokens[t + 1],
+                            d_ce,
+                            &mut d_logits_s[t * v..(t + 1) * v],
+                        );
+                    }
+                }
+            }
+            let mut final_dw_rows = vec![0.0f32; bm];
+            let mut lm_dw = vec![0.0f32; v * d];
+            let ok = crate::tinymlm_gpu::backward_head_batched(
+                t_len,
+                d,
+                b,
+                v,
+                EPS,
+                &d_logits,
+                &mut d_resid,
+                &mut final_dw_rows,
+                &mut lm_dw,
+            );
+            assert!(ok, "the pre-decided head backward arm must not fall back");
+            head_final_dw_rows = Some(final_dw_rows);
+            head_lm_dw = Some(lm_dw);
+        } else {
             let w_lm = self.params.view_at(self.lm_head);
             let w_final = self.params.view_at(self.final_norm);
-            let off_lm = self.params.entry(self.lm_head).offset;
-            let off_final = self.params.entry(self.final_norm).offset;
             for s in 0..b {
                 let tokens = &seqs_tokens[s];
                 let d_resid = &mut d_resid[s * m..(s + 1) * m];
@@ -2084,9 +2159,7 @@ impl TinyMLM {
                     b,
                     EPS,
                     &d_x_attn,
-                    &lc.op,
                     lc.q_o.scale,
-                    &mut d_op,
                     &mut gain_o_dw,
                     &mut o_ste,
                 ) {
@@ -2185,9 +2258,6 @@ impl TinyMLM {
                     d,
                     b,
                     EPS,
-                    &d_a_f,
-                    &d_a_c,
-                    &d_a_g,
                     lc.q_f.scale,
                     lc.q_c.scale,
                     lc.q_g.scale,
@@ -2381,6 +2451,35 @@ impl TinyMLM {
             for (acc, g) in grads.iter_mut().zip(&slab[s]) {
                 *acc += *g;
             }
+        }
+        // the head's GPU-arm folds (the harness's own trees; the
+        // off_lm/off_final ranges are disjoint from every layer site,
+        // so the slab fold above left them ZERO): the final-norm gain
+        // grads per seq (t-ascending adds from zero, the per-seq sums
+        // folded s-ascending — the OFF arm's own two-level tree, the t
+        // bound at positions EXACTLY, matching its head loop), and the
+        // lm_head d_w as the disjoint-range copy (the SEGMENTED kernel
+        // already computed the harness's exact (s,t) chain from zero —
+        // bit-equivalent to the slab's per-position adds + the fold)
+        if let Some(rows) = head_final_dw_rows {
+            let mut scratch = vec![0.0f32; d];
+            for s in 0..b {
+                for e in scratch.iter_mut() {
+                    *e = 0.0;
+                }
+                for t in 0..positions {
+                    let ti = s * t_len + t;
+                    for e in 0..d {
+                        scratch[e] += rows[ti * d + e];
+                    }
+                }
+                for e in 0..d {
+                    grads[off_final + e] += scratch[e];
+                }
+            }
+        }
+        if let Some(lm_dw) = head_lm_dw {
+            grads[off_lm..off_lm + v * d].copy_from_slice(&lm_dw);
         }
         grads
     }

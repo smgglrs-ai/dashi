@@ -1,0 +1,6 @@
+parent config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=200 eval_every=1000 ckpt_every=100 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tinymlm resume_every=100
+run: tinymlm batched GPU arm ACTIVE (dashi #4 M1b+M1c: one launch per site per layer per step — the mixer bridge + the input side + the FFN sites + the head, bit-identical to CPU)
+run: tinymlm batched arm anti-vacuity OK — 4400 input-side + 3400 ffn + 400 mixer + 500 head launches; input window 2.455 ms/step, ffn window 5.238 ms/step, mixer window 0.188 ms/step, head window 0.341 ms/step
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=200 eval_every=1000 ckpt_every=100 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tinymlm resume_every=100
+wall: 0h00m31s (3.2 steps/s)
+final @ step 200: train_loss=4.576938 train_acc=0.0120 val_loss=4.596737 val_acc=0.0087

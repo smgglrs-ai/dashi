@@ -1,0 +1,133 @@
+dashi #4 M1c — the remaining tinymlm levers: receipts
+=====================================================
+Host: gx10-a772.local (aarch64, GB10, sm_121), driver 620.70.10, kernel 6.12.0-264.24.1
+RUNNING (the M1a/M1b/M2 platform, unchanged). Toolchain: rustc 1.101.0 (4fe83d837
+2026-12-22) under the rust-toolchain.toml pin, CUDA 13.5, cuda-oxide fork 9ecaa52e5,
+tempura sibling 6cd437dab (the manifest-resolution requirement), branch
+dashi4-m1c-levers off main @ 31c0bba (the M2 merge). Binaries --release --features
+cutile; benches X925-pinned (taskset -c 5-9,15-19). Recipe: the M1a/M1b manifest
+(p=97 B=64 d_model=128 n_layers=2 d_ff=512 lr=0.001 wd=0.01 model=tinymlm).
+
+BASELINE (main @ 31c0bba, before any edit — the battery verified green FIRST):
+- MG battery 52 PASS / 0 FAIL (G20 0x26606e4682d92640 EXACT); ternary 203/0;
+  siluglu 39/0 — every fingerprint reproduced at the tip BEFORE any edit.
+- 8-step det-gate: PASS, cpu=gpu=0xb8d5145adc928b84 EXACT; windows mixer 0.254 /
+  input 2.506 / ffn 5.269 ms/step.
+- 64-step det-gate x3: PASS every time, cpu=gpu=0x1715b46384822e24 EXACT;
+  cpu=798.5-799.6 vs gpu=541.1-541.5 ms/step (1.48x); windows mixer 0.245-0.252 /
+  input 2.464-2.488 / ffn 5.213-5.276.
+- The step-bench instrument (NEW, tinymlm_step_bench): the pure train step (NO
+  eval amortization) cpu=295.1 ms/step (the per-seq form) vs gpu=23.7+ ms/step —
+  THE DECOMPOSITION FINDING: the det-gate's ms/step folds 2 eval records (~16.5 s
+  each, 5000 per-seq probes) into 64 steps ~= 517 ms/step of amortized eval; the
+  train step is ~24 ms. The standalone head block: 6.28 ms/step CPU (fwd+bwd) —
+  the biggest single CPU pool in the train step, as the M1b next-decision named.
+
+LEVER 2 — the CE head's identity-neutral sites offloaded (commits 988bedb+002e3b0):
+- The final RMSNorm + the lm_head GEMV as ONE batched phase pair per step (5
+  launches: rms fwd + GEMV fwd; dx + dw-segmented + rms bwd) on the LANDED
+  production-gated kernels — the tiny-ternary offload's own K=128/W=32/SEQ=4
+  instantiation (G11 rmsnorm; L1/L2/L4 lm_head) — NO new kernel surface.
+- THE IDENTITY SEAM: the softmax-CE site stays CPU in BOTH arms (its exp/ln is
+  the LIBM seam — the silu-glu seam's own class; swapping it would DECLARE a new
+  identity + a new anchor: the recorded next decision, NOT this round). So the
+  forward D2Hs the logits for the host loss fold; the backward stages the host
+  d_logits flat up (rows 0..positions per seq; the position-3 rows ZERO — the
+  OFF arm's own bound).
+- The head's gradient pieces fold in the harness's own trees: the final-norm
+  gains per-seq t-ascending at the positions bound (the OFF arm's own two-level
+  tree), the lm_head d_w as the disjoint-range copy (the SEGMENTED kernel's own
+  (s,t) chain from zero — the L4 pin: the t bound at positions EXACTLY).
+- The rmsnorm-backward's d_x output never aliases the dn it reads (the M1b slots
+  rule); the position-3 d_resid rows are computed-but-unread (never copied).
+- Anti-vacuity: head_launches == steps x 5 asserted in the det-gate AND the run
+  path; the head window accumulator joined the decomposition print.
+- Gates at the tip: 8-step PASS 0xb8d5145adc928b84 EXACT; 64-step x3 PASS
+  0x1715b46384822e24 EXACT, gpu=533.7-533.9 ms/step; head window 0.329-0.331.
+- MEASURED: the pure train step 23.69 ms/step (from ~29.6 derived at baseline);
+  the head reclaim = 6.28 CPU - 0.33 window ~= 5.9 ms/step; end-to-end 541 -> 534.
+
+LEVER 1 — the mixer window's staging/packing (commits 0eef600 + the two fixups):
+- The a_f/a_c/a_g staging: ONE packed crossing (the input phase's bias adds
+  compose straight into the packed bpin_a3 pin; bslots[l].a3 packed [3*bn]; the
+  launch reads slot views) — the 3 per-tensor pin copies + 3 H2D DIE.
+- The op NEVER crosses: bslots[l].op is PER-LAYER PERSISTENT (a shared scratch
+  would clobber it per forward layer — the output side's fwd AND bwd phases read
+  their own layer's device twin; the host op flat stays ZERO in the GPU arm, the
+  M1a h-slot contract extended).
+- The d_op NEVER crosses: the mixer bwd reads the output-bwd phase's packed
+  o_out output as a device view (FIFO-ordered after that phase's join).
+- The d_a_* land in the packed bd_a3 buffer's RANK-2 slot views (the kernel's
+  scatter-target form: the (flat_idx, 0) addressing makes a stride-1 leading
+  dimension identical to a dedicated [bn,1] tensor; the wrapper checks only the
+  rank); ONE packed D2H serves the caller's bias-grad folds; the input-bwd phase
+  reads the DEVICE regions (the packed re-staging + its pin DIE).
+- The unified liveness (mixer_batched_ready == input_side_ready's own condition):
+  the device-resident handoffs require the phases to pair (the old mixer
+  condition lacked d%W_IN — unsound as a contract, impossible at the gate
+  shapes).
+- THE RED FIRST RUN (recorded honestly — the probe localized it in one run):
+  the first 8-step gate FAILED with only l0/l1.mixer.b_f/b_c/b_g diverged
+  (768/553600) — the packing had zeroed the host d_a_* flats the caller's
+  bias-grad folds read. Root cause: the folds' D2H is STRUCTURAL (the host fold
+  trees), not removable. Fix: ONE packed D2H (bd_a3) + the host copies restored;
+  the input-bwd re-staging stays dead. The probe: 0/553600 both tiers after.
+- Gates at the tip: 8-step PASS 0xb8d5145adc928b84 EXACT; 64-step x3 PASS
+  0x1715b46384822e24 EXACT, gpu=532.9-534.2 ms/step; mixer window 0.195-0.210
+  (from 0.245-0.254 at baseline). MEASURED: the pure train step 23.32 ms/step.
+
+LEVER 3 — the residual host windows, measured + the droppable join:
+- The nsys decomposition at the tip (4-step, checksum 0x3028a496b2fb80ec EXACT
+  through the profiler): the train step's kernel exec ~= 6.35 ms/step (the K=512
+  down accumulate 235 us avg dominates) vs the windows' 8.1 — the residual
+  host-API ~= 0.4-0.6 ms/step (82 launches x ~5 us + ~24 syncs x ~5.5 us + the
+  structural crossings); the eval path's ~20k per-seq calls dominate the API
+  counts BY DESIGN (per-seq, the recorded next decision).
+- The ONE wiring-droppable join: the mixer forward's phase sync (nothing
+  host-reads its outputs; the packed pin is untouched until three downstream
+  joins later — the M1b pin-reuse discipline holds). LANDED: 8-step PASS
+  0xb8d5145adc928b84 EXACT; mixer window 0.175-0.190; the pure train step
+  23.27 ms/step.
+- The REST is structural: the host-arithmetic sites (the bias adds, the residual
+  adds, the CE seam, the folds' D2H) + the join/async structure — the whole-step
+  L-B sweep class (the tiny-ternary pattern), the recorded next lever.
+
+THE CLOSE (all at the final tip):
+- The probe batteries: MG 52/0 (G20 0x26606e4682d92640 EXACT), ternary 203/0
+  (G15 0xfe52abfe70006a34), siluglu 39/0 (G16 0xb939a5d2dc06f19b) — every
+  fingerprint unchanged, no new kernel surfaces (no G21).
+- The 4-step nsys gate: PASS, cpu=gpu=0x3028a496b2fb80ec EXACT.
+- THE ANCHOR (the round's close gate): fresh 0->200 (grok-tinymlm-m1c-full,
+  wall 50s) vs resumed 100->200 (grok-tinymlm-m1c-resume, wall 31s), both
+  --gpu-offload: chronology.dshl BYTE-IDENTICAL, step-200.dshk MATCH,
+  resume-200.dshk MATCH — AND ALL THREE SHAS EQUAL the M1a/M1b recorded anchor
+  (f8e6208b…/c5d4c42f…/94bd185c…): BIT-INVARIANCE through the whole round — the
+  M1c levers are identity-preserving, NO new anchor (results/m1c-levers/
+  tinymlm-m1c-anchor-shas.txt).
+- Anti-vacuity through the anchor: 8800 input + 6800 ffn + 800 mixer + 1000 head
+  = steps x layers x 41 + steps x 5 exact; the resumed arm the half-counts.
+
+THE MEASURED STEP DECOMPOSITION (the round's record; tinymlm_step_bench, the
+pure train step, no eval amortization; 64-step-gate end-to-end in parens):
+| form                              | pure train ms/step | windows ms/step                   |
+|-----------------------------------|--------------------|-----------------------------------|
+| CPU companion (the per-seq form)  | 295.1-295.8        | -                                 |
+| ON arm @ 31c0bba (derived)        | ~29.6 (541.1-542.0)| mixer 0.25 input 2.48 ffn 5.24     |
+| + lever 2 (the head offload)      | 23.69 (533.7-533.9)| + head 0.33                       |
+| + lever 1 (the packing)           | 23.32 (532.9-534.2)| mixer 0.20 input 2.43 ffn 5.16     |
+| + lever 3 (the join drop)         | 23.27 (533-534)    | mixer 0.18 input 2.40 ffn 5.18 head 0.33 |
+- The head's CPU block measured standalone: 6.24-6.28 ms/step — the round's
+  biggest single reclaim (~5.9 ms/step net). The packing: ~0.4 ms/step more.
+- THE HONEST VERDICT on the mixer window: 0.33 -> 0.18-0.21 (NOT the ~0.08 the
+  M1b record projected — the projection undercounted the bias-grad folds'
+  structural D2H, which BENCH-b's pure launch+sync form never carried; the
+  remaining wall is 2 packed crossings + 2 joins + the folds' host copies).
+- End-to-end context: the det-gate's 541 -> 533 ms/step is eval-amortized; the
+  pure train step moved ~29.6 -> 23.27 (1.27x train-step); the run-path wall
+  (200 steps + 2 evals) 49-50s, unchanged from M1b (the eval dominates it).
+
+VERDICT: the three M1c levers landed, gated, measured — BIT-IDENTICAL through
+every gate (the tripwire pair + the 4-step nsys checksum + the 200-step anchor
+all EXACT), anti-vacuity-proven, identity-preserving (the anchor shas UNCHANGED
+— the softmax-CE site stays CPU, the silu site stays CPU, no new kernel
+surfaces). BLOCKERS: none.

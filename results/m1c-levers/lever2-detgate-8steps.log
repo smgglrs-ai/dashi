@@ -1,0 +1,7 @@
+det-gate-gpu-mlm: 8 steps, 64 seqs/step (256 tokens); cpu=4306.9 ms/step, gpu-batched=4096.4 ms/step (1.05x)
+det-gate-gpu-mlm: batched mixer window 0.248 ms/step (32 batched launches = steps x layers x 2, CPU companion window 1.301 ms/step at this shape)
+det-gate-gpu-mlm: input-side window 2.497 ms/step (352 input-side launches = steps x layers x 22)
+det-gate-gpu-mlm: ffn window 5.199 ms/step (272 ffn launches = steps x layers x 17; the silu-glu seam CPU, not counted)
+det-gate-gpu-mlm: head window 0.327 ms/step (40 head launches = steps x 5; the softmax-CE site CPU in both arms, not counted)
+det-gate-gpu-mlm: param checksums cpu=0xb8d5145adc928b84 gpu=0xb8d5145adc928b84 (identical: true)
+det-gate-gpu-mlm: PASS — 8 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off

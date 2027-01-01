@@ -1,5 +1,72 @@
 # dashi status — current
 
+Last updated: 2027-01-02 early morning (dashi #4 **M1c — THE REMAINING
+TINYMLM LEVERS LANDED: the CE head's identity-neutral sites + the
+mixer packing + the residual-join drop, ALL GATES GREEN, THE ANCHOR
+SHAS UNCHANGED (f8e6208b…/c5d4c42f…/94bd185c… — bit-invariance through
+the whole round; the round is IDENTITY-PRESERVING, no new anchor)**.
+Receipts: `results/m1c-levers/`; branch `dashi4-m1c-levers`, pushed NOT
+merged (the owner's flip). THE LEVERS: (1) the CE head — the final
+RMSNorm + the lm_head GEMV as ONE batched phase pair per step (5
+launches) on the tiny-ternary offload's own landed K=128/W=32/SEQ=4
+instantiation (no new kernel surface); **the softmax-CE site stays CPU
+in BOTH arms** (its exp/ln is the LIBM seam — the silu-glu seam's own
+class; swapping it is a declared identity increment, the recorded
+next decision); the head's gradient pieces fold in the harness's own
+trees (the final-norm gains per-seq t-ascending at the positions
+bound; the lm_head d_w as the disjoint-range copy — the SEGMENTED
+kernel's own (s,t) chain, the L4 t-bound). (2) The mixer packing: the
+a_f/a_c/a_g staging collapsed to ONE packed crossing (the input
+phase's bias adds compose into the pin), the op PER-LAYER persistent
+device-side (a shared scratch clobbered it per forward layer), the
+d_op/d_a_* handoffs device-resident between the phases (the d_a_* in
+packed rank-2 slot views — the scatter-target form; the (flat_idx,0)
+addressing makes a stride-1 leading dimension identical to a
+dedicated tensor); the unified phase liveness (the old mixer
+condition lacked d%W_IN — unsound as a contract). (3) The residual
+host windows measured (nsys at the tip: the train step's kernel exec
+~6.35 ms/step vs the windows' 8.1; the residual host-API ~0.4-0.6
+ms/step) and the one wiring-droppable join dropped (the mixer fwd's
+phase sync — nothing host-reads its outputs; the rest is structural:
+the host-arithmetic sites + the join/async structure, the whole-step
+L-B sweep class). **THE DECOMPOSITION FINDING (the round's instrument:
+`tinymlm_step_bench`, the pure train step with NO eval amortization):
+the det-gate's ms/step folds ~517 ms/step of amortized per-seq eval
+(2 records × ~16.5 s / 64 steps) — the pure train step is CPU 295.1
+vs GPU ~29.6 at the M2 tip → 23.27 ms/step at the M1c tip (1.27×
+train-step; the head's own CPU block measured 6.28 ms/step — the
+biggest single reclaim, ~5.9 net; the packing ~0.4 more). The mixer
+window 0.33 → 0.18-0.21 — NOT the ~0.08 the M1b record projected: the
+projection undercounted the bias-grad folds' structural D2H (BENCH-b's
+pure launch+sync form never carried it; the residual is 2 packed
+crossings + 2 joins + the folds' host copies).** TWO RED GATES CAUGHT
+BY THE TRIPWIRES, both recorded honestly: the first packing run
+zeroed the host d_a_* flats the bias-grad folds read (the
+m1b_class2_probe localized it in one run: only mixer.b_f/b_c/b_g
+diverged, 768/553600 — the folds' D2H is structural, restored as ONE
+packed crossing), and the MLGRU bwd rejected rank-1 d_a_* views (the
+kernel's scatter-target form is rank 2 — the packed rank-2 slot views
+gated bit-exact through every gate after). The gates: the tripwire
+pair M1a-exact at every tip (8-step 0xb8d5145adc928b84, 64-step ×3
+0x1715b46384822e24), the 4-step nsys checksum 0x3028a496b2fb80ec
+EXACT through the profiler, the probe batteries unchanged (MG 52/0
+G20 exact, ternary 203/0, siluglu 39/0 — no G21), the feature-off
+laptop battery green, the anchor replayed fresh + resumed with the
+anti-vacuity counts exact (8800/6800/800/1000). NEXT-DECISION (the
+owner's): (1) the eval path is now THE bottleneck — ~96% of the
+gate's ms/step is amortized per-seq eval (5000 probes × ~3.3 ms); the
+batched-step pattern applies to it (the M1b class-2's own #4), the
+biggest single lever left; (2) the whole-step async/L-B sweep for
+tinymlm (the join structure — the tiny-ternary pattern, ~24
+joins/step); (3) the two declared-identity seams (softmax-CE +
+silu-glu) as one swap round: both arms to the bitexact companions, a
+NEW anchor with M1a/M1b/M1c's as predecessors — makes the FFN
+whole-step GPU-resident and kills the CE seam's crossings; (4) the
+silu-glu seam's crossings (~1 MB/layer/step) pack further only with
+that swap. BLOCKERS: none.
+
+# dashi status — current
+
 Last updated: 2027-01-01 late night (dashi #4 **M2 — THE EXPORT RUNG
 LANDED: THE GGUF TINYMLM ARM (`matmulfree`), THE ANCHOR REPLAYED AND
 EXPORTED, ALL GATES GREEN**. The design recorded before the code:

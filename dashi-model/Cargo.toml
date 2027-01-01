@@ -37,3 +37,7 @@ required-features = ["cutile"]
 [[example]]
 name = "m1b_class2_probe"
 required-features = ["cutile"]
+
+[[example]]
+name = "tinymlm_step_bench"
+required-features = ["cutile"]

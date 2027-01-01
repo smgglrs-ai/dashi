@@ -637,11 +637,19 @@ fn mlm_batched_arm(cfg: &GrokConfig) -> bool {
     if cfg.gpu_offload != OffloadMode::MlmBatched || cfg.model != ModelKind::TinyMLM {
         return false;
     }
-    match dashi_model::tinymlm_gpu::init(SEQ_LEN, cfg.d_model, cfg.d_ff, cfg.n_layers, cfg.batch) {
+    match dashi_model::tinymlm_gpu::init(
+        SEQ_LEN,
+        cfg.d_model,
+        cfg.d_ff,
+        cfg.n_layers,
+        cfg.batch,
+        (cfg.p + 1) as usize,
+    ) {
         Ok(()) => {
             println!(
-                "run: tinymlm batched GPU arm ACTIVE (dashi #4 M1b: one launch per site per \
-                 layer per step — the mixer bridge + the input side, bit-identical to CPU)"
+                "run: tinymlm batched GPU arm ACTIVE (dashi #4 M1b+M1c: one launch per site \
+                 per layer per step — the mixer bridge + the input side + the FFN sites + the \
+                 head, bit-identical to CPU)"
             );
             true
         }
@@ -937,22 +945,29 @@ fn run_loop(
         let exp_input = steps_run * cfg.n_layers * 22;
         let exp_ffn = steps_run * cfg.n_layers * 17;
         let exp_mixer = steps_run * cfg.n_layers * 2;
+        let exp_head = steps_run * 5;
         let got_input = dashi_model::tinymlm_gpu::input_launches();
         let got_ffn = dashi_model::tinymlm_gpu::ffn_launches();
         let got_mixer = dashi_model::tinymlm_gpu::batched_launches();
+        let got_head = dashi_model::tinymlm_gpu::head_launches();
         assert!(
-            got_input == exp_input && got_ffn == exp_ffn && got_mixer == exp_mixer,
+            got_input == exp_input
+                && got_ffn == exp_ffn
+                && got_mixer == exp_mixer
+                && got_head == exp_head,
             "anti-vacuity: input-side {got_input} != {exp_input} or ffn {got_ffn} != \
-             {exp_ffn} or mixer {got_mixer} != {exp_mixer} (steps x layers x sites) — \
-             the ON arm fell back"
+             {exp_ffn} or mixer {got_mixer} != {exp_mixer} or head {got_head} != {exp_head} \
+             (steps x layers x sites) — the ON arm fell back"
         );
         println!(
             "run: tinymlm batched arm anti-vacuity OK — {got_input} input-side + {got_ffn} \
-             ffn + {got_mixer} mixer launches (steps x layers x 41); input window {:.3} \
-             ms/step, ffn window {:.3} ms/step, mixer window {:.3} ms/step",
+             ffn + {got_mixer} mixer + {got_head} head launches; input window {:.3} \
+             ms/step, ffn window {:.3} ms/step, mixer window {:.3} ms/step, head window \
+             {:.3} ms/step",
             dashi_model::tinymlm_gpu::input_window_secs() * 1e3 / steps_run.max(1) as f64,
             dashi_model::tinymlm_gpu::ffn_window_secs() * 1e3 / steps_run.max(1) as f64,
             dashi_model::tinymlm_gpu::batched_window_secs() * 1e3 / steps_run.max(1) as f64,
+            dashi_model::tinymlm_gpu::head_window_secs() * 1e3 / steps_run.max(1) as f64,
         );
     }
     let verdict = analyze(&records);
@@ -1435,8 +1450,15 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         cfg.eps,
         cfg.weight_decay,
     );
-    dashi_model::tinymlm_gpu::init(SEQ_LEN, cfg.d_model, cfg.d_ff, cfg.n_layers, cfg.batch)
-        .expect("mlgru mixer gpu init");
+    dashi_model::tinymlm_gpu::init(
+        SEQ_LEN,
+        cfg.d_model,
+        cfg.d_ff,
+        cfg.n_layers,
+        cfg.batch,
+        (cfg.p + 1) as usize,
+    )
+    .expect("mlgru mixer gpu init");
     assert!(
         dashi_model::tinymlm_gpu::is_ready(),
         "anti-vacuity: the mixer GPU state must be live before arm C"
@@ -1480,9 +1502,22 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         "anti-vacuity: FFN launches {ffn_launches} != expected \
          {expected_ffn} (steps x layers x 17) — the ON arm fell back"
     );
+    // anti-vacuity, part 4 (the M1c head): the head phases must have
+    // ACTUALLY run — exactly 5 launches per step (2 fwd: the final-norm
+    // rmsnorm + the lm_head GEMV; 3 bwd: the lm_head d_x + d_w + the
+    // final-norm rmsnorm backward). The softmax-CE site stays CPU in
+    // BOTH arms (the libm seam) and never counts.
+    let expected_head = cfg.steps * 5;
+    let head_launches = dashi_model::tinymlm_gpu::head_launches();
+    assert!(
+        head_launches > 0 && head_launches == expected_head,
+        "anti-vacuity: head launches {head_launches} != expected \
+         {expected_head} (steps x 5) — the ON arm fell back"
+    );
     let mixer_window_secs = dashi_model::tinymlm_gpu::batched_window_secs();
     let input_window_secs = dashi_model::tinymlm_gpu::input_window_secs();
     let ffn_window_secs = dashi_model::tinymlm_gpu::ffn_window_secs();
+    let head_window_secs = dashi_model::tinymlm_gpu::head_window_secs();
 
     let mut ok = true;
     // B == A: the driver is the production path (losses + records)
@@ -1602,6 +1637,11 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         "det-gate-gpu-mlm: ffn window {:.3} ms/step ({} ffn launches = steps x layers x 17; the silu-glu seam CPU, not counted)",
         ffn_window_secs * 1e3 / cfg.steps.max(1) as f64,
         ffn_launches,
+    );
+    println!(
+        "det-gate-gpu-mlm: head window {:.3} ms/step ({} head launches = steps x 5; the softmax-CE site CPU in both arms, not counted)",
+        head_window_secs * 1e3 / cfg.steps.max(1) as f64,
+        head_launches,
     );
     println!(
         "det-gate-gpu-mlm: param checksums cpu=0x{:016x} gpu=0x{:016x} (identical: {})",

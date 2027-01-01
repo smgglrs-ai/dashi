@@ -80,13 +80,20 @@ struct LayerSlots {
 }
 
 /// The M1b batched twins: the whole batch's mixer state per layer,
-/// seq-major at `[seqs·n]` (the kernel's own flat layout).
+/// seq-major at `[seqs·n]` (the kernel's own flat layout). The M1c
+/// packing: `a_f/a_c/a_g` live in ONE packed `[3·seqs·n]` flat (ONE
+/// packed crossing per phase — the input phase's bias adds compose
+/// straight into the pin), and `op` is PER-LAYER persistent (a shared
+/// scratch would clobber it per forward layer; the output side's
+/// forward AND backward phases read their own layer's op
+/// device-resident — the host cache flat is the fallback path's own
+/// input, never read in the GPU arm).
 struct BatchSlots {
-    a_f: Arc<Tensor<f32>>,
-    a_c: Arc<Tensor<f32>>,
-    a_g: Arc<Tensor<f32>>,
+    a3: Arc<Tensor<f32>>,
     /// Rank-2 `[seqs·n, 1]` — the batched scatter-target form.
     h: Arc<Tensor<f32>>,
+    /// The mixer's output, persisting fwd→bwd within the step.
+    op: Arc<Tensor<f32>>,
 }
 
 /// The M1b class-2 input side's per-layer state: the forward's
@@ -154,21 +161,16 @@ pub struct MlgruGpu {
     pin_d_a_f: PinnedHostBuffer<f32>,
     pin_d_a_c: PinnedHostBuffer<f32>,
     pin_d_a_g: PinnedHostBuffer<f32>,
-    // the M1b batched state (per-layer slots + shared scratch + pins)
+    // the M1b batched state (per-layer slots + pins). The M1c packing
+    // killed the shared bop/bd_op/bd_a_* scratch and their pins: `op`
+    // is per-layer persistent in the slots, `d_op` hands off
+    // device-resident from the output-bwd phase's packed output, and
+    // `d_a_*` land in the packed rank-2 `bd_a3` regions directly.
     bslots: Vec<BatchSlots>,
-    bop: Arc<Tensor<f32>>,
-    bd_op: Arc<Tensor<f32>>,
-    bd_a_f: Arc<Tensor<f32>>,
-    bd_a_c: Arc<Tensor<f32>>,
-    bd_a_g: Arc<Tensor<f32>>,
-    bpin_a_f: PinnedHostBuffer<f32>,
-    bpin_a_c: PinnedHostBuffer<f32>,
-    bpin_a_g: PinnedHostBuffer<f32>,
+    bd_a3: Arc<Tensor<f32>>,
+    bpin_a3: PinnedHostBuffer<f32>,
+    bpin_da3: PinnedHostBuffer<f32>,
     bpin_d_op: PinnedHostBuffer<f32>,
-    bpin_op: PinnedHostBuffer<f32>,
-    bpin_d_a_f: PinnedHostBuffer<f32>,
-    bpin_d_a_c: PinnedHostBuffer<f32>,
-    bpin_d_a_g: PinnedHostBuffer<f32>,
     // the M1b class-2 input side: the kernel handles (SAME stream),
     // the per-layer persistent slots, the shared phase scratch, the
     // pinned staging (one packed crossing per phase)
@@ -181,7 +183,6 @@ pub struct MlgruGpu {
     dy2: Arc<Tensor<f32>>,
     d_no: Arc<Tensor<f32>>,
     o_out: Arc<Tensor<f32>>,
-    da3: Arc<Tensor<f32>>,
     nfg: Arc<Tensor<f32>>,
     fcg_out: Arc<Tensor<f32>>,
     d_n1: Arc<Tensor<f32>>,
@@ -193,7 +194,6 @@ pub struct MlgruGpu {
     ipin_oacc: PinnedHostBuffer<f32>,
     ipin_dy2: PinnedHostBuffer<f32>,
     ipin_oout: PinnedHostBuffer<f32>,
-    ipin_da3: PinnedHostBuffer<f32>,
     ipin_fcg: PinnedHostBuffer<f32>,
     ipin_dn1: PinnedHostBuffer<f32>,
     ipin_attn: PinnedHostBuffer<f32>,
@@ -219,6 +219,26 @@ pub struct MlgruGpu {
     fpin_gateup: PinnedHostBuffer<f32>,
     fpin_dn2: PinnedHostBuffer<f32>,
     fpin_sub: PinnedHostBuffer<f32>,
+    // the M1c head (the CE head's identity-neutral sites — the final
+    // RMSNorm + the lm_head GEMV, ONE phase pair per step; the softmax-CE
+    // site itself stays CPU in BOTH arms: its exp/ln is the LIBM seam,
+    // the same class as the silu-glu seam — swapping it is a declared
+    // identity increment, the recorded next decision, not this round):
+    // the forward's device-resident state (x_final/normed_f persist to
+    // the backward's own sites; logits device-resident between the
+    // GEMV launch and the D2H the host CE site reads) + the backward's
+    // packed output (d_resid rows ‖ the final-norm per-row gain grads ‖
+    // the lm_head d_w, ONE packed D2H)
+    vocab: usize,
+    head_x_final: Arc<Tensor<f32>>,
+    head_normed_f: Arc<Tensor<f32>>,
+    head_w_lm: Arc<Tensor<f32>>,
+    head_logits: Arc<Tensor<f32>>,
+    head_bwd_out: Arc<Tensor<f32>>,
+    hpin_x: PinnedHostBuffer<f32>,
+    hpin_wlm: PinnedHostBuffer<f32>,
+    hpin_dlogits: PinnedHostBuffer<f32>,
+    hpin_out: PinnedHostBuffer<f32>,
 }
 
 static GPU: OnceLock<Mutex<MlgruGpu>> = OnceLock::new();
@@ -267,6 +287,19 @@ static FFN_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
 /// CPU silu-glu seam between the phases is NOT in this window).
 static FFN_WINDOW_NANOS: AtomicU64 = AtomicU64::new(0);
 
+/// The M1c head's batched-launch counter (the anti-vacuity tripwire):
+/// 5 per step — 2 in the forward (the final-norm rmsnorm + the lm_head
+/// GEMV), 3 in the backward (the lm_head d_x, the lm_head d_w, the
+/// final-norm rmsnorm backward). The softmax-CE site stays CPU in BOTH
+/// arms (the libm seam) and never counts. Reset at init (after the
+/// warmup pays the JIT).
+static HEAD_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+
+/// The accumulated head-phase wall time in nanoseconds (the M1c window:
+/// staging + crossings + launches + the joins, per phase pair — the CPU
+/// softmax-CE site between them is NOT in this window).
+static HEAD_WINDOW_NANOS: AtomicU64 = AtomicU64::new(0);
+
 /// Initialize the mixer's GPU state (idempotent). Pays the cutile JIT
 /// for EVERY launched form — the per-seq (seqs=1, the eval path) and
 /// the batched (seqs, the training step) mixer forms, plus the
@@ -282,6 +315,7 @@ pub fn init(
     d_ff: usize,
     n_layers: usize,
     seqs: usize,
+    vocab: usize,
 ) -> Result<(), String> {
     if GPU.get().is_some() {
         return Ok(());
@@ -299,12 +333,13 @@ pub fn init(
         || d_ff == 0
         || n_layers == 0
         || seqs == 0
+        || vocab == 0
         || d % W_LANE != 0
         || d % W_IN != 0
         || d_ff % W_IN != 0
     {
         return Err(format!(
-            "bad mixer shape t_len={t_len} d={d} d_ff={d_ff} layers={n_layers} seqs={seqs}"
+            "bad mixer shape t_len={t_len} d={d} d_ff={d_ff} layers={n_layers} seqs={seqs} vocab={vocab}"
         ));
     }
     let mk_dev = |shape: &[usize]| -> Result<Arc<Tensor<f32>>, String> {
@@ -329,10 +364,9 @@ pub fn init(
     let mut bslots = Vec::with_capacity(n_layers);
     for _ in 0..n_layers {
         bslots.push(BatchSlots {
-            a_f: mk_dev(&[bn])?,
-            a_c: mk_dev(&[bn])?,
-            a_g: mk_dev(&[bn])?,
+            a3: mk_dev(&[3 * bn])?,
             h: mk_dev(&[bn, 1])?,
+            op: mk_dev(&[bn, 1])?,
         });
     }
     // the M1b class-2 input side: kernel handles from the SAME stream,
@@ -368,7 +402,7 @@ pub fn init(
     let dy2_buf = mk_dev(&[2 * bm])?;
     let d_no_buf = mk_dev(&[bm])?;
     let o_out_buf = mk_dev(&[2 * bm + dd])?;
-    let da3_buf = mk_dev(&[3 * bm])?;
+    let bd_a3_buf = mk_dev(&[3 * bn])?;
     let nfg_buf = mk_dev(&[3 * bm])?;
     let fcg_out_buf = mk_dev(&[6 * bm + 3 * dd])?;
     let d_n1_buf = mk_dev(&[bm])?;
@@ -398,6 +432,27 @@ pub fn init(
     let ffn_gateup_out_buf = mk_dev(&[4 * bm + 2 * df])?;
     let ffn_dn2_buf = mk_dev(&[bm])?;
     let ffn_sub_out_buf = mk_dev(&[2 * bm])?;
+    // the M1c head's buffers: the forward's device-resident state (the
+    // whole batch's token rows) + the backward's packed output. The
+    // final-norm gains share the lm_head weights' packed crossing (the
+    // M1b gains pattern: one pin, one H2D, slot views at launch time —
+    // gains at [0..d), w_lm at [d..d+v·d))
+    let tokens = rows;
+    let lm = vocab * d;
+    let head_x_final_buf = mk_dev(&[bm])?;
+    let head_normed_f_buf = mk_dev(&[bm])?;
+    let head_w_lm_buf = mk_dev(&[d + lm])?;
+    let head_logits_buf = mk_dev(&[tokens * vocab])?;
+    // the backward's packed layout: d_resid ‖ the final-norm per-row
+    // gain grads ‖ the lm_head d_w at the head (ONE D2H from offset 0
+    // covers exactly these), then the lm_head d_x output at the tail —
+    // the rmsnorm backward's own d_out operand, NEVER aliasing the
+    // d_x it writes (the M1b slots rule)
+    let head_bwd_out_buf = mk_dev(&[2 * bm + lm + bm])?;
+    let hpin_x = mk_pin(bm)?;
+    let hpin_wlm = mk_pin(d + lm)?;
+    let hpin_dlogits = mk_pin(tokens * vocab)?;
+    let hpin_out = mk_pin(2 * bm + lm)?;
     // hoisted: `stream` moves into the struct literal, so every
     // closure that borrows it runs FIRST
     let op_buf = mk_dev(&[n, 1])?;
@@ -405,11 +460,6 @@ pub fn init(
     let daf_buf = mk_dev(&[n, 1])?;
     let dac_buf = mk_dev(&[n, 1])?;
     let dag_buf = mk_dev(&[n, 1])?;
-    let bop_buf = mk_dev(&[bn, 1])?;
-    let bd_op_buf = mk_dev(&[bn])?;
-    let bdaf_buf = mk_dev(&[bn, 1])?;
-    let bdac_buf = mk_dev(&[bn, 1])?;
-    let bdag_buf = mk_dev(&[bn, 1])?;
     let pin_a_f = mk_pin(n)?;
     let pin_a_c = mk_pin(n)?;
     let pin_a_g = mk_pin(n)?;
@@ -418,14 +468,8 @@ pub fn init(
     let pin_d_a_f = mk_pin(n)?;
     let pin_d_a_c = mk_pin(n)?;
     let pin_d_a_g = mk_pin(n)?;
-    let bpin_a_f = mk_pin(bn)?;
-    let bpin_a_c = mk_pin(bn)?;
-    let bpin_a_g = mk_pin(bn)?;
+    let bpin_a3 = mk_pin(3 * bn)?;
     let bpin_d_op = mk_pin(bn)?;
-    let bpin_op = mk_pin(bn)?;
-    let bpin_d_a_f = mk_pin(bn)?;
-    let bpin_d_a_c = mk_pin(bn)?;
-    let bpin_d_a_g = mk_pin(bn)?;
     let ipin_x = mk_pin(bm)?;
     let ipin_gains = mk_pin(5 * d)?;
     let ipin_codes =
@@ -434,7 +478,6 @@ pub fn init(
     let ipin_oacc = mk_pin(bm)?;
     let ipin_dy2 = mk_pin(2 * bm)?;
     let ipin_oout = mk_pin(2 * bm + dd)?;
-    let ipin_da3 = mk_pin(3 * bm)?;
     let ipin_fcg = mk_pin(6 * bm + 3 * dd)?;
     let ipin_dn1 = mk_pin(bm)?;
     let ipin_attn = mk_pin(2 * bm)?;
@@ -472,19 +515,10 @@ pub fn init(
         pin_d_a_c,
         pin_d_a_g,
         bslots,
-        bop: bop_buf,
-        bd_op: bd_op_buf,
-        bd_a_f: bdaf_buf,
-        bd_a_c: bdac_buf,
-        bd_a_g: bdag_buf,
-        bpin_a_f,
-        bpin_a_c,
-        bpin_a_g,
+        bd_a3: bd_a3_buf,
+        bpin_a3,
+        bpin_da3: mk_pin(3 * bn)?,
         bpin_d_op,
-        bpin_op,
-        bpin_d_a_f,
-        bpin_d_a_c,
-        bpin_d_a_g,
         rung4,
         tern,
         islots,
@@ -493,7 +527,6 @@ pub fn init(
         dy2: dy2_buf,
         d_no: d_no_buf,
         o_out: o_out_buf,
-        da3: da3_buf,
         nfg: nfg_buf,
         fcg_out: fcg_out_buf,
         d_n1: d_n1_buf,
@@ -505,7 +538,6 @@ pub fn init(
         ipin_oacc,
         ipin_dy2,
         ipin_oout,
-        ipin_da3,
         ipin_fcg,
         ipin_dn1,
         ipin_attn,
@@ -529,6 +561,16 @@ pub fn init(
         fpin_gateup,
         fpin_dn2,
         fpin_sub,
+        vocab,
+        head_x_final: head_x_final_buf,
+        head_normed_f: head_normed_f_buf,
+        head_w_lm: head_w_lm_buf,
+        head_logits: head_logits_buf,
+        head_bwd_out: head_bwd_out_buf,
+        hpin_x,
+        hpin_wlm,
+        hpin_dlogits,
+        hpin_out,
     };
     // warmup: pay the JIT + validate every launch form at init (fail
     // closed). The zero-filled pins are the staged inputs (h_{-1}=0
@@ -611,55 +653,34 @@ pub fn init(
         gpu.stream
             .synchronize()
             .map_err(|e| format!("warmup sync: {e}"))?;
-        // the batched form's warmup (the training step's own launch)
-        gpu.bpin_a_f.as_mut_slice().fill(0.0);
-        gpu.bpin_a_c.as_mut_slice().fill(0.0);
-        gpu.bpin_a_g.as_mut_slice().fill(0.0);
+        // the batched form's warmup (the training step's own launch).
+        // The M1c packed form: ONE packed H2D into bslots[0].a3, the
+        // launch reading its slot views; the bwd reads the o_out
+        // d_op view (the output-bwd phase's own packed output — the
+        // device-resident handoff) and writes the packed bd_a3 regions (the
+        // input-bwd phase's own operands — pre-populated, never staged
+        // from host in the GPU arm).
+        gpu.bpin_a3.as_mut_slice().fill(0.0);
         gpu.bpin_d_op.as_mut_slice().fill(0.0);
-        unsafe {
-            cuda_core::memcpy_htod_async::<f32>(
-                gpu.bslots[0].a_f.device_pointer().cu_deviceptr(),
-                gpu.bpin_a_f.as_ptr(),
-                bn,
-                &gpu.stream,
-            )
-        }
-        .map_err(|e| format!("warmup batched h2d: {e}"))?;
-        unsafe {
-            cuda_core::memcpy_htod_async::<f32>(
-                gpu.bslots[0].a_c.device_pointer().cu_deviceptr(),
-                gpu.bpin_a_c.as_ptr(),
-                bn,
-                &gpu.stream,
-            )
-        }
-        .map_err(|e| format!("warmup batched h2d c: {e}"))?;
-        unsafe {
-            cuda_core::memcpy_htod_async::<f32>(
-                gpu.bslots[0].a_g.device_pointer().cu_deviceptr(),
-                gpu.bpin_a_g.as_ptr(),
-                bn,
-                &gpu.stream,
-            )
-        }
-        .map_err(|e| format!("warmup batched h2d g: {e}"))?;
-        unsafe {
-            cuda_core::memcpy_htod_async::<f32>(
-                gpu.bd_op.device_pointer().cu_deviceptr(),
-                gpu.bpin_d_op.as_ptr(),
-                bn,
-                &gpu.stream,
-            )
-        }
-        .map_err(|e| format!("warmup batched h2d do: {e}"))?;
+        h2d(&gpu.stream, &gpu.bslots[0].a3, &gpu.bpin_a3)
+            .map_err(|e| format!("warmup batched h2d a3: {e}"))?;
+        let d_op_view = Arc::new(slot_view_f32(&gpu.o_out, 0, bn));
+        h2d(&gpu.stream, &d_op_view, &gpu.bpin_d_op)
+            .map_err(|e| format!("warmup batched h2d d_op view: {e}"))?;
+        let af_v = Arc::new(slot_view_f32(&gpu.bslots[0].a3, 0, bn));
+        let ac_v = Arc::new(slot_view_f32(&gpu.bslots[0].a3, bn, bn));
+        let ag_v = Arc::new(slot_view_f32(&gpu.bslots[0].a3, 2 * bn, bn));
+        let daf_v = Arc::new(slot_view_f32_r2(&gpu.bd_a3, 0, bn));
+        let dac_v = Arc::new(slot_view_f32_r2(&gpu.bd_a3, bn, bn));
+        let dag_v = Arc::new(slot_view_f32_r2(&gpu.bd_a3, 2 * bn, bn));
         unsafe {
             gpu.kern
                 .forward_async_on(
-                    &gpu.bslots[0].a_f,
-                    &gpu.bslots[0].a_c,
-                    &gpu.bslots[0].a_g,
+                    &af_v,
+                    &ac_v,
+                    &ag_v,
                     &gpu.bslots[0].h,
-                    &gpu.bop,
+                    &gpu.bslots[0].op,
                     gpu.t_len,
                     gpu.d,
                     gpu.seqs,
@@ -668,14 +689,14 @@ pub fn init(
                 .map_err(|e| format!("warmup batched fwd: {e:?}"))?;
             gpu.kern
                 .backward_async_on(
-                    &gpu.bslots[0].a_f,
-                    &gpu.bslots[0].a_c,
-                    &gpu.bslots[0].a_g,
+                    &af_v,
+                    &ac_v,
+                    &ag_v,
                     &gpu.bslots[0].h,
-                    &gpu.bd_op,
-                    &gpu.bd_a_f,
-                    &gpu.bd_a_c,
-                    &gpu.bd_a_g,
+                    &d_op_view,
+                    &daf_v,
+                    &dac_v,
+                    &dag_v,
                     gpu.t_len,
                     gpu.d,
                     gpu.seqs,
@@ -822,6 +843,96 @@ pub fn init(
                     .map_err(|e| format!("warmup ffn sync: {e}"))?;
             }
         }
+        // the M1c head's warmup: pay the JIT for the 5 launch forms
+        // (the tiny-ternary offload's own gated instantiations:
+        // K=d/W=32/SEQ=t_len — the production offload launches these
+        // exact forms, no new kernel surface)
+        {
+            let rows = gpu.seqs * gpu.t_len;
+            let bm = rows * gpu.d;
+            let tokens = rows;
+            let lm = gpu.vocab * gpu.d;
+            gpu.hpin_x.as_mut_slice().fill(0.0);
+            gpu.hpin_wlm.as_mut_slice().fill(0.0);
+            gpu.hpin_dlogits.as_mut_slice().fill(0.0);
+            h2d(&gpu.stream, &gpu.head_x_final, &gpu.hpin_x)
+                .map_err(|e| format!("warmup head h2d x: {e}"))?;
+            h2d(&gpu.stream, &gpu.head_w_lm, &gpu.hpin_wlm)
+                .map_err(|e| format!("warmup head h2d wlm: {e}"))?;
+            h2d(&gpu.stream, &gpu.head_logits, &gpu.hpin_dlogits)
+                .map_err(|e| format!("warmup head h2d dlogits: {e}"))?;
+            let wf = Arc::new(slot_view_f32(&gpu.head_w_lm, 0, gpu.d));
+            let wl = Arc::new(slot_view_f32(&gpu.head_w_lm, gpu.d, lm));
+            unsafe {
+                gpu.rung4.rmsnorm_forward_async_on(
+                    &gpu.head_normed_f,
+                    &gpu.head_x_final,
+                    &wf,
+                    rows,
+                    gpu.d,
+                    1e-6,
+                )
+            }
+            .map_err(|e| format!("warmup head rmsnorm fwd: {e:?}"))?;
+            unsafe {
+                gpu.rung4.lm_head_forward_wide_async_on(
+                    &gpu.head_logits,
+                    &gpu.head_normed_f,
+                    &wl,
+                    tokens,
+                    gpu.vocab,
+                    gpu.d,
+                    W_IN,
+                )
+            }
+            .map_err(|e| format!("warmup head lm fwd: {e:?}"))?;
+            let dn_view = slot_view_f32(&gpu.head_bwd_out, 2 * bm + lm, bm);
+            unsafe {
+                gpu.rung4.lm_head_dx_wide_async_on(
+                    &dn_view,
+                    &wl,
+                    &gpu.head_logits,
+                    tokens,
+                    gpu.vocab,
+                    gpu.d,
+                    W_IN,
+                )
+            }
+            .map_err(|e| format!("warmup head lm dx: {e:?}"))?;
+            let lm_dw_view = slot_view_f32(&gpu.head_bwd_out, 2 * bm, lm);
+            unsafe {
+                gpu.rung4.lm_head_dw_segmented_wide_async_on(
+                    &lm_dw_view,
+                    &gpu.head_logits,
+                    &gpu.head_normed_f,
+                    tokens,
+                    gpu.vocab,
+                    gpu.d,
+                    gpu.t_len,
+                    W_IN,
+                )
+            }
+            .map_err(|e| format!("warmup head lm dw: {e:?}"))?;
+            let dres_view = slot_view_f32(&gpu.head_bwd_out, 0, bm);
+            let dfinal_view = slot_view_f32(&gpu.head_bwd_out, bm, bm);
+            let dn_arc = Arc::new(slot_view_f32(&gpu.head_bwd_out, 2 * bm + lm, bm));
+            unsafe {
+                gpu.rung4.rmsnorm_backward_async_on(
+                    &dres_view,
+                    &dfinal_view,
+                    &gpu.head_x_final,
+                    &wf,
+                    &dn_arc,
+                    rows,
+                    gpu.d,
+                    1e-6,
+                )
+            }
+            .map_err(|e| format!("warmup head rmsnorm bwd: {e:?}"))?;
+            gpu.stream
+                .synchronize()
+                .map_err(|e| format!("warmup head sync: {e}"))?;
+        }
     }
     let _ = GPU.set(Mutex::new(gpu));
     // the counter/window start at zero for the first timed arm (the
@@ -832,6 +943,8 @@ pub fn init(
     INPUT_WINDOW_NANOS.store(0, Ordering::Relaxed);
     FFN_LAUNCHES.store(0, Ordering::Relaxed);
     FFN_WINDOW_NANOS.store(0, Ordering::Relaxed);
+    HEAD_LAUNCHES.store(0, Ordering::Relaxed);
+    HEAD_WINDOW_NANOS.store(0, Ordering::Relaxed);
     Ok(())
 }
 
@@ -880,6 +993,18 @@ pub fn ffn_window_secs() -> f64 {
     FFN_WINDOW_NANOS.load(Ordering::Relaxed) as f64 * 1e-9
 }
 
+/// The M1c head's batched GPU launches executed since init (the
+/// anti-vacuity counter — 5 per step: 2 forward + 3 backward).
+pub fn head_launches() -> usize {
+    HEAD_LAUNCHES.load(Ordering::Relaxed)
+}
+
+/// The accumulated head-phase wall time in seconds (the M1c window).
+/// The det-gate's decomposition print divides by steps.
+pub fn head_window_secs() -> f64 {
+    HEAD_WINDOW_NANOS.load(Ordering::Relaxed) as f64 * 1e-9
+}
+
 /// The FFN stretch's liveness condition (the shared pre-decision: the
 /// FFN forward/backward sections consult it ONCE, so the phases and
 /// the fallback always agree — the all-or-nothing discipline the
@@ -897,6 +1022,25 @@ pub fn ffn_side_ready(layer: usize, t_len: usize, d: usize, d_ff: usize, seqs: u
                 && d_ff % W_IN == 0
         }
         None => false,
+    }
+}
+
+/// The rank-2 `[rows, 1]` slot view — the MLGRU kernels' own
+/// scatter-target form over a packed buffer's region. The store
+/// addressing is `(flat_idx, 0)`, so any stride-1 leading dimension
+/// addresses identically to a dedicated `[rows, 1]` tensor; the launch
+/// wrapper checks only the rank (2 strides). Gated bit-exact by the
+/// det-gate at every tip.
+fn slot_view_f32_r2(buf: &Tensor<f32>, elem_offset: usize, rows: usize) -> Tensor<f32> {
+    let base = buf.device_pointer().cu_deviceptr();
+    let off_bytes = (elem_offset * std::mem::size_of::<f32>()) as u64;
+    unsafe {
+        Tensor::borrow_raw_parts(
+            base + off_bytes,
+            buf.context().clone(),
+            vec![rows as i32, 1],
+            vec![1, 1],
+        )
     }
 }
 
@@ -1091,14 +1235,22 @@ fn batched_fwd_fallback(
 
 /// The batched mixer forward (the M1b training step's per-layer
 /// launch): the whole batch's `a_f/a_c/a_g` (flat, seq-major
-/// `[seqs·t_len·d]`, seq s at `[s·n..(s+1)·n]`) in ONE launch.
-/// GPU when ready + shape/batch-matched, the per-seq companions
+/// `[seqs·t_len·d]`, seq s at `[s·n..(s+1)·n]`) in ONE launch. GPU
+/// when ready + shape/batch-matched, the per-seq companions
 /// otherwise. The M1a host-slot contract verbatim: in the GPU arm
-/// `h_out` stays ZERO (the state is device-resident in the batched
-/// slots; the batched backward reads its device twin); in the
-/// fallback arm `h_out` is WRITTEN and the batched backward fallback
-/// reads it — both phases consult the same liveness condition, so the
-/// arms always agree.
+/// `h_out` AND `op_out` stay ZERO (the state is device-resident in the
+/// batched slots — the output side's forward AND backward phases read
+/// their own layer's `op` device twin, the backward reads the `h`
+/// twin); in the fallback arm both are WRITTEN and the fallback
+/// readers consume them — the unified liveness condition
+/// ([`mixer_batched_ready`], the input side's own) pairs the phases,
+/// so the arms always agree.
+///
+/// The M1c packing: the input phase's bias adds compose the actives
+/// straight into the packed `bpin_a3` staging pin, so this phase's
+/// staging is ONE packed H2D into `bslots[layer].a3` — the launch
+/// reads its slot views — and the op D2H + host copy are GONE (the op
+/// never crosses in the GPU arm).
 pub fn forward_mixer_batched(
     layer: usize,
     t_len: usize,
@@ -1117,38 +1269,34 @@ pub fn forward_mixer_batched(
             return;
         }
     };
-    if gpu.t_len != t_len || gpu.d != d || gpu.seqs != seqs || layer >= gpu.bslots.len() {
+    if !mixer_batched_ready(&gpu, layer, t_len, d, seqs) {
         batched_fwd_fallback(t_len, d, seqs, a_f, a_c, a_g, h_out, op_out);
         return;
     }
-    // stage + enqueue: 3 batched H2D → ONE fwd launch → op D2H → the
-    // phase's single join (the pins are not reused until the next
-    // layer's phase, which starts after this join)
+    // stage + enqueue: ONE packed H2D (the pin the input phase's bias
+    // adds composed into) → ONE fwd launch. NO JOIN: nothing host-reads
+    // this phase's outputs (the op/h persist device-side, stream-
+    // ordered into the output-side and backward phases), and the
+    // `bpin_a3` pin is not touched again until the NEXT layer's input
+    // phase — three downstream joins later (the output fwd, the FFN
+    // pre-glu, the FFN post-glu) — so the M1b "one join before any pin
+    // reuse" discipline holds without this phase's own sync (the M1c
+    // lever-3 finding: the join was pure serial wall).
     let t0 = Instant::now();
-    gpu.bpin_a_f.as_mut_slice().copy_from_slice(a_f);
-    gpu.bpin_a_c.as_mut_slice().copy_from_slice(a_c);
-    gpu.bpin_a_g.as_mut_slice().copy_from_slice(a_g);
+    let bn = seqs * t_len * d;
     let stream = gpu.stream.clone();
     let slots = &gpu.bslots[layer];
-    h2d(&stream, &slots.a_f, &gpu.bpin_a_f).expect("mlgru mixer batched h2d a_f");
-    h2d(&stream, &slots.a_c, &gpu.bpin_a_c).expect("mlgru mixer batched h2d a_c");
-    h2d(&stream, &slots.a_g, &gpu.bpin_a_g).expect("mlgru mixer batched h2d a_g");
+    h2d(&stream, &slots.a3, &gpu.bpin_a3).expect("mlgru mixer batched h2d a3");
+    let af_v = Arc::new(slot_view_f32(&slots.a3, 0, bn));
+    let ac_v = Arc::new(slot_view_f32(&slots.a3, bn, bn));
+    let ag_v = Arc::new(slot_view_f32(&slots.a3, 2 * bn, bn));
     unsafe {
         gpu.kern
             .forward_async_on(
-                &slots.a_f, &slots.a_c, &slots.a_g, &slots.h, &gpu.bop, t_len, d, seqs, W_LANE,
+                &af_v, &ac_v, &ag_v, &slots.h, &slots.op, t_len, d, seqs, W_LANE,
             )
             .expect("mlgru mixer batched fwd launch");
     }
-    d2h(
-        &stream,
-        gpu.bpin_op.as_mut_ptr(),
-        gpu.bpin_op.len(),
-        &gpu.bop,
-    )
-    .expect("mlgru mixer batched d2h op");
-    stream.synchronize().expect("mlgru mixer batched join");
-    op_out.copy_from_slice(gpu.bpin_op.as_slice());
     BATCHED_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
     BATCHED_LAUNCHES.fetch_add(1, Ordering::Relaxed);
 }
@@ -1189,9 +1337,22 @@ fn batched_bwd_fallback(
 
 /// The batched mixer backward (the M1b training step's per-layer
 /// launch): ONE launch over the whole batch, reading the forward's
-/// DEVICE-RESIDENT batched slots (`h` is the host cache flat — UNREAD
-/// in the GPU arm). Fallback contract as
+/// DEVICE-RESIDENT batched slots (`h`/`a_f`/`a_c`/`a_g`/`d_op` are the
+/// host cache flats — UNREAD in the GPU arm). Fallback contract as
 /// [`forward_mixer_batched`].
+///
+/// The M1c packing: the `d_op` reads the output-bwd phase's own packed
+/// output device-resident (the `o_out` slot view; the same stream's
+/// FIFO order guarantees it postdates that phase's join), the `a_*`
+/// read the forward's packed slot views, and the `d_a_*` outputs land
+/// in the packed `bd_a3` buffer's rank-2 slot views (the kernel's own
+/// scatter-target form — the store addressing is `(flat_idx, 0)`, so a
+/// stride-1 leading dimension addresses identically to a dedicated
+/// `[bn,1]` tensor; gated bit-exact by the det-gate). ONE packed D2H
+/// then brings them down for the caller's bias-grad folds (the host
+/// flats are WRITTEN in the GPU arm — the folds' own inputs), while
+/// the input-bwd phase reads the DEVICE regions rank-1 (no
+/// re-staging). The staging H2D and its packed pin are GONE.
 #[allow(clippy::too_many_arguments)]
 pub fn backward_mixer_batched(
     layer: usize,
@@ -1214,60 +1375,48 @@ pub fn backward_mixer_batched(
             return;
         }
     };
-    if gpu.t_len != t_len || gpu.d != d || gpu.seqs != seqs || layer >= gpu.bslots.len() {
+    if !mixer_batched_ready(&gpu, layer, t_len, d, seqs) {
         batched_bwd_fallback(t_len, d, seqs, a_f, a_c, a_g, h, d_op, d_a_f, d_a_c, d_a_g);
         return;
     }
-    // stage + enqueue: 1 batched H2D → ONE bwd launch (reads the
-    // bslots' device a_*/h) → 3 batched D2H → the phase's single join
+    // enqueue: ONE bwd launch, zero crossings, the phase's single join
+    // (the bd_a3 regions the launch writes are consumed by the
+    // input-bwd phase's own launches — stream-ordered; the join holds
+    // the pin-reuse discipline for the phases that follow)
     let t0 = Instant::now();
-    gpu.bpin_d_op.as_mut_slice().copy_from_slice(d_op);
+    let bn = seqs * t_len * d;
     let stream = gpu.stream.clone();
     let slots = &gpu.bslots[layer];
-    h2d(&stream, &gpu.bd_op, &gpu.bpin_d_op).expect("mlgru mixer batched h2d d_op");
+    let af_v = Arc::new(slot_view_f32(&slots.a3, 0, bn));
+    let ac_v = Arc::new(slot_view_f32(&slots.a3, bn, bn));
+    let ag_v = Arc::new(slot_view_f32(&slots.a3, 2 * bn, bn));
+    let d_op_v = Arc::new(slot_view_f32(&gpu.o_out, 0, bn));
+    let daf_v = Arc::new(slot_view_f32_r2(&gpu.bd_a3, 0, bn));
+    let dac_v = Arc::new(slot_view_f32_r2(&gpu.bd_a3, bn, bn));
+    let dag_v = Arc::new(slot_view_f32_r2(&gpu.bd_a3, 2 * bn, bn));
     unsafe {
         gpu.kern
             .backward_async_on(
-                &slots.a_f,
-                &slots.a_c,
-                &slots.a_g,
-                &slots.h,
-                &gpu.bd_op,
-                &gpu.bd_a_f,
-                &gpu.bd_a_c,
-                &gpu.bd_a_g,
-                t_len,
-                d,
-                seqs,
+                &af_v, &ac_v, &ag_v, &slots.h, &d_op_v, &daf_v, &dac_v, &dag_v, t_len, d, seqs,
                 W_LANE,
             )
             .expect("mlgru mixer batched bwd launch");
     }
+    // ONE packed D2H + the join — the bias-grad folds (the caller's
+    // own trees) need the d_a_* values on host; the input-bwd phase
+    // reads the DEVICE regions (no re-staging)
     d2h(
         &stream,
-        gpu.bpin_d_a_f.as_mut_ptr(),
-        gpu.bpin_d_a_f.len(),
-        &gpu.bd_a_f,
+        gpu.bpin_da3.as_mut_ptr(),
+        gpu.bpin_da3.len(),
+        &gpu.bd_a3,
     )
-    .expect("mlgru mixer batched d2h d_a_f");
-    d2h(
-        &stream,
-        gpu.bpin_d_a_c.as_mut_ptr(),
-        gpu.bpin_d_a_c.len(),
-        &gpu.bd_a_c,
-    )
-    .expect("mlgru mixer batched d2h d_a_c");
-    d2h(
-        &stream,
-        gpu.bpin_d_a_g.as_mut_ptr(),
-        gpu.bpin_d_a_g.len(),
-        &gpu.bd_a_g,
-    )
-    .expect("mlgru mixer batched d2h d_a_g");
+    .expect("mlgru mixer batched d2h da3");
     stream.synchronize().expect("mlgru mixer batched join");
-    d_a_f.copy_from_slice(gpu.bpin_d_a_f.as_slice());
-    d_a_c.copy_from_slice(gpu.bpin_d_a_c.as_slice());
-    d_a_g.copy_from_slice(gpu.bpin_d_a_g.as_slice());
+    let pda = gpu.bpin_da3.as_slice();
+    d_a_f.copy_from_slice(&pda[..bn]);
+    d_a_c.copy_from_slice(&pda[bn..2 * bn]);
+    d_a_g.copy_from_slice(&pda[2 * bn..3 * bn]);
     BATCHED_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
     BATCHED_LAUNCHES.fetch_add(1, Ordering::Relaxed);
 }
@@ -1313,6 +1462,22 @@ fn input_side_ready(gpu: &MlgruGpu, layer: usize, t_len: usize, d: usize, seqs: 
         && gpu.d == d
         && gpu.seqs == seqs
         && d % W_IN == 0
+}
+
+/// The mixer phases' liveness condition — the input side's OWN
+/// condition over the batched slots (the M1c unification: the mixer,
+/// input and output phases form one pipeline whose device-resident
+/// handoffs require the phases to pair, so they must consult ONE
+/// condition; the mixer's old form lacked the `d % W_IN` term, which
+/// would let it run GPU while the input/output phases fell back —
+/// impossible at the gate shapes, unsound as a contract).
+fn mixer_batched_ready(gpu: &MlgruGpu, layer: usize, t_len: usize, d: usize, seqs: usize) -> bool {
+    layer < gpu.bslots.len()
+        && gpu.t_len == t_len
+        && gpu.d == d
+        && gpu.seqs == seqs
+        && d % W_IN == 0
+        && gpu.d_ff % W_IN == 0
 }
 
 /// The mixer's input-side forward (the M1b class-2 form): ONE rmsnorm
@@ -1441,14 +1606,28 @@ pub fn forward_input_batched(
     .expect("input-side d2h a");
     stream.synchronize().expect("input-side fwd join");
     // host: the bias adds — the OFF arm's own per-element order
-    // (`acc + b`, row-major)
-    let pa = gpu.ipin_a.as_slice();
+    // (`acc + b`, row-major) — composed straight into the mixer's
+    // packed `bpin_a3` staging pin (the M1c packing: the mixer
+    // forward's ONE packed H2D reads exactly this; the per-tensor pin
+    // copies die) while the host flats stay written (the fallback
+    // contract unchanged)
+    // SAFETY: the input phase's single join completed above — both
+    // pins are host-owned, not aliased by any in-flight transfer; the
+    // reads go through a raw pointer because the two pin borrows alias
+    // the same guard (the landed ffn-gateup pattern)
+    let pa_ptr = gpu.ipin_a.as_ptr();
+    let pa_len = gpu.ipin_a.len();
+    let pa = unsafe { std::slice::from_raw_parts(pa_ptr, pa_len) };
+    let pa3 = gpu.bpin_a3.as_mut_slice();
     for r in 0..rows {
         let base = r * d;
         for e in 0..d {
             a_f_out[base + e] = pa[base + e] + b_f[e];
             a_c_out[base + e] = pa[bm + base + e] + b_c[e];
             a_g_out[base + e] = pa[2 * bm + base + e] + b_g[e];
+            pa3[base + e] = a_f_out[base + e];
+            pa3[bm + base + e] = a_c_out[base + e];
+            pa3[2 * bm + base + e] = a_g_out[base + e];
         }
     }
     INPUT_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -1458,8 +1637,8 @@ pub fn forward_input_batched(
 
 /// The mixer's output-side forward (the M1b class-2 form): ONE
 /// gain_o-rmsnorm launch reading the mixer's DEVICE-resident `op`
-/// (`bop` — the same stream's FIFO order guarantees it postdates the
-/// mixer forward launch and predates the next layer's), ONE w_o
+/// (the per-layer persistent slot — the same stream's FIFO order
+/// guarantees it postdates the mixer forward launch), ONE w_o
 /// ternary accumulate, then ONE D2H and the phase's join; the residual
 /// add runs on host in the OFF arm's own per-element order
 /// (`x_in + (o + b_o)`). Fallback contract as
@@ -1503,8 +1682,10 @@ pub fn forward_output_batched(
     let sl = &gpu.islots[layer];
     h2d(&stream, &sl.gains, &gpu.ipin_gains).expect("input-side h2d gains o");
     h2d_i8(&stream, &sl.codes, &gpu.ipin_codes).expect("input-side h2d codes o");
-    // no: ONE rmsnorm launch reading the mixer's device op (bop)
-    let op_view = Arc::new(slot_view_f32(&gpu.bop, 0, bm));
+    // no: ONE rmsnorm launch reading the mixer's device op (the
+    // per-layer persistent slot — the M1c packing: the shared bop died,
+    // the op never crosses to host in the GPU arm)
+    let op_view = Arc::new(slot_view_f32(&gpu.bslots[layer].op, 0, bm));
     let wo = Arc::new(slot_view_f32(&sl.gains, 4 * d, d));
     // SAFETY: whole-step dependency analysis (dashi #4): the mixer's
     // forward joined before this phase, FIFO same-stream order,
@@ -1546,13 +1727,17 @@ pub fn forward_output_batched(
 /// transpose (the input adjoint `d_no`), ONE segmented STE (the `w_o`
 /// weight gradient — the harness's own two-level reduction tree), ONE
 /// gain_o rmsnorm backward (`d_op` rows + per-row `d_w`), staged from
-/// ONE packed H2D (`d_x_attn` + `op`) and drained by ONE packed D2H +
-/// the join. The gains/codes read the slots the forward phases staged
+/// ONE H2D (`d_x_attn`; the op operand is the per-layer persistent
+/// DEVICE slot — the M1c packing) and drained by ONE packed D2H + the
+/// join. The gains/codes read the slots the forward phases staged
 /// (the same step — the optimizer updates after the step returns).
-/// `d_op_out` is ALWAYS written (the mixer backward stages it);
-/// `gain_o_dw_out`/`o_ste_out` carry the raw pieces the caller folds
-/// (the OFF arm's own trees — see the caller). Fallback contract as
-/// [`forward_input_batched`].
+/// The `d_op` the rmsnorm backward computes stays DEVICE-RESIDENT in
+/// the packed `o_out` output (its `[0..bm]` slot — the mixer
+/// backward's own launch reads it as a view; the caller's host `d_op`
+/// flat stays ZERO in the GPU arm, the fallback path's own input —
+/// the M1a h-slot contract extended); `gain_o_dw_out`/`o_ste_out`
+/// carry the raw pieces the caller folds (the OFF arm's own trees —
+/// see the caller). Fallback contract as [`forward_input_batched`].
 #[allow(clippy::too_many_arguments)]
 pub fn backward_output_batched(
     layer: usize,
@@ -1561,9 +1746,7 @@ pub fn backward_output_batched(
     seqs: usize,
     eps: f32,
     d_x_attn: &[f32],
-    op_host: &[f32],
     scale_o: f32,
-    d_op_out: &mut [f32],
     gain_o_dw_out: &mut [f32],
     o_ste_out: &mut [f32],
 ) -> bool {
@@ -1578,15 +1761,25 @@ pub fn backward_output_batched(
     let rows = seqs * t_len;
     let bm = rows * d;
     let dd = d * d;
-    // stage: d_x_attn + op in ONE packed H2D (both [bm])
+    // stage: d_x_attn in ONE H2D (the op operand is the per-layer
+    // persistent DEVICE slot — the M1c packing: no host op staging);
+    // the raw form stages the view's [bm] length out of the [2·bm]
+    // pin (the tail half is dead in this phase now)
     let pd = gpu.ipin_dy2.as_mut_slice();
     pd[..bm].copy_from_slice(d_x_attn);
-    pd[bm..2 * bm].copy_from_slice(op_host);
     let stream = gpu.stream.clone();
     let sl = &gpu.islots[layer];
-    h2d(&stream, &gpu.dy2, &gpu.ipin_dy2).expect("input-side h2d dy2");
     let dxa = Arc::new(slot_view_f32(&gpu.dy2, 0, bm));
-    let op_l = Arc::new(slot_view_f32(&gpu.dy2, bm, bm));
+    unsafe {
+        cuda_core::memcpy_htod_async::<f32>(
+            dxa.device_pointer().cu_deviceptr(),
+            gpu.ipin_dy2.as_ptr(),
+            bm,
+            &stream,
+        )
+    }
+    .expect("input-side h2d dy2");
+    let op_l = Arc::new(slot_view_f32(&gpu.bslots[layer].op, 0, bm));
     let co = Arc::new(slot_view_i8(&sl.codes, 3 * dd, dd));
     let wo = Arc::new(slot_view_f32(&sl.gains, 4 * d, d));
     // d_no: ONE transpose launch (the exact-product class, i-ascending)
@@ -1624,7 +1817,6 @@ pub fn backward_output_batched(
     .expect("input-side d2h oout");
     stream.synchronize().expect("input-side o bwd join");
     let po = gpu.ipin_oout.as_slice();
-    d_op_out.copy_from_slice(&po[..bm]);
     gain_o_dw_out.copy_from_slice(&po[bm..2 * bm]);
     o_ste_out.copy_from_slice(&po[2 * bm..2 * bm + dd]);
     INPUT_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -1633,14 +1825,17 @@ pub fn backward_output_batched(
 }
 
 /// The mixer's input-side backward (the M1b class-2 form): the f/c/g
-/// transposes, STEs and gain rmsnorm backwards (9 launches) staged
-/// from ONE packed H2D (`d_a_f/c/g`) and drained by ONE packed D2H +
-/// the join; then the host `d_n1` assembly (the OFF arm's own
-/// `(d_f + d_c) + d_g` order), ONE attn_norm rmsnorm backward, ONE
-/// packed D2H + the join. `d_x_in_out` (the layer-input adjoint the
-/// caller adds into the residual) and `attn_norm_dw_out` are ALWAYS
-/// written; the gain `d_w` rows and STE totals are the raw pieces the
-/// caller folds. Fallback contract as [`forward_input_batched`].
+/// transposes, STEs and gain rmsnorm backwards (9 launches) reading
+/// the mixer backward's DEVICE-RESIDENT `d_a_f/c/g` (the dedicated
+/// slots' rank-1 views — the M1c packing: NO staging, the same stream's FIFO
+/// order guarantees the writes postdate the mixer backward's join)
+/// and drained by ONE packed D2H + the join; then the host `d_n1`
+/// assembly (the OFF arm's own `(d_f + d_c) + d_g` order), ONE
+/// attn_norm rmsnorm backward, ONE packed D2H + the join. `d_x_in_out`
+/// (the layer-input adjoint the caller adds into the residual) and
+/// `attn_norm_dw_out` are ALWAYS written; the gain `d_w` rows and STE
+/// totals are the raw pieces the caller folds. Fallback contract as
+/// [`forward_input_batched`].
 #[allow(clippy::too_many_arguments)]
 pub fn backward_input_batched(
     layer: usize,
@@ -1648,9 +1843,6 @@ pub fn backward_input_batched(
     d: usize,
     seqs: usize,
     eps: f32,
-    d_a_f: &[f32],
-    d_a_c: &[f32],
-    d_a_g: &[f32],
     scale_f: f32,
     scale_c: f32,
     scale_g: f32,
@@ -1674,17 +1866,15 @@ pub fn backward_input_batched(
     let rows = seqs * t_len;
     let bm = rows * d;
     let dd = d * d;
-    // stage: d_a_f/c/g in ONE packed H2D
-    let pd = gpu.ipin_da3.as_mut_slice();
-    pd[..bm].copy_from_slice(d_a_f);
-    pd[bm..2 * bm].copy_from_slice(d_a_c);
-    pd[2 * bm..3 * bm].copy_from_slice(d_a_g);
+    // NO staging: the mixer backward wrote `d_a_f/c/g` straight into
+    // the packed `bd_a3` regions (the M1c packing — the phase reads
+    // their rank-1 views; the same stream's FIFO order guarantees the
+    // writes postdate the mixer backward launch, which joined)
     let stream = gpu.stream.clone();
     let sl = &gpu.islots[layer];
-    h2d(&stream, &gpu.da3, &gpu.ipin_da3).expect("input-side h2d da3");
-    let daf = Arc::new(slot_view_f32(&gpu.da3, 0, bm));
-    let dac = Arc::new(slot_view_f32(&gpu.da3, bm, bm));
-    let dag = Arc::new(slot_view_f32(&gpu.da3, 2 * bm, bm));
+    let daf = Arc::new(slot_view_f32(&gpu.bd_a3, 0, bm));
+    let dac = Arc::new(slot_view_f32(&gpu.bd_a3, bm, bm));
+    let dag = Arc::new(slot_view_f32(&gpu.bd_a3, 2 * bm, bm));
     let cf = Arc::new(slot_view_i8(&sl.codes, 0, dd));
     let cc = Arc::new(slot_view_i8(&sl.codes, dd, dd));
     let cg = Arc::new(slot_view_i8(&sl.codes, 2 * dd, dd));
@@ -2337,4 +2527,250 @@ pub fn batch_step(
     d_loss: f32,
 ) -> (f32, Vec<f32>) {
     model.batch_loss_and_backward(seqs_tokens, d_loss)
+}
+
+// ---------------------------------------------------------------------------
+// The M1c head phases (the CE head's identity-neutral sites, ONE phase
+// pair per step — the final RMSNorm + the lm_head GEMV on the landed
+// production-gated kernels: the G11 rmsnorm family, the L1/L2/L4-pinned
+// lm_head linear family at the tiny-ternary offload's own instantiation
+// K=d/W=32/SEQ=t_len — NO new kernel surface). The softmax-CE site
+// itself stays CPU in BOTH arms: its exp/ln is the LIBM seam (the
+// silu-glu seam's own class — swapping it is a declared identity
+// increment, the recorded next decision, NOT this round), so the
+// forward phase D2Hs the logits for the host loss fold and the
+// backward phase stages the host d_logits flat back up. Every
+// production bound is preserved EXACTLY: the d_w accumulation trees
+// are the harness's own (the lm_head d_w via the SEGMENTED kernel's
+// (s,t) chain with the t bound at positions; the final-norm gain d_w
+// as per-row values the caller folds t-ascending per seq — the raw
+// pieces), and the position-(t_len−1) rows are computed-but-unread
+// (d_resid rows NEVER copied there, staying ZERO like the OFF arm's).
+//
+// The `async_on` contract holds by construction: single-stream FIFO
+// order, struct-owned buffers, ONE join per phase before any pin is
+// reused. The forward's device state (x_final/normed_f/w_lm) persists
+// to the backward within the step — the backward stages ONLY d_logits.
+// ---------------------------------------------------------------------------
+
+/// The head phases' shared liveness condition: the GPU state live, the
+/// shapes/batch/vocab matching the init-validated form, the lm_head
+/// kernels' lane divisibility. Both phases consult it (plus the
+/// caller's pre-decision), so the arms always agree.
+fn head_ready(gpu: &MlgruGpu, t_len: usize, d: usize, seqs: usize, vocab: usize) -> bool {
+    gpu.t_len == t_len && gpu.d == d && gpu.seqs == seqs && gpu.vocab == vocab && d % W_IN == 0
+}
+
+/// The head phases' public liveness probe (the caller's pre-decision —
+/// the FFN stretch's `ffn_side_ready` pattern: probe ONCE, then the
+/// phase's internal check mirrors it, so a pre-decided arm cannot fall
+/// back and the anti-vacuity counter stays meaningful).
+pub fn head_side_ready(t_len: usize, d: usize, seqs: usize, vocab: usize) -> bool {
+    match GPU.get() {
+        Some(g) => {
+            let gpu = g.lock().expect("mlgru gpu state poisoned");
+            head_ready(&gpu, t_len, d, seqs, vocab)
+        }
+        None => false,
+    }
+}
+
+/// The head forward (the M1c form): ONE final-norm rmsnorm launch +
+/// ONE lm_head GEMV launch over the whole batch's token rows, then ONE
+/// D2H of the logits (the host softmax-CE site reads them — the loss
+/// fold + the CE backward stay CPU in BOTH arms, the exp seam). GPU
+/// when ready + matched, `false` otherwise (the caller runs the
+/// per-seq loop verbatim). In the GPU arm the caller's `normed_f`
+/// cache flat stays ZERO — the state is device-resident and the
+/// backward's own sites read it; `logits_out` is ALWAYS written by
+/// whichever arm ran (the host CE site consumes it in both arms).
+pub fn forward_head_batched(
+    t_len: usize,
+    d: usize,
+    seqs: usize,
+    vocab: usize,
+    eps: f32,
+    x_final: &[f32],
+    w_final: &[f32],
+    w_lm: &[f32],
+    logits_out: &mut [f32],
+) -> bool {
+    let mut gpu = match GPU.get() {
+        Some(g) => g.lock().expect("mlgru gpu state poisoned"),
+        None => return false,
+    };
+    if !head_ready(&gpu, t_len, d, seqs, vocab) {
+        return false;
+    }
+    let t0 = Instant::now();
+    let rows = seqs * t_len;
+    let bm = rows * d;
+    let lm = vocab * d;
+    // stage: x_final + the packed gains‖w_lm (one crossing each)
+    gpu.hpin_x.as_mut_slice().copy_from_slice(&x_final[..bm]);
+    let wl_pin = gpu.hpin_wlm.as_mut_slice();
+    wl_pin[..d].copy_from_slice(w_final);
+    wl_pin[d..d + lm].copy_from_slice(w_lm);
+    let stream = gpu.stream.clone();
+    h2d(&stream, &gpu.head_x_final, &gpu.hpin_x).expect("head h2d x_final");
+    h2d(&stream, &gpu.head_w_lm, &gpu.hpin_wlm).expect("head h2d wlm");
+    let wf = Arc::new(slot_view_f32(&gpu.head_w_lm, 0, d));
+    let wl = Arc::new(slot_view_f32(&gpu.head_w_lm, d, lm));
+    // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+    // same-stream order, struct-owned buffers, the phase's single join
+    // before any pin is reused.
+    unsafe {
+        gpu.rung4
+            .rmsnorm_forward_async_on(&gpu.head_normed_f, &gpu.head_x_final, &wf, rows, d, eps)
+    }
+    .expect("head rmsnorm fwd");
+    unsafe {
+        gpu.rung4.lm_head_forward_wide_async_on(
+            &gpu.head_logits,
+            &gpu.head_normed_f,
+            &wl,
+            rows,
+            vocab,
+            d,
+            W_IN,
+        )
+    }
+    .expect("head lm fwd");
+    // ONE D2H of the logits + the phase's single join — the host CE
+    // site consumes them (the dlogits pin is free: its last use was
+    // the init warmup)
+    d2h(
+        &stream,
+        gpu.hpin_dlogits.as_mut_ptr(),
+        gpu.hpin_dlogits.len(),
+        &gpu.head_logits,
+    )
+    .expect("head d2h logits");
+    stream.synchronize().expect("head fwd join");
+    logits_out.copy_from_slice(gpu.hpin_dlogits.as_slice());
+    HEAD_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    HEAD_LAUNCHES.fetch_add(2, Ordering::Relaxed);
+    true
+}
+
+/// The head backward (the M1c form): the lm_head d_x + d_w and the
+/// final-norm rmsnorm backward as THREE launches reading the
+/// device-resident forward state (x_final/normed_f/w_lm persist from
+/// the forward phase; only the host `d_logits` flat — the CPU CE
+/// site's own output, rows 0..positions per seq, the
+/// position-(t_len−1) rows ZERO like the OFF arm's — is staged up),
+/// then ONE packed D2H (d_resid ‖ the final-norm per-row gain grads ‖
+/// the lm_head d_w) + the join. `d_resid_out` rows 0..positions per
+/// seq are written — the position-(t_len−1) rows stay ZERO (the OFF
+/// arm's own bound: the head loop never visits them); the gain rows
+/// and the lm_head d_w are the RAW pieces the caller folds in the OFF
+/// arm's own trees. GPU when ready + matched, `false` otherwise.
+#[allow(clippy::too_many_arguments)]
+pub fn backward_head_batched(
+    t_len: usize,
+    d: usize,
+    seqs: usize,
+    vocab: usize,
+    eps: f32,
+    d_logits: &[f32],
+    d_resid_out: &mut [f32],
+    final_dw_rows_out: &mut [f32],
+    lm_dw_out: &mut [f32],
+) -> bool {
+    let mut gpu = match GPU.get() {
+        Some(g) => g.lock().expect("mlgru gpu state poisoned"),
+        None => return false,
+    };
+    if !head_ready(&gpu, t_len, d, seqs, vocab) {
+        return false;
+    }
+    let t0 = Instant::now();
+    let rows = seqs * t_len;
+    let bm = rows * d;
+    let lm = vocab * d;
+    let positions = t_len - 1;
+    // stage: the host d_logits flat (the CPU CE site's output) up into
+    // the logits tensor — the forward's own values are dead (the host
+    // CE site consumed them before this phase), same-stream FIFO
+    // guarantees the overwrite postdates every forward launch
+    gpu.hpin_dlogits
+        .as_mut_slice()
+        .copy_from_slice(&d_logits[..rows * vocab]);
+    let stream = gpu.stream.clone();
+    h2d(&stream, &gpu.head_logits, &gpu.hpin_dlogits).expect("head h2d d_logits");
+    let wf = Arc::new(slot_view_f32(&gpu.head_w_lm, 0, d));
+    let wl = Arc::new(slot_view_f32(&gpu.head_w_lm, d, lm));
+    // the lm_head d_x: dn at the packed tail — the rmsnorm backward's
+    // own d_out operand, never aliasing the d_x it writes
+    let dn_view = slot_view_f32(&gpu.head_bwd_out, 2 * bm + lm, bm);
+    // SAFETY: whole-step dependency analysis (dashi #4): FIFO
+    // same-stream order, struct-owned buffers, the phase's single join
+    // before any pin is reused.
+    unsafe {
+        gpu.rung4
+            .lm_head_dx_wide_async_on(&dn_view, &wl, &gpu.head_logits, rows, vocab, d, W_IN)
+    }
+    .expect("head lm dx");
+    // the lm_head d_w: the SEGMENTED kernel — the harness's own (s,t)
+    // accumulation chain with the t bound at positions EXACTLY (the
+    // L4 pin: the position-(SEQ−1) d_logits rows are d_loss·p, NOT
+    // zero — production never accumulates them)
+    let lm_dw_view = slot_view_f32(&gpu.head_bwd_out, 2 * bm, lm);
+    unsafe {
+        gpu.rung4.lm_head_dw_segmented_wide_async_on(
+            &lm_dw_view,
+            &gpu.head_logits,
+            &gpu.head_normed_f,
+            rows,
+            vocab,
+            d,
+            t_len,
+            W_IN,
+        )
+    }
+    .expect("head lm dw");
+    // the final-norm rmsnorm backward over ALL token rows (the
+    // position-(t_len−1) d_resid rows are computed-but-unread — the
+    // copy below never visits them)
+    let dres_view = slot_view_f32(&gpu.head_bwd_out, 0, bm);
+    let dfinal_view = slot_view_f32(&gpu.head_bwd_out, bm, bm);
+    let dn_arc = Arc::new(slot_view_f32(&gpu.head_bwd_out, 2 * bm + lm, bm));
+    unsafe {
+        gpu.rung4.rmsnorm_backward_async_on(
+            &dres_view,
+            &dfinal_view,
+            &gpu.head_x_final,
+            &wf,
+            &dn_arc,
+            rows,
+            d,
+            eps,
+        )
+    }
+    .expect("head rmsnorm bwd");
+    // ONE packed D2H of the consumed regions + the phase's single join
+    let out_arc = Arc::new(slot_view_f32(&gpu.head_bwd_out, 0, 2 * bm + lm));
+    d2h(
+        &stream,
+        gpu.hpin_out.as_mut_ptr(),
+        gpu.hpin_out.len(),
+        &out_arc,
+    )
+    .expect("head d2h bwd out");
+    stream.synchronize().expect("head bwd join");
+    // the copy-outs: d_resid rows 0..positions per seq (the
+    // position-(t_len−1) rows stay ZERO — the OFF arm's own bound),
+    // the full per-row gain grads + the lm_head d_w as the raw pieces
+    let po = gpu.hpin_out.as_slice();
+    for s in 0..seqs {
+        for t in 0..positions {
+            let ti = s * t_len + t;
+            d_resid_out[ti * d..(ti + 1) * d].copy_from_slice(&po[ti * d..(ti + 1) * d]);
+        }
+    }
+    final_dw_rows_out.copy_from_slice(&po[bm..2 * bm]);
+    lm_dw_out.copy_from_slice(&po[2 * bm..2 * bm + lm]);
+    HEAD_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    HEAD_LAUNCHES.fetch_add(3, Ordering::Relaxed);
+    true
 }
