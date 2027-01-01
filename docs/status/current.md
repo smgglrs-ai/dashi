@@ -1,5 +1,46 @@
 # dashi status — current
 
+Last updated: 2027-01-01 (dashi #4 **THE TOOLCHAIN DEPENDENCY ROUND —
+the cutile/cuda-oxide boundary: the ~19.4 ms/step offloaded plateau
+DECOMPOSED (nsys/ncu/SASS: 14.66 ms GPU exec of which the ternary
+family 12.73 + ~4.8 launch/sync/gap; the single largest kernel is the
+grid=1 `ternary_absmean_wide` at 3.58 ms/step = one warp at 2%
+occupancy stalling on its own unpipelined loads) and the FIRST FORK
+LEVER LANDED: cuda-oxide `1845af942` (tag `v2027.01-ww1`) defaults
+`num_worker_warps_per_cta = Some(1)` — tileiras's own default packs
+independent tile programs into multi-warp CTAs, coupling every
+latency-bound serial chain at CTA-wide sync points; ONE worker warp
+per CTA decouples them: **the offloaded step 19.42 -> 15.49 ms/step
+(-20.2%, 18.7x vs CPU)**, transpose -67%, STE -63%, attention -69%,
+rmsnorm_bwd -54% — and **every bit-exactness gate held: G5-G16 all
+IDENTICAL, the det-gate gen-2 checksums
+(`0x490866d13f1afa5b`/`0x5c76e1720e7e1cd8`) reproduce EXACTLY through
+the CTA-structure change** (scheduling, never arithmetic). The knob
+space measured to its edges first, all negatives recorded: the
+`load_view_tko` latency-hint pipelining lever REGRESSES at every
+expressible value (+53% at 4, +110% at 8; 16/64/256 rejected by
+tileiras), opt-level 2 inert, min_ctas_per_sm inert, tma-gating inert
+— tileiras's default schedule was the local optimum for the TileIR
+cutile emits; the win was the CTA STRUCTURE, not the knobs' values.
+The one regression: the fwd accumulate +14% (the [1]-grid extract form
+preferred the old packing) — a per-kernel override follow-on. NO dashi
+code changes: the lever is fork-only (consumers re-gate fail-closed;
+tempura's DSL kernels recompile through the content-keyed JIT cache).
+The re-ranked follow-ons (the round's record on #4): the absmean class
+(3.61 ms/step, 23% of the step — 14 data-independent quantize launches
+stream-serialized: a DASHI-side overlap round, ~-2.4 ms projected), the
+gap/sync pool (~4.6 ms — dashi-side multi-stream/graphs), the CE
+backward form (0.54 ms at 533 us/launch), and the fork-side deep-IR
+questions (the launch path at ~10.5 us/launch host-side; the
+load/extract fusion class — the tempura kpar8 precedent). The full
+record: smgglrs-ai/dashi#4 issuecomment-8267832939 (the design note),
+-8276505309 (the decomposition), -8277187855 (the lever + the sweep).
+Validated on gx10-a772 at dashi `b0668fd` + the fork `1845af942`,
+rustc 1.101.0, CUDA 13.5/sm_121, the crate-hash-verified staged tree;
+the round queued 8.5h behind the R8 TP=3 sequence's a772 reservation
+(process-forensics discipline, no stacking) and closed within its
+mandate window.)
+
 Last updated: 2026-12-30 (org #9 wave-in **THE TOOLCHAIN
 ALIGNMENT: dashi joins the org stable floor — `rust-toolchain.toml`
 pins rustc 1.101.0 (4fe83d837 2026-12-22) + clippy/rustfmt at the repo
