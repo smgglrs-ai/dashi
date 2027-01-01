@@ -20,6 +20,7 @@ use dashi_data::SplitMix64;
 use dashi_kernels::linear::{linear_backward, linear_forward};
 use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
 use dashi_kernels::rmsnorm::{rmsnorm_backward_f32, rmsnorm_forward_f32};
+use dashi_model::lm::Lm;
 use dashi_model::tinymlm::{TinyMLM, TinyMLMConfig};
 
 fn main() {
@@ -43,7 +44,7 @@ fn main() {
     let batch: Vec<Vec<u32>> = (0..seqs)
         .map(|_| {
             (0..t_len)
-                .map(|_| (rng.uniform(0.0, vocab as f64)) as u32)
+                .map(|_| (rng.uniform(0.0, vocab as f32)) as u32)
                 .collect()
         })
         .collect();
@@ -87,16 +88,16 @@ fn main() {
         let mut w_lm = vec![0.0f32; vocab * d];
         let mut g = SplitMix64::new(0x5EED_0F);
         for x in x_final.iter_mut() {
-            *x = g.uniform(-2.0, 2.0) as f32;
+            *x = g.uniform(-2.0, 2.0);
         }
         for x in w_final.iter_mut() {
-            *x = g.uniform(-1.0, 1.0) as f32;
+            *x = g.uniform(-1.0, 1.0);
         }
         for x in w_lm.iter_mut() {
-            *x = g.uniform(-1.0, 1.0) as f32;
+            *x = g.uniform(-1.0, 1.0);
         }
         for x in logits.iter_mut() {
-            *x = g.uniform(-4.0, 4.0) as f32;
+            *x = g.uniform(-4.0, 4.0);
         }
         let tokens: Vec<Vec<u32>> = batch.clone();
         let mut d_resid = vec![0.0f32; bm];
