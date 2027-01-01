@@ -33,3 +33,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 [[example]]
 name = "offload_bench"
 required-features = ["cutile"]
+
+[[example]]
+name = "m1b_class2_probe"
+required-features = ["cutile"]
