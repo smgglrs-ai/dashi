@@ -79,7 +79,7 @@ fn run_arm(
     let bound = if draw == "stress" { 80.0 } else { 4.0 };
     let dbound = if draw == "stress" { 1e6 } else { 1.0 };
     let mut rng = SplitMix64::new(seed);
-    let draw2 = |rng: &mut SplitMix64, b: f64| rng.uniform(-b, 2.0 * b);
+    let draw2 = |rng: &mut SplitMix64, b: f32| rng.uniform(-b, 2.0 * b);
     let a_f: Vec<f32> = (0..n).map(|_| draw2(&mut rng, bound)).collect();
     let a_c: Vec<f32> = (0..n).map(|_| draw2(&mut rng, bound)).collect();
     let a_g: Vec<f32> = (0..n).map(|_| draw2(&mut rng, bound)).collect();
@@ -822,7 +822,7 @@ fn main() {
     let (t_len, d, seqs, w_lane) = (4usize, 128, 64, 8);
     let n = seqs * t_len * d;
     let m = t_len * d;
-    let mut rng = SplitMix64::new(0xB3NC_4417u64);
+    let mut rng = SplitMix64::new(0xB3C0_4417u64);
     let a_f: Vec<f32> = (0..n).map(|_| rng.uniform(-4.0, 8.0)).collect();
     let a_c: Vec<f32> = (0..n).map(|_| rng.uniform(-4.0, 8.0)).collect();
     let a_g: Vec<f32> = (0..n).map(|_| rng.uniform(-4.0, 8.0)).collect();
