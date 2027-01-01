@@ -135,6 +135,7 @@ fn main() {
         model.config().d_ff,
         model.config().n_layers,
         b,
+        model.config().vocab,
     ) {
         Ok(()) => {
             println!(
@@ -143,7 +144,7 @@ fn main() {
             );
             let (loss_g, grads_g) = dashi_model::tinymlm_gpu::batch_step(&model, &seqs, d_loss);
             println!(
-                "  anti-vacuity: input {} (exp 1x{}x22={}), ffn {} (exp 1x{}x17={}), mixer {} (exp {})",
+                "  anti-vacuity: input {} (exp 1x{}x22={}), ffn {} (exp 1x{}x17={}), mixer {} (exp {}), head {} (exp 5)",
                 dashi_model::tinymlm_gpu::input_launches(),
                 model.config().n_layers,
                 model.config().n_layers * 22,
@@ -151,7 +152,8 @@ fn main() {
                 model.config().n_layers,
                 model.config().n_layers * 17,
                 dashi_model::tinymlm_gpu::batched_launches(),
-                model.config().n_layers * 2
+                model.config().n_layers * 2,
+                dashi_model::tinymlm_gpu::head_launches()
             );
             // tier-vs-tier: do the two arms produce the SAME (wrong) answer?
             let same = grads_f
