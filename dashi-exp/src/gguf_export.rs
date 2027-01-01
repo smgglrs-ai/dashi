@@ -1,5 +1,41 @@
 //! The GGUF exporter — the dashi-trains-tempura-serves bridge (dashi #2
-//! rung 2).
+//! rung 2; the TinyMLM arm is dashi #4 rung M2).
+//!
+//! Two arms:
+//!
+//! - **TinyModel-ternary** (the validated arm, unchanged): a llama-arch
+//!   GGUF v3 that tempura serves through its validated `forward_quantized`
+//!   path with ZERO tempura-side changes.
+//! - **TinyMLM** (the M2 arm, this round): a `matmulfree`-arch GGUF v3 —
+//!   the MLGRU bridge's export contract. The FFN half reuses the
+//!   validated llama-SwiGLU ternary mapping VERBATIM (gate/up/down TQ2_0
+//!   in the ggml stride geometry, every block scale = f16(the per-tensor
+//!   absmean), never re-quantized per block); the mixer half is NEW
+//!   tensor surface (4 TQ2_0 projections + 4 gains + 4 biases per layer).
+//!   The exported codes ARE the trained forward's codes: the model's
+//!   `QuantW::of` (tiny.rs:220) and the exporter both call
+//!   `dashi_kernels::ternary::ternarize` — one function, identical by
+//!   construction.
+//!
+//! The M2 contract's three silent-corruption points, addressed by
+//! construction and pinned by tests:
+//!
+//! 1. **The arch key is `matmulfree`, never a llama fallthrough.**
+//!    tempura's `Architecture::from_gguf_name` ends in
+//!    `_ => Architecture::Llama` (config.rs:387 at fa5a3640) — an
+//!    unmapped arch string would SILENTLY build a transformer forward
+//!    over recurrent weights. The file carries the distinct key; the
+//!    test pins `general.architecture == "matmulfree"` and the absence
+//!    of any `llama.*` KV. The M3 loader (tempura #62) must match the
+//!    key exactly — and refuse unknown keys.
+//! 2. **NO positional machinery.** The llama arm needed
+//!    `rope.dimension_count = 0` (the validated trick); the matmulfree
+//!    arm has no RoPE at all — the recurrence's state carries position
+//!    implicitly. The KV set carries ZERO rope/positional keys, pinned
+//!    by test: nothing a loader could inherit a rotation from.
+//! 3. **h_{-1} = 0 is EXPLICIT contract, not assumption.**
+//!    `matmulfree.mixer.initial_state = "zeros"` — the M3 loader
+//!    matches the value exactly and fails closed on anything else.
 //!
 //! Exports a trained ternary TinyModel as a llama-arch GGUF v3 file that
 //! tempura serves through its validated `forward_quantized` path with
@@ -48,6 +84,41 @@
 //! fastest) IS dashi's ParamStore row-major [out][in] order — the
 //! weight bytes and the TQ2_0 block linearization copy position for
 //! position, no transposes anywhere.
+//!
+//! ## The TinyMLM arm's tensor inventory (the M3 loader's contract)
+//!
+//! Per layer 20 tensors (mixer_norm + 4·(proj, gain, bias) + ffn_norm +
+//! 3·(proj, gain)); whole model `1 + 20·L + 2`, staged in this FIXED
+//! order for reproducible bytes (the loader is name-keyed):
+//!
+//! | dashi param (shape) | GGUF tensor | type |
+//! |---|---|---|
+//! | tok_emb [vocab,d] | `token_embd.weight` | F32 |
+//! | l{l}.attn_norm [d] | `blk.{l}.mixer_norm.weight` | F32 |
+//! | l{l}.mixer.w_{f,c,g,o} [d,d] | `blk.{l}.mlgru_{f,c,g,o}.weight` | TQ2_0 |
+//! | l{l}.mixer.gain_{f,c,g,o} [d] | `blk.{l}.mlgru_{f,c,g,o}_sub_norm.weight` | F32 |
+//! | l{l}.mixer.b_{f,c,g,o} [d] | `blk.{l}.mlgru_{f,c,g,o}.bias` | F32 |
+//! | l{l}.ffn_norm [d] | `blk.{l}.ffn_norm.weight` | F32 |
+//! | l{l}.ffn.w_gate [f,d] | `blk.{l}.ffn_gate.weight` | TQ2_0 |
+//! | l{l}.ffn.gain_gate [d] | `blk.{l}.ffn_gate_sub_norm.weight` | F32 |
+//! | l{l}.ffn.w_up [f,d] | `blk.{l}.ffn_up.weight` | TQ2_0 |
+//! | l{l}.ffn.gain_up [d] | `blk.{l}.ffn_up_sub_norm.weight` | F32 |
+//! | l{l}.ffn.w_down [d,f] | `blk.{l}.ffn_down.weight` | TQ2_0 |
+//! | l{l}.ffn.gain_down [f] | `blk.{l}.ffn_down_sub_norm.weight` | F32 |
+//! | final_norm [d] | `output_norm.weight` | F32 |
+//! | lm_head [vocab,d] | `output.weight` | F32 |
+//!
+//! Naming decisions (recorded before the code, dashi #4
+//! issuecomment-8289961515): every ternary projection `P` carries
+//! `P_sub_norm` — BitLinear's internal RMSNorm gain, applied to P's
+//! input: the trained placement BY CONSTRUCTION (the validated
+//! `ffn_sub_norm` mechanism extended uniformly to all 7 sites, 4 mixer +
+//! 3 FFN). `mixer_norm`, NOT `attn_norm` — there is no attention; no
+//! llama assumptions leak into the file. The FFN projection names STAY
+//! the llama ones so the M3 loader can reuse the SwiGLU branch
+//! machinery. The mixer projections' shapes at the anchor (d=128) ride
+//! the f32-dequant loader route (the recorded row-multiple grain: both
+//! TQ2_0 extents must be ≡ 0 mod 256 for the typed trit-dot/Q8K route).
 
 use std::io::Write;
 use std::path::Path;
@@ -55,6 +126,7 @@ use std::path::Path;
 use dashi_kernels::ternary::ternarize;
 use dashi_model::checkpoint::{Checkpoint, LoadedCheckpoint};
 use dashi_model::tiny::{TinyConfig, TinyModel};
+use dashi_model::tinymlm::{TinyMLM, TinyMLMConfig};
 
 /// GGUF constants (tempura's gguf_loader is the reader of record).
 const GGUF_MAGIC: u32 = 0x4655_4747;
@@ -529,6 +601,56 @@ fn put_kv_value_only(b: &mut Vec<u8>, val: &KvVal) {
     }
 }
 
+/// Serialize the staged tensors + KV pairs as a GGUF v3 file (the
+/// writer both arms share; the byte layout is the loader contract —
+/// see the module docs).
+fn write_gguf_file(
+    tensors: &[StagedTensor],
+    kvs: &[(String, KvVal)],
+    path: &Path,
+) -> Result<(), String> {
+    let mut head = Vec::new();
+    put_u32(&mut head, GGUF_MAGIC);
+    put_u32(&mut head, GGUF_VERSION);
+    put_u64(&mut head, tensors.len() as u64);
+    put_u64(&mut head, kvs.len() as u64);
+    for (k, v) in kvs {
+        put_kv(&mut head, k, v);
+    }
+    // tensor infos: offsets are RELATIVE to the 32-byte-aligned data
+    // start, tensors laid out CONTIGUOUSLY (the loader derives byte
+    // sizes from adjacent offsets — any padding would corrupt sizes)
+    let mut info = Vec::new();
+    let mut rel = 0u64;
+    for t in tensors {
+        put_str(&mut info, &t.name);
+        put_u32(&mut info, t.dims.len() as u32);
+        for &dim in &t.dims {
+            put_u64(&mut info, dim);
+        }
+        put_u32(&mut info, t.ggml_type);
+        put_u64(&mut info, rel);
+        rel += t.data.len() as u64;
+    }
+    let data_start = (head.len() + info.len()).div_ceil(GGUF_ALIGNMENT) * GGUF_ALIGNMENT;
+    let mut file = Vec::with_capacity(data_start + rel as usize);
+    file.extend_from_slice(&head);
+    file.extend_from_slice(&info);
+    file.resize(data_start, 0);
+    for t in tensors {
+        file.extend_from_slice(&t.data);
+    }
+    assert_eq!(
+        file.len(),
+        data_start + rel as usize,
+        "trailing bytes would corrupt the last tensor's size"
+    );
+
+    let mut f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    f.write_all(&file).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Export the model to `path` as a llama-arch GGUF v3. Fails closed on
 /// any non-ternary config (the export IS the ternary weight path — an
 /// f32 model has no codes to pack) and on IO errors.
@@ -544,46 +666,7 @@ pub fn export_gguf(model: &TinyModel, flavor: ExportFlavor, path: &Path) -> Resu
     let tensors = stage_tensors(model, flavor)?;
     let kvs = metadata_kvs(config);
 
-    let mut head = Vec::new();
-    put_u32(&mut head, GGUF_MAGIC);
-    put_u32(&mut head, GGUF_VERSION);
-    put_u64(&mut head, tensors.len() as u64);
-    put_u64(&mut head, kvs.len() as u64);
-    for (k, v) in &kvs {
-        put_kv(&mut head, k, v);
-    }
-    // tensor infos: offsets are RELATIVE to the 32-byte-aligned data
-    // start, tensors laid out CONTIGUOUSLY (the loader derives byte
-    // sizes from adjacent offsets — any padding would corrupt sizes)
-    let mut info = Vec::new();
-    let mut rel = 0u64;
-    for t in &tensors {
-        put_str(&mut info, &t.name);
-        put_u32(&mut info, t.dims.len() as u32);
-        for &dim in &t.dims {
-            put_u64(&mut info, dim);
-        }
-        put_u32(&mut info, t.ggml_type);
-        put_u64(&mut info, rel);
-        rel += t.data.len() as u64;
-    }
-    let data_start = (head.len() + info.len()).div_ceil(GGUF_ALIGNMENT) * GGUF_ALIGNMENT;
-    let mut file = Vec::with_capacity(data_start + rel as usize);
-    file.extend_from_slice(&head);
-    file.extend_from_slice(&info);
-    file.resize(data_start, 0);
-    for t in &tensors {
-        file.extend_from_slice(&t.data);
-    }
-    assert_eq!(
-        file.len(),
-        data_start + rel as usize,
-        "trailing bytes would corrupt the last tensor's size"
-    );
-
-    let mut f = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    f.write_all(&file).map_err(|e| e.to_string())?;
-    Ok(())
+    write_gguf_file(&tensors, &kvs, path)
 }
 
 /// Load a ternary TinyModel from a DSHK checkpoint (v1/v2/v3; the
@@ -600,6 +683,609 @@ pub fn load_model_from_checkpoint(path: &Path) -> Result<TinyModel, String> {
         LoadedCheckpoint::V1(c) => c.params,
     };
     Ok(TinyModel::from_params(config, params))
+}
+
+// ---------------------------------------------------------------------------
+// The TinyMLM arm (dashi #4 rung M2) — the `matmulfree` GGUF contract.
+// ---------------------------------------------------------------------------
+
+/// The MLGRU arch key — tempura #62's name, the exporter/loader
+/// agreement. NEVER "llama": tempura's `from_gguf_name` falls through
+/// unknown arch strings to `Architecture::Llama` (the silent-corruption
+/// point 1); the distinct key + the M3 explicit arm close it.
+pub const MLM_ARCH_KEY: &str = "matmulfree";
+
+/// Stage the TinyMLM's full tensor map in the FIXED documented order
+/// (the module-doc inventory). The FFN half reuses the validated
+/// llama-SwiGLU ternary mapping verbatim; the mixer half is the new
+/// surface.
+fn stage_tensors_mlm(model: &TinyMLM, flavor: ExportFlavor) -> Result<Vec<StagedTensor>, String> {
+    let config = model.config();
+    let d = config.d_model;
+    let f = config.d_ff;
+    let vocab = config.vocab;
+    let params = &model.params;
+
+    let mut out: Vec<StagedTensor> = Vec::new();
+    // F32 tensor: dims ne=[inner, outer], row-major data (the shared
+    // helper grammar — the tinymlm arm has no biases on the FFN side
+    // and no sub-norm on the outer norms, so both helpers are local)
+    fn f32_tensor(out: &mut Vec<StagedTensor>, name: String, dims: Vec<u64>, weights: &[f32]) {
+        let mut data = Vec::with_capacity(weights.len() * 4);
+        for &w in weights {
+            data.extend_from_slice(&w.to_bits().to_le_bytes());
+        }
+        out.push(StagedTensor {
+            name,
+            dims,
+            ggml_type: GGML_F32,
+            data,
+        });
+    }
+    // A BitLinear projection: latent → codes + absmean scale (the SAME
+    // `ternarize` the forward's QuantW::of calls), then the flavor's
+    // payload. dims ne=[k, n] for dashi's row-major [n][k].
+    fn ternary(
+        out: &mut Vec<StagedTensor>,
+        name: String,
+        n: usize,
+        k: usize,
+        latent: &[f32],
+        flavor: ExportFlavor,
+    ) -> Result<(), String> {
+        if latent.len() != n * k {
+            return Err(format!(
+                "{name}: {} elements, expected {n}x{k}",
+                latent.len()
+            ));
+        }
+        let mut scale = 0.0f32;
+        let mut codes = vec![0i8; n * k];
+        ternarize(latent, &mut scale, &mut codes);
+        match flavor {
+            ExportFlavor::F32 => {
+                let dequant: Vec<f32> = codes.iter().map(|&c| c as f32 * scale).collect();
+                f32_tensor(out, name, vec![k as u64, n as u64], &dequant);
+            }
+            ExportFlavor::Tq2_0 => {
+                // The recorded row-multiple grain (dashi #2 rung 3): the
+                // typed consume path needs BOTH extents ≡ 0 mod 256. The
+                // anchor shape (d=128) violates k — the file still
+                // exports and rides the f32-dequant loader route; say so
+                // loudly, never silently.
+                if n % 256 != 0 || k % 256 != 0 {
+                    eprintln!(
+                        "export: {name} is [{n}x{k}] — TQ2_0 rows must be ≡ 0 mod 256 for the \
+                         typed serving route (trit-dot + Q8K activations); this file will serve \
+                         only through the f32-dequant loader route"
+                    );
+                }
+                let mut data = Vec::new();
+                pack_tq2_0(&codes, scale, &mut data);
+                out.push(StagedTensor {
+                    name,
+                    dims: vec![k as u64, n as u64],
+                    ggml_type: GGML_TQ2_0,
+                    data,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    f32_tensor(
+        &mut out,
+        "token_embd.weight".into(),
+        vec![d as u64, vocab as u64],
+        params.view("tok_emb"),
+    );
+    for l in 0..config.n_layers {
+        let p = format!("blk.{l}");
+        // the mixer half: outer norm + 4 BitLinears (weight, gain, bias)
+        f32_tensor(
+            &mut out,
+            format!("{p}.mixer_norm.weight"),
+            vec![d as u64],
+            params.view(&format!("l{l}.attn_norm")),
+        );
+        for g in ["f", "c", "g", "o"] {
+            ternary(
+                &mut out,
+                format!("{p}.mlgru_{g}.weight"),
+                d,
+                d,
+                params.view(&format!("l{l}.mixer.w_{g}")),
+                flavor,
+            )?;
+            f32_tensor(
+                &mut out,
+                format!("{p}.mlgru_{g}_sub_norm.weight"),
+                vec![d as u64],
+                params.view(&format!("l{l}.mixer.gain_{g}")),
+            );
+            f32_tensor(
+                &mut out,
+                format!("{p}.mlgru_{g}.bias"),
+                vec![d as u64],
+                params.view(&format!("l{l}.mixer.b_{g}")),
+            );
+        }
+        // the FFN half: the validated llama-SwiGLU ternary mapping —
+        // llama names, [out,in] geometry, gains as the sub-norm
+        // mechanism at the trained (BitLinear-internal) placement
+        f32_tensor(
+            &mut out,
+            format!("{p}.ffn_norm.weight"),
+            vec![d as u64],
+            params.view(&format!("l{l}.ffn_norm")),
+        );
+        ternary(
+            &mut out,
+            format!("{p}.ffn_gate.weight"),
+            f,
+            d,
+            params.view(&format!("l{l}.ffn.w_gate")),
+            flavor,
+        )?;
+        f32_tensor(
+            &mut out,
+            format!("{p}.ffn_gate_sub_norm.weight"),
+            vec![d as u64],
+            params.view(&format!("l{l}.ffn.gain_gate")),
+        );
+        ternary(
+            &mut out,
+            format!("{p}.ffn_up.weight"),
+            f,
+            d,
+            params.view(&format!("l{l}.ffn.w_up")),
+            flavor,
+        )?;
+        f32_tensor(
+            &mut out,
+            format!("{p}.ffn_up_sub_norm.weight"),
+            vec![d as u64],
+            params.view(&format!("l{l}.ffn.gain_up")),
+        );
+        ternary(
+            &mut out,
+            format!("{p}.ffn_down.weight"),
+            d,
+            f,
+            params.view(&format!("l{l}.ffn.w_down")),
+            flavor,
+        )?;
+        f32_tensor(
+            &mut out,
+            format!("{p}.ffn_down_sub_norm.weight"),
+            vec![f as u64],
+            params.view(&format!("l{l}.ffn.gain_down")),
+        );
+    }
+    f32_tensor(
+        &mut out,
+        "output_norm.weight".into(),
+        vec![d as u64],
+        params.view("final_norm"),
+    );
+    f32_tensor(
+        &mut out,
+        "output.weight".into(),
+        vec![d as u64, vocab as u64],
+        params.view("lm_head"),
+    );
+    Ok(out)
+}
+
+/// The matmulfree KV set: dims, the shared RMSNorm epsilon, the
+/// EXPLICIT initial-state convention (corruption point 3), the
+/// synthetic tokenizer block — and, by absence, NO positional
+/// machinery (corruption point 2: nothing a loader could inherit a
+/// rotation from; pinned by test).
+fn metadata_kvs_mlm(config: &TinyMLMConfig) -> Vec<(String, KvVal)> {
+    let vocab = config.vocab;
+    let mut tokens: Vec<KvVal> = Vec::with_capacity(vocab);
+    let mut scores: Vec<KvVal> = Vec::with_capacity(vocab);
+    let mut types: Vec<KvVal> = Vec::with_capacity(vocab);
+    for i in 0..vocab {
+        let s = if i == vocab - 1 {
+            "=".to_string()
+        } else {
+            i.to_string()
+        };
+        tokens.push(KvVal::String(s));
+        scores.push(KvVal::F32(0.0));
+        types.push(KvVal::I32(1));
+    }
+    vec![
+        (
+            "general.architecture".into(),
+            KvVal::String(MLM_ARCH_KEY.into()),
+        ),
+        ("general.name".into(), KvVal::String("dashi-tinymlm".into())),
+        (
+            "matmulfree.embedding_length".into(),
+            KvVal::U32(config.d_model as u32),
+        ),
+        (
+            "matmulfree.feed_forward_length".into(),
+            KvVal::U32(config.d_ff as u32),
+        ),
+        (
+            "matmulfree.block_count".into(),
+            KvVal::U32(config.n_layers as u32),
+        ),
+        ("matmulfree.vocab_size".into(), KvVal::U32(vocab as u32)),
+        (
+            "matmulfree.context_length".into(),
+            KvVal::U32(config.max_seq as u32),
+        ),
+        // governs EVERY RMSNorm: the block norms AND the 7 BitLinear
+        // gains (one EPS, tinymlm.rs:167)
+        ("matmulfree.layer_norm_rms_epsilon".into(), KvVal::F32(1e-6)),
+        // corruption point 3: h_{-1} = 0 as machine-checkable contract.
+        // The M3 loader matches "zeros" exactly and FAILS CLOSED on any
+        // other value — the convention is never an assumption.
+        (
+            "matmulfree.mixer.initial_state".into(),
+            KvVal::String("zeros".into()),
+        ),
+        ("tokenizer.ggml.model".into(), KvVal::String("llama".into())),
+        (
+            "tokenizer.ggml.tokens".into(),
+            KvVal::Array(KV_STRING, tokens),
+        ),
+        ("tokenizer.ggml.scores".into(), KvVal::Array(KV_F32, scores)),
+        ("tokenizer.ggml.types".into(), KvVal::Array(KV_I32, types)),
+    ]
+}
+
+/// Export a TinyMLM to `path` as a `matmulfree`-arch GGUF v3 (dashi #4
+/// rung M2). Fails closed on IO errors and any shape/view mismatch.
+pub fn export_gguf_mlm(model: &TinyMLM, flavor: ExportFlavor, path: &Path) -> Result<(), String> {
+    let tensors = stage_tensors_mlm(model, flavor)?;
+    let kvs = metadata_kvs_mlm(model.config());
+    write_gguf_file(&tensors, &kvs, path)
+}
+
+/// Load a TinyMLM from a DSHK checkpoint. The v3 header encodes the
+/// SHARED shape only (tiny_config's 8 slots — the model kind lives in
+/// the run manifest, the BOM discipline), so the TinyMLMConfig rebuilds
+/// from the overlapping fields (vocab, d_model, n_layers, d_ff,
+/// max_seq, seed); `n_heads`/`ternary` are Tiny-model fields, unused
+/// here. Fails closed on a param-count mismatch — the shape is the
+/// contract, never silently scrambled.
+pub fn load_mlm_from_checkpoint(path: &Path) -> Result<TinyMLM, String> {
+    let ck = Checkpoint::load(path).map_err(|e| e.to_string())?;
+    let (tiny_config, params) = match ck {
+        LoadedCheckpoint::V2(c) => (c.config, c.params),
+        LoadedCheckpoint::V1(c) => (c.config, c.params),
+    };
+    let config = TinyMLMConfig {
+        vocab: tiny_config.vocab,
+        d_model: tiny_config.d_model,
+        n_layers: tiny_config.n_layers,
+        d_ff: tiny_config.d_ff,
+        max_seq: tiny_config.max_seq,
+        seed: tiny_config.seed,
+    };
+    let model = TinyMLM::new(config.clone());
+    if model.params.param_count() != params.len() {
+        return Err(format!(
+            "{} carries {} parameters, a tinymlm at d={} f={} L={} vocab={} wants {} — pass \
+             --model tiny (the header does not record the model kind; the manifest does)",
+            path.display(),
+            params.len(),
+            config.d_model,
+            config.d_ff,
+            config.n_layers,
+            config.vocab,
+            model.params.param_count()
+        ));
+    }
+    Ok(TinyMLM::from_params(config, params))
+}
+
+/// The round-trip gate (fail closed): re-read the exported file with the
+/// minimal reader and verify EVERY tensor against the model —
+///
+/// - the F32 tensors bit-equal the checkpoint's parameter slices;
+/// - the TQ2_0 tensors unpack (the stride geometry) to EXACTLY the
+///   codes `ternarize` produces from the latents (the trained forward's
+///   codes — QuantW::of and this both call it), every block's f16
+///   scale == f16(the per-tensor absmean);
+/// - the F32 flavor's dequantized projections == `trit · f32(scale)`.
+///
+/// This is the M2 form of the loader round-trip gate (the tempura
+/// read-back is M3's bridge oracle); `--verify` on the CLI is the
+/// receipts mechanism.
+pub fn verify_mlm_round_trip(
+    model: &TinyMLM,
+    flavor: ExportFlavor,
+    path: &Path,
+) -> Result<(), String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let parsed = parse_gguf(&data)?;
+    let config = model.config();
+    let params = &model.params;
+
+    // the corruption-point pins, re-checked on the artifact (not only
+    // in the tests): the arch key, the initial state, no rope KVs
+    let arch = parsed
+        .kv_string("general.architecture")
+        .ok_or("general.architecture missing")?;
+    if arch != MLM_ARCH_KEY {
+        return Err(format!("arch key is {arch:?}, want {MLM_ARCH_KEY:?}"));
+    }
+    let init = parsed
+        .kv_string("matmulfree.mixer.initial_state")
+        .ok_or("matmulfree.mixer.initial_state missing")?;
+    if init != "zeros" {
+        return Err(format!("initial_state is {init:?}, want \"zeros\""));
+    }
+    if parsed
+        .kvs
+        .iter()
+        .any(|(k, _)| k.contains("rope") || k.contains("position") || k.starts_with("llama."))
+    {
+        return Err("positional/llama KVs present in a matmulfree file".into());
+    }
+
+    // index the tensor data by name (the loader is name-keyed)
+    let find = |name: &str| -> Result<(Vec<u64>, u32, &[u8]), String> {
+        let (_, dims, ty, span) = parsed
+            .tensor(name)
+            .ok_or_else(|| format!("tensor {name:?} missing"))?;
+        Ok((dims.to_vec(), *ty, &data[span.0..span.1]))
+    };
+    let check_f32 = |name: &str, want: &[f32]| -> Result<(), String> {
+        let (dims, ty, bytes) = find(name)?;
+        if ty != GGML_F32 {
+            return Err(format!("{name}: type {ty}, want F32"));
+        }
+        if dims.iter().product::<u64>() != want.len() as u64 {
+            return Err(format!(
+                "{name}: {} elems, want {}",
+                dims.iter().product::<u64>(),
+                want.len()
+            ));
+        }
+        for (i, &w) in want.iter().enumerate() {
+            let got = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+            if got.to_bits() != w.to_bits() {
+                return Err(format!("{name}[{i}]: {got:e} != {w:e} (bits)"));
+            }
+        }
+        Ok(())
+    };
+    let check_ternary = |name: &str, latent: &[f32]| -> Result<(), String> {
+        let (dims, ty, bytes) = find(name)?;
+        let mut scale = 0.0f32;
+        let mut codes = vec![0i8; latent.len()];
+        ternarize(latent, &mut scale, &mut codes);
+        match flavor {
+            ExportFlavor::Tq2_0 => {
+                if ty != GGML_TQ2_0 {
+                    return Err(format!("{name}: type {ty}, want TQ2_0"));
+                }
+                if dims.iter().product::<u64>() != latent.len() as u64 {
+                    return Err(format!(
+                        "{name}: {} elems, want {}",
+                        dims.iter().product::<u64>(),
+                        latent.len()
+                    ));
+                }
+                // unpack every element through the stride geometry
+                for (e, &want_code) in codes.iter().enumerate() {
+                    let b = e / 256;
+                    let r = e % 256;
+                    let (g, l, m) = (r / 128, (r % 128) / 32, r % 32);
+                    let byte = bytes[b * 66 + g * 32 + m];
+                    let trit = ((byte >> (2 * l)) & 3) as i32 - 1;
+                    if trit as i8 != want_code {
+                        return Err(format!("{name}[{e}]: trit {trit}, want {want_code}"));
+                    }
+                }
+                // every block's f16 scale == f16(the absmean)
+                let want_d = f32_to_f16_bits(scale);
+                for b in 0..latent.len() / 256 {
+                    let got = u16::from_le_bytes([bytes[b * 66 + 64], bytes[b * 66 + 65]]);
+                    if got != want_d {
+                        return Err(format!(
+                            "{name} block {b}: scale {got:#06x}, want {want_d:#06x}"
+                        ));
+                    }
+                }
+            }
+            ExportFlavor::F32 => {
+                if ty != GGML_F32 {
+                    return Err(format!("{name}: type {ty}, want F32"));
+                }
+                for (i, &c) in codes.iter().enumerate() {
+                    let got = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+                    let want = c as f32 * scale;
+                    if got.to_bits() != want.to_bits() {
+                        return Err(format!("{name}[{i}]: {got:e} != {want:e} (dequant bits)"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+
+    check_f32("token_embd.weight", params.view("tok_emb"))?;
+    for l in 0..config.n_layers {
+        let p = format!("blk.{l}");
+        check_f32(
+            &format!("{p}.mixer_norm.weight"),
+            params.view(&format!("l{l}.attn_norm")),
+        )?;
+        for g in ["f", "c", "g", "o"] {
+            check_ternary(
+                &format!("{p}.mlgru_{g}.weight"),
+                params.view(&format!("l{l}.mixer.w_{g}")),
+            )?;
+            check_f32(
+                &format!("{p}.mlgru_{g}_sub_norm.weight"),
+                params.view(&format!("l{l}.mixer.gain_{g}")),
+            )?;
+            check_f32(
+                &format!("{p}.mlgru_{g}.bias"),
+                params.view(&format!("l{l}.mixer.b_{g}")),
+            )?;
+        }
+        check_f32(
+            &format!("{p}.ffn_norm.weight"),
+            params.view(&format!("l{l}.ffn_norm")),
+        )?;
+        check_ternary(
+            &format!("{p}.ffn_gate.weight"),
+            params.view(&format!("l{l}.ffn.w_gate")),
+        )?;
+        check_f32(
+            &format!("{p}.ffn_gate_sub_norm.weight"),
+            params.view(&format!("l{l}.ffn.gain_gate")),
+        )?;
+        check_ternary(
+            &format!("{p}.ffn_up.weight"),
+            params.view(&format!("l{l}.ffn.w_up")),
+        )?;
+        check_f32(
+            &format!("{p}.ffn_up_sub_norm.weight"),
+            params.view(&format!("l{l}.ffn.gain_up")),
+        )?;
+        check_ternary(
+            &format!("{p}.ffn_down.weight"),
+            params.view(&format!("l{l}.ffn.w_down")),
+        )?;
+        check_f32(
+            &format!("{p}.ffn_down_sub_norm.weight"),
+            params.view(&format!("l{l}.ffn.gain_down")),
+        )?;
+    }
+    check_f32("output_norm.weight", params.view("final_norm"))?;
+    check_f32("output.weight", params.view("lm_head"))?;
+    Ok(())
+}
+
+/// A parsed GGUF file (the minimal reader — mirrors tempura's parser;
+/// test + verification use, never serving).
+struct ParsedGguf {
+    kvs: Vec<(String, String)>,
+    /// (name, dims, ggml type, ABSOLUTE byte range in the file)
+    tensors: Vec<TensorInfo>,
+}
+
+/// One parsed tensor: (name, dims, ggml type, absolute byte range).
+type TensorInfo = (String, Vec<u64>, u32, (usize, usize));
+
+impl ParsedGguf {
+    fn kv_string(&self, key: &str) -> Option<String> {
+        self.kvs
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    }
+
+    fn tensor(&self, name: &str) -> Option<&TensorInfo> {
+        self.tensors.iter().find(|(n, _, _, _)| n == name)
+    }
+}
+
+/// Parse a GGUF v3 file: header, KVs (stringified values), tensor
+/// infos + CONTIGUOUS data spans (the loader's adjacent-offset sizing).
+fn parse_gguf(data: &[u8]) -> Result<ParsedGguf, String> {
+    let mut o = 0usize;
+    let u32le = |d: &[u8], o: &mut usize| -> Result<u32, String> {
+        let v = u32::from_le_bytes(d.get(*o..*o + 4).ok_or("short u32")?.try_into().unwrap());
+        *o += 4;
+        Ok(v)
+    };
+    let u64le = |d: &[u8], o: &mut usize| -> Result<u64, String> {
+        let v = u64::from_le_bytes(d.get(*o..*o + 8).ok_or("short u64")?.try_into().unwrap());
+        *o += 8;
+        Ok(v)
+    };
+    let string = |d: &[u8], o: &mut usize| -> Result<String, String> {
+        let len = u64le(d, o)? as usize;
+        let s = String::from_utf8(d.get(*o..*o + len).ok_or("short string")?.to_vec())
+            .map_err(|e| e.to_string())?;
+        *o += len;
+        Ok(s)
+    };
+    if u32le(data, &mut o)? != GGUF_MAGIC {
+        return Err("bad magic".into());
+    }
+    if u32le(data, &mut o)? != GGUF_VERSION {
+        return Err("bad version".into());
+    }
+    let tensor_count = u64le(data, &mut o)? as usize;
+    let kv_count = u64le(data, &mut o)? as usize;
+    let mut kvs = Vec::new();
+    for _ in 0..kv_count {
+        let k = string(data, &mut o)?;
+        let t = u32le(data, &mut o)?;
+        let v = match t {
+            KV_U32 => format!("{}", u32le(data, &mut o)?),
+            KV_I32 => format!("{}", u32le(data, &mut o)? as i32),
+            KV_F32 => format!("{}", f32::from_bits(u32le(data, &mut o)?)),
+            KV_STRING => string(data, &mut o)?,
+            KV_ARRAY => {
+                let elem = u32le(data, &mut o)?;
+                let n = u64le(data, &mut o)? as usize;
+                let mut vals = Vec::new();
+                for _ in 0..n {
+                    vals.push(match elem {
+                        KV_STRING => string(data, &mut o)?,
+                        KV_F32 => format!("{}", f32::from_bits(u32le(data, &mut o)?)),
+                        KV_I32 | KV_U32 => format!("{}", u32le(data, &mut o)? as i32),
+                        _ => return Err(format!("array elem type {elem}")),
+                    });
+                }
+                format!("[{}]", vals.join(","))
+            }
+            _ => return Err(format!("KV type {t}")),
+        };
+        kvs.push((k, v));
+    }
+    let mut tensors = Vec::new();
+    let mut spans = Vec::new();
+    for _ in 0..tensor_count {
+        let name = string(data, &mut o)?;
+        let n_dims = u32le(data, &mut o)? as usize;
+        let mut dims = Vec::new();
+        for _ in 0..n_dims {
+            dims.push(u64le(data, &mut o)?);
+        }
+        let ty = u32le(data, &mut o)?;
+        let off = u64le(data, &mut o)? as usize;
+        let ne: u64 = dims.iter().product();
+        let size = match ty {
+            GGML_F32 => (ne * 4) as usize,
+            GGML_TQ2_0 => (ne / 256 * 66) as usize,
+            _ => return Err(format!("tensor {name}: type {ty}")),
+        };
+        spans.push((off, size));
+        tensors.push((name, dims, ty, (off, off + size)));
+    }
+    let data_start = o.div_ceil(GGUF_ALIGNMENT) * GGUF_ALIGNMENT;
+    // the contiguity contract: sizes derive from ADJACENT offsets
+    let mut cursor = 0usize;
+    for (off, size) in &spans {
+        if *off != cursor {
+            return Err(format!("tensor offsets not contiguous: {off} != {cursor}"));
+        }
+        cursor += size;
+    }
+    if data_start + cursor != data.len() {
+        return Err("file does not end at the last tensor's last byte".into());
+    }
+    // absolute byte ranges (the info offsets are relative to data_start)
+    for t in &mut tensors {
+        t.3 .0 += data_start;
+        t.3 .1 += data_start;
+    }
+    Ok(ParsedGguf { kvs, tensors })
 }
 
 #[cfg(test)]
@@ -1013,5 +1699,302 @@ mod tests {
             Path::new("/tmp/opencode/nope.gguf")
         )
         .is_err());
+    }
+
+    // ------------------------------------------------------------------
+    // The TinyMLM arm (dashi #4 rung M2) — the matmulfree contract.
+    // ------------------------------------------------------------------
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = if Path::new("/tmp/opencode").is_dir() {
+            "/tmp/opencode".to_string()
+        } else {
+            std::env::temp_dir().to_string_lossy().into_owned()
+        };
+        let path = PathBuf::from(dir).join(format!("dashi-m2-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn mlm_config() -> dashi_model::tinymlm::TinyMLMConfig {
+        dashi_model::tinymlm::TinyMLMConfig {
+            vocab: 16,
+            d_model: 32,
+            n_layers: 2,
+            d_ff: 64,
+            max_seq: 8,
+            seed: 0x0F7,
+        }
+    }
+
+    /// CORRUPTION POINT 1 — the arch key. The exported file's
+    /// `general.architecture` is `matmulfree`, NEVER `llama` (tempura's
+    /// `from_gguf_name` falls unknown strings through to
+    /// `Architecture::Llama` — a silent transformer forward over
+    /// recurrent weights), and the file carries NO `llama.*` KVs to
+    /// inherit llama machinery from.
+    #[test]
+    fn mlm_arch_key_never_falls_through() {
+        let model = TinyMLM::new(mlm_config());
+        let path = scratch("arch-key");
+        let file = path.join("m.gguf");
+        export_gguf_mlm(&model, ExportFlavor::Tq2_0, &file).unwrap();
+        let parsed = parse_gguf(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            parsed.kv_string("general.architecture").unwrap(),
+            MLM_ARCH_KEY
+        );
+        assert_ne!(parsed.kv_string("general.architecture").unwrap(), "llama");
+        assert!(
+            parsed.kvs.iter().all(|(k, _)| !k.starts_with("llama.")),
+            "a matmulfree file must carry zero llama.* KVs"
+        );
+        assert_eq!(parsed.kv_string("general.name").unwrap(), "dashi-tinymlm");
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// CORRUPTION POINT 2 — no positional machinery. The MLGRU has no
+    /// positional encoding (the state carries position implicitly); the
+    /// llama arm needed `rope.dimension_count = 0` to neutralize RoPE,
+    /// this arm must carry NOTHING a loader could inherit a rotation
+    /// from — the absence is the pin.
+    #[test]
+    fn mlm_no_positional_machinery_in_the_kv_set() {
+        let model = TinyMLM::new(mlm_config());
+        let path = scratch("no-rope");
+        let file = path.join("m.gguf");
+        export_gguf_mlm(&model, ExportFlavor::F32, &file).unwrap();
+        let parsed = parse_gguf(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(
+            parsed
+                .kvs
+                .iter()
+                .all(|(k, _)| !k.contains("rope") && !k.contains("position")),
+            "zero rope/positional KVs — found {:?}",
+            parsed
+                .kvs
+                .iter()
+                .filter(|(k, _)| k.contains("rope") || k.contains("position"))
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// CORRUPTION POINT 3 — the initial state. h_{-1} = 0 is EXPLICIT
+    /// machine-checkable contract (`matmulfree.mixer.initial_state =
+    /// "zeros"`), never a loader-side assumption; the M3 loader matches
+    /// the value exactly and fails closed on anything else.
+    #[test]
+    fn mlm_initial_state_is_explicit_zeros() {
+        let model = TinyMLM::new(mlm_config());
+        let path = scratch("init-state");
+        let file = path.join("m.gguf");
+        export_gguf_mlm(&model, ExportFlavor::Tq2_0, &file).unwrap();
+        let parsed = parse_gguf(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            parsed.kv_string("matmulfree.mixer.initial_state").unwrap(),
+            "zeros"
+        );
+        // the dims contract the M3 loader reads
+        assert_eq!(
+            parsed.kv_string("matmulfree.embedding_length").unwrap(),
+            "32"
+        );
+        assert_eq!(
+            parsed.kv_string("matmulfree.feed_forward_length").unwrap(),
+            "64"
+        );
+        assert_eq!(parsed.kv_string("matmulfree.block_count").unwrap(), "2");
+        assert_eq!(parsed.kv_string("matmulfree.vocab_size").unwrap(), "16");
+        assert_eq!(parsed.kv_string("matmulfree.context_length").unwrap(), "8");
+        assert_eq!(
+            parsed
+                .kv_string("matmulfree.layer_norm_rms_epsilon")
+                .unwrap(),
+            format!("{}", 1e-6f32)
+        );
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// The tensor inventory + the round-trip gate at the small shape,
+    /// BOTH flavors: the fixed documented order, the exact names, dims,
+    /// types, the loader's contiguity sizing — and every tensor
+    /// re-reads bit-faithfully (`verify_mlm_round_trip`): the F32
+    /// tensors equal the checkpoint bits, the TQ2_0 codes equal
+    /// `ternarize`'s (the trained forward's — QuantW::of calls it too),
+    /// every block scale = f16(the per-tensor absmean).
+    #[test]
+    fn mlm_tensor_inventory_round_trips_both_flavors() {
+        let model = TinyMLM::new(mlm_config());
+        let path = scratch("inventory");
+        for flavor in [ExportFlavor::F32, ExportFlavor::Tq2_0] {
+            let file = path.join(format!("{flavor:?}.gguf"));
+            export_gguf_mlm(&model, flavor, &file).unwrap();
+            let parsed = parse_gguf(&std::fs::read(&file).unwrap()).unwrap();
+
+            // the FIXED order (the module-doc inventory): 1 + 17·L + 2
+            let mut want: Vec<String> = vec!["token_embd.weight".into()];
+            for l in 0..2 {
+                let p = format!("blk.{l}");
+                want.push(format!("{p}.mixer_norm.weight"));
+                for g in ["f", "c", "g", "o"] {
+                    want.push(format!("{p}.mlgru_{g}.weight"));
+                    want.push(format!("{p}.mlgru_{g}_sub_norm.weight"));
+                    want.push(format!("{p}.mlgru_{g}.bias"));
+                }
+                want.push(format!("{p}.ffn_norm.weight"));
+                want.push(format!("{p}.ffn_gate.weight"));
+                want.push(format!("{p}.ffn_gate_sub_norm.weight"));
+                want.push(format!("{p}.ffn_up.weight"));
+                want.push(format!("{p}.ffn_up_sub_norm.weight"));
+                want.push(format!("{p}.ffn_down.weight"));
+                want.push(format!("{p}.ffn_down_sub_norm.weight"));
+            }
+            want.push("output_norm.weight".into());
+            want.push("output.weight".into());
+            let got: Vec<&str> = parsed.tensors.iter().map(|(n, ..)| n.as_str()).collect();
+            assert_eq!(got, want, "the staged order is the documented contract");
+            // per layer: mixer_norm + 4·(proj, gain, bias) + ffn_norm
+            // + 3·(proj, gain) = 20 tensors
+            assert_eq!(got.len(), 1 + 20 * 2 + 2);
+
+            // dims + types at the shape (ne = [inner, outer])
+            for (name, dims, ty, _) in &parsed.tensors {
+                let want_dims: Vec<u64> = match name.as_str() {
+                    n if n.contains("mlgru_")
+                        && n.ends_with(".weight")
+                        && !n.contains("sub_norm") =>
+                    {
+                        vec![32, 32]
+                    }
+                    n if n.ends_with("_sub_norm.weight") => {
+                        if n.contains("ffn_down") {
+                            vec![64]
+                        } else {
+                            vec![32]
+                        }
+                    }
+                    n if n.starts_with("token_embd.") || n.starts_with("output.") => vec![32, 16],
+                    n if n.ends_with("ffn_gate.weight") || n.ends_with("ffn_up.weight") => {
+                        vec![32, 64]
+                    }
+                    n if n.ends_with("ffn_down.weight") => vec![64, 32],
+                    _ => vec![32],
+                };
+                assert_eq!(dims, &want_dims, "{name}");
+                let want_ty = match flavor {
+                    ExportFlavor::F32 => GGML_F32,
+                    ExportFlavor::Tq2_0 => {
+                        let is_projection = !name.contains("sub_norm")
+                            && !name.contains("bias")
+                            && !name.contains("norm.weight")
+                            && !name.starts_with("token_embd.")
+                            && !name.starts_with("output.");
+                        if is_projection {
+                            GGML_TQ2_0
+                        } else {
+                            GGML_F32
+                        }
+                    }
+                };
+                assert_eq!(*ty, want_ty, "{name}");
+            }
+            // 14 TQ2_0 tensors at this shape (7 projections × 2 layers)
+            if flavor == ExportFlavor::Tq2_0 {
+                assert_eq!(
+                    parsed
+                        .tensors
+                        .iter()
+                        .filter(|(_, _, ty, _)| *ty == GGML_TQ2_0)
+                        .count(),
+                    14
+                );
+            }
+
+            // THE round-trip gate — every tensor, bit-faithful
+            verify_mlm_round_trip(&model, flavor, &file).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// The d=256 grain-legal shape (dashi #2 rung 3's finding, the
+    /// d256-arm contract extended to tinymlm): every TQ2_0 tensor's
+    /// extents ≡ 0 mod 256 on BOTH axes — the file the typed serving
+    /// route (trit-dot + Q8K activations) consumes.
+    #[test]
+    fn mlm_tq2_0_row_grain_at_the_d256_shape() {
+        let config = dashi_model::tinymlm::TinyMLMConfig {
+            vocab: 98,
+            d_model: 256,
+            n_layers: 2,
+            d_ff: 512,
+            max_seq: 8,
+            seed: 0x0F7,
+        };
+        let model = TinyMLM::new(config);
+        let path = scratch("d256");
+        let file = path.join("d256-tq2.gguf");
+        export_gguf_mlm(&model, ExportFlavor::Tq2_0, &file).unwrap();
+        let parsed = parse_gguf(&std::fs::read(&file).unwrap()).unwrap();
+        let mut tq = 0usize;
+        for (name, dims, ty, _) in &parsed.tensors {
+            if *ty == GGML_TQ2_0 {
+                tq += 1;
+                let (k, n) = (dims[0] as usize, dims[1] as usize);
+                assert_eq!(
+                    k % 256,
+                    0,
+                    "{name}: reduction dim k={k} must be ≡ 0 mod 256"
+                );
+                assert_eq!(n % 256, 0, "{name}: output dim n={n} must be ≡ 0 mod 256");
+            }
+        }
+        assert_eq!(tq, 14, "7 ternary projections × 2 layers");
+        verify_mlm_round_trip(&model, ExportFlavor::Tq2_0, &file).unwrap();
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// Byte-determinism: the export is a pure function of (model,
+    /// flavor) — two exports are byte-identical (the cross-host arm of
+    /// this gate runs on the GB10, recorded in the round's receipts).
+    #[test]
+    fn mlm_export_is_byte_deterministic() {
+        let model = TinyMLM::new(mlm_config());
+        let path = scratch("determinism");
+        let a = path.join("a.gguf");
+        let b = path.join("b.gguf");
+        export_gguf_mlm(&model, ExportFlavor::Tq2_0, &a).unwrap();
+        export_gguf_mlm(&model, ExportFlavor::Tq2_0, &b).unwrap();
+        assert_eq!(std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap());
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// The F32 flavor's projections are the dequantized
+    /// `trit · f32(scale)` — stage-1's arch-parity payload; and the
+    /// flavors differ by EXACTLY the one recorded seam (the f16
+    /// rounding of the scale) — nothing else.
+    #[test]
+    fn mlm_f32_flavor_is_the_dequantized_stage1_payload() {
+        let model = TinyMLM::new(mlm_config());
+        let params = &model.params;
+        let path = scratch("f32-payload");
+        let file = path.join("m.gguf");
+        export_gguf_mlm(&model, ExportFlavor::F32, &file).unwrap();
+        let data = std::fs::read(&file).unwrap();
+        let parsed = parse_gguf(&data).unwrap();
+        let (_, dims, ty, span) = parsed.tensor("blk.0.mlgru_f.weight").unwrap();
+        assert_eq!(*ty, GGML_F32);
+        assert_eq!(dims, &vec![32u64, 32u64]);
+        let bytes = &data[span.0..span.1];
+        let mut scale = 0.0f32;
+        let mut codes = vec![0i8; 32 * 32];
+        ternarize(params.view("l0.mixer.w_f"), &mut scale, &mut codes);
+        for (i, &c) in codes.iter().enumerate() {
+            let got = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+            let want = c as f32 * scale;
+            assert_eq!(got.to_bits(), want.to_bits(), "element {i}");
+        }
+        let _ = std::fs::remove_dir_all(&path);
     }
 }

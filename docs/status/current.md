@@ -1,5 +1,62 @@
 # dashi status — current
 
+Last updated: 2027-01-01 late night (dashi #4 **M2 — THE EXPORT RUNG
+LANDED: THE GGUF TINYMLM ARM (`matmulfree`), THE ANCHOR REPLAYED AND
+EXPORTED, ALL GATES GREEN**. The design recorded before the code:
+issuecomment-8289961515; this round's receipts: `results/m2-export/`;
+branch `dashi4-m2-export`, pushed NOT merged (the owner's flip).
+THE CONTRACT: arch key `matmulfree` (tempura#62's speculated name
+ADOPTED — the exporter/loader agreement; NEVER a llama fallthrough —
+tempura's `from_gguf_name` ends `_ => Architecture::Llama`, verified
+read-only @ fa5a3640: "matmulfree" matches no existing arm; M3 grows
+the explicit arm); the FFN half reuses the validated llama-SwiGLU
+ternary mapping VERBATIM (`ffn_gate/ffn_up/ffn_down` TQ2_0, llama
+names, every block scale = f16(the per-tensor absmean), never
+re-quantized); the mixer half is the NEW surface — 4 TQ2_0 projections
++ 4 gains + 4 biases/layer (`blk.{l}.mlgru_{f,c,g,o}` + `_sub_norm` +
+`.bias`); `mixer_norm` NOT `attn_norm` (no llama assumptions leak into
+the file); 20 tensors/layer (1+20L+2 = 43 at the anchor shape);
+emb/lm_head F32 (the paper's split). THE THREE SILENT-CORRUPTION
+POINTS addressed by construction AND pinned by tests: (1) the arch key
+(`general.architecture == "matmulfree"`, zero `llama.*` KVs); (2) ZERO
+rope/positional KVs (the MLGRU state carries position implicitly —
+the absence itself is pinned); (3) h_{-1}=0 EXPLICIT
+(`matmulfree.mixer.initial_state = "zeros"` — the M3 loader's
+fail-closed contract). THE IDENTITY FINDING (the round's recorded
+negative): the anchor is CUTILE-IDENTITY-BOUND, not host-class-bound —
+the feature-off CPU arm replays byte-identically ACROSS HOSTS
+(x86_64 laptop ≡ aarch64 a772: 3612ba39…/67c60ef5…/d0c6dcb7…, its OWN
+trajectory, never the anchor's) while the cutile ON arm reproduces the
+M1a/M1b anchor shas EXACTLY (f8e6208b…/c5d4c42f…/94bd185c…, fresh 0→200
+AND resumed 100→200, anti-vacuity counts exact, wall 50s/30s) —
+"cutile tinymlm is a NEW experiment identity" is a BYTE fact at 200
+steps; the M1b close's "ON≡OFF extended to 200 steps" holds WITHIN the
+cutile identity only (the feature-off arm was never in its scope).
+THE EXPORT GATES: the round-trip VERIFIED at every site (the codes
+re-read bit-faithfully — `ternarize` == the forward's `QuantW::of`,
+one function; every block scale = f16(absmean); every F32 tensor ==
+the checkpoint bits; both flavors); the byte-identity matrix GREEN
+across hosts AND identity-builds (a772-cutile ≡ a772-feature-off ≡
+laptop-x86_64: f32 52b59e4b… / tq2_0 7b6516c7…, each binary's
+identity probed, never assumed — one vacuous-pass worry caught and
+re-gated); 7 new tests (the three pins + the inventory round-trip ×2
+shapes + byte-determinism + the f32 stage-1 payload) — battery 249/0.
+THE ARTIFACTS: `results/tinymlm-anchor-f32.gguf` (2,219,264 B, the
+stage-1 arch-parity file) + `results/tinymlm-anchor-tq2_0.gguf`
+(257,280 B, the stage-2 file of record) from the anchor's step-200.dshk
+(sha-verified c5d4c42f…); at d=128 the TQ2_0 k-axis grain routes the
+file through tempura's f32-dequant loader path (warned per-tensor,
+never silent; a d=256 tinymlm opens the typed route, test-gated). THE
+G5 CROSS-CHECK vs tempura#62's groomed serving surface: MATCH on every
+line (the 4+4+4 mixer surface, the FFN mapping, emb/lm_head F32, the
+arch key, the state convention — `results/m2-export/tempura62-crosscheck.md`).
+NEXT-DECISION (the owner's): M3 — the tempura MLGRU family (tempura#62
+T1: the explicit Architecture arm + the CPU forward + the state
+carrier + the loader against THIS contract, then the bridge oracle's
+band, MEASURED never assumed).
+
+# dashi status — current
+
 Last updated: 2027-01-01 night (dashi #4 **M1b — THE TINYMLM BRIDGE'S
 SECOND RUNG LANDED: THE BATCHED STEP-LEVEL MIXER BRIDGE + THE INPUT
 SIDE + THE IDENTITY-NEUTRAL FFN STRETCH, ALL GATES GREEN, THE ANCHOR

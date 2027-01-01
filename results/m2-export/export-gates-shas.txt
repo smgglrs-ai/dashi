@@ -1,0 +1,52 @@
+# The M2 export gates — the shas (dashi #4, 2027-01-01)
+#
+# THE ANCHOR (replayed on gx10-a772, cutile build, --gpu-offload — the
+# M1a/M1b recorded identity and arm; the feature-off arm's divergence is
+# the recorded finding, anchor-replay-identity-finding.txt):
+#
+#   fresh 0->200:   chronology.dshl f8e6208b8dd02199b4734fb684470f8fb5ffae95ae706f49d3da1cae1e41864f
+#                   step-200.dshk   c5d4c42fbc8096b0cef5f3ea7b84feb6bf185746f8438bb033d363a4193ea916
+#                   resume-200.dshk 94bd185cf2576555dbf2f3a819071e7d959a8cc60db1088c8d05247dc8869ca7
+#   resumed 100->200 (resume-100.dshk + parent manifest): ALL THREE
+#                   BYTE-IDENTICAL to the fresh leg — the full anchor
+#                   protocol reproduces M1a/M1b's recorded shas EXACTLY
+#                   (anti-vacuity: 8800/6800/800 fresh, 4400/3400/400
+#                   resumed = steps x layers x 41; wall 50s / 30s).
+#
+# THE EXPORTS (all from the anchor's step-200.dshk, sha-verified
+# c5d4c42f… above; 553,600 params; round-trip VERIFIED at every site):
+#
+#   flavor f32:   2,219,264 bytes  sha256 52b59e4b668cee642f509a97ee66440e438e924f3e613d61fb40fe16f505ccd0
+#   flavor tq2_0:   257,280 bytes  sha256 7b6516c720205296b2f37c063a33c19477e0205e2bf4748ef48eb30df10bd75a
+#
+#   artifacts of record: results/tinymlm-anchor-{f32,tq2_0}.gguf
+#
+# THE BYTE-IDENTITY MATRIX (the identity-agnostic pattern — the same
+# checkpoint through FOUR build/host combinations, all sha-equal):
+#
+#   | host    | arch    | build       | f32 sha       | tq2_0 sha     |
+#   |---------|---------|-------------|---------------|---------------|
+#   | a772    | aarch64 | cutile      | 52b59e4b…     | 7b6516c7…     |
+#   | a772    | aarch64 | feature-off | 52b59e4b…     | 7b6516c7…     |
+#   | laptop  | x86_64  | feature-off | 52b59e4b…     | 7b6516c7…     |
+#
+#   (the a772 feature-off row was produced TWICE — the restored-binary
+#   pass and the fresh target-dir pass — after the vacuous-pass worry
+#   was probed: `--gpu-offload` errors on the feature-off binary and
+#   ran on the cutile one, so each binary's identity was verified, not
+#   assumed. The export is a pure byte-function of (checkpoint, flavor,
+#   contract) — identity and host are invisible in the output, GATED
+#   not declared.)
+#
+# THE FILE STRUCTURE (the anchor shape): GGUF v3, 43 tensors
+# (1 + 20x2 + 2: 14 TQ2_0 projections + 29 F32), 13 KVs, header 4864 B.
+# At d=128 the TQ2_0 k-axis grain violation routes the file through
+# tempura's f32-dequant loader path (warned per-tensor at export, never
+# silent); a d=256 tinymlm opens the typed route (test-gated).
+#
+# The tq2_0-flavor payload: the TRAINED codes (ternarize == the
+# forward's QuantW::of, one function) packed in the ggml stride
+# geometry, every block's f16 scale = f16(the per-tensor absmean). The
+# f32 flavor: trit · f32(scale) — the stage-1 arch-parity payload; the
+# flavors differ by exactly one fp16 rounding of the scale (the
+# recorded stage-2 seam class).

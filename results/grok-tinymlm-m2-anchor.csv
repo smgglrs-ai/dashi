@@ -1,0 +1,6 @@
+# dashi grokking pilot chronology
+# config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=200 eval_every=1000 ckpt_every=100 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tinymlm resume_every=100
+# host: fdupont-thinkpadx1carbongen13.rmtfr.csb x86_64 | glibc: ldd (GNU libc) 2.44 | rustc: rustc 1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)
+step,train_loss,train_acc,val_loss,val_acc
+0,4.631209,0.011000,4.638121,0.010000
+200,4.576293,0.012000,4.595797,0.009333

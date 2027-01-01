@@ -1,0 +1,48 @@
+# The M2 anchor-replay identity finding (dashi #4, 2027-01-01)
+#
+# The export's source of truth is the M1a/M1b anchor shas:
+#   chronology.dshl f8e6208b8dd02199b4734fb684470f8fb5ffae95ae706f49d3da1cae1e41864f
+#   step-200.dshk   c5d4c42fbc8096b0cef5f3ea7b84feb6bf185746f8438bb033d363a4193ea916
+#   resume-200.dshk 94bd185cf2576555dbf2f3a819071e7d959a8cc60db1088c8d05247dc8869ca7
+#
+# ATTEMPT 1 — the laptop (x86_64, FEATURE-OFF CPU arm), the exact
+# manifest config (every flag default except --model tinymlm --steps 200
+# --eval-every 1000 --checkpoint-every 100 --resume-every 100):
+#   chronology 3612ba39…  step-200 67c60ef5…  resume-200 d0c6dcb7…
+#   ALL THREE MISMATCH. Manifest identity EXACT (fingerprint
+#   0x4558c3d239152736, dataset 0xa826354313de0905, config
+#   0x5ffafbb03b3b6fca) — results/grok-tinymlm-m2-anchor.manifest.
+#
+# ATTEMPT 2 — gx10-a772 (aarch64, the RECORDING HOST CLASS, FEATURE-OFF
+# CPU arm), same config:
+#   chronology 3612ba39…  step-200 67c60ef5…  resume-200 d0c6dcb7…
+#   BYTE-IDENTICAL TO THE LAPTOP (all three shas + the final eval line:
+#   train_loss=4.576293 val_acc=0.0093).
+#
+# THE FINDING (two halves):
+#   1. The FEATURE-OFF CPU arm is CROSS-HOST BIT-REPRODUCIBLE —
+#      x86_64/laptop ≡ aarch64/a772, byte-identical trajectories. The
+#      libm-exp seam does NOT cross the host class on this arm (the
+#      initial hypothesis — host-class-bound replays — is REFUTED by
+#      attempt 2; the laptop replay was not a host effect at all).
+#   2. The anchor is IDENTITY-BOUND, not host-class-bound: the recorded
+#      anchor is the CUTILE identity (M1a: "cutile tinymlm (the
+#      bitexact companion arm)"; M1b: the ON arm) — the groom's
+#      declaration, "a cutile tinymlm run is a NEW experiment identity
+#      … MLGRU keeps libm verbatim on feature-off/f32 builds" — the
+#      seam set extends to the MLGRU-recurrence sites under cutile
+#      (bitexact exp), so a feature-off replay is a DIFFERENT
+#      trajectory BY DECLARATION. Cross-identity byte comparisons are
+#      meaningless; the anchor replays only on a --features cutile
+#      build with --gpu-offload (the recorded arm).
+#
+# COROLLARY FOR THE RECORD (M1b's phrasing, corrected): the det-gate's
+# ON≡OFF bit-identity (8/64/4-step tripwires) holds WITHIN the cutile
+# identity (both arms bitexp at the seam sites); it says nothing about
+# the feature-off identity, which was never gated at 200 steps and does
+# NOT reproduce the anchor (its own cross-host-reproducible trajectory
+# is the shas above). "The det-gate's ON≡OFF extended to 200 steps" is
+# true for the cutile arms only.
+#
+# ATTEMPT 3 — a772 CUTILE build, --gpu-offload (the recorded identity
+# and arm): see m2-cutile-replay.log — the shas the export consumes.

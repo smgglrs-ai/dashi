@@ -366,6 +366,8 @@ fn export_cmd(flags: &[String]) {
     let mut checkpoint: Option<PathBuf> = None;
     let mut flavor = dashi_exp::gguf_export::ExportFlavor::Tq2_0;
     let mut out: Option<PathBuf> = None;
+    let mut model_kind = "tiny".to_string();
+    let mut verify = false;
     let mut it = flags.iter().peekable();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -382,6 +384,16 @@ fn export_cmd(flags: &[String]) {
             "--out" => {
                 out = it.next().map(PathBuf::from);
             }
+            "--model" => {
+                model_kind = it.next().cloned().unwrap_or_default();
+            }
+            // The round-trip gate as receipts: after the export, re-read
+            // the file and verify EVERY tensor against the model (the
+            // M2 form of the loader round-trip gate). tinymlm-only —
+            // the tiny arm is the validated closed surface.
+            "--verify" => {
+                verify = true;
+            }
             other => {
                 eprintln!("export: unknown flag {other:?}");
                 std::process::exit(2);
@@ -392,34 +404,93 @@ fn export_cmd(flags: &[String]) {
         eprintln!("export: --checkpoint <step-N.dshk> is required (a trained ternary model)");
         std::process::exit(2);
     });
-    let out = out.unwrap_or_else(|| {
-        let stem = checkpoint
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        PathBuf::from(format!("results/grok-tern-{stem}.gguf"))
-    });
-    let model = match dashi_exp::gguf_export::load_model_from_checkpoint(&checkpoint) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("export: cannot load {}: {e}", checkpoint.display());
+    match model_kind.as_str() {
+        "tinymlm" => {
+            if verify && flavor != dashi_exp::gguf_export::ExportFlavor::Tq2_0 {
+                eprintln!("export: --verify is the tq2_0 round-trip gate (pass --flavor tq2_0)");
+                std::process::exit(2);
+            }
+            let out = out.unwrap_or_else(|| {
+                let stem = checkpoint
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                PathBuf::from(format!("results/tinymlm-{stem}.gguf"))
+            });
+            let model = match dashi_exp::gguf_export::load_mlm_from_checkpoint(&checkpoint) {
+                Ok(m) => m,
+                Err(e) => {
+                    eprintln!("export: cannot load {}: {e}", checkpoint.display());
+                    std::process::exit(2);
+                }
+            };
+            let n_params = model.params.param_count();
+            match dashi_exp::gguf_export::export_gguf_mlm(&model, flavor, &out) {
+                Ok(()) => {
+                    let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                    println!(
+                        "export: {} ({n_params} params, flavor {:?}) -> {} ({size} bytes)",
+                        checkpoint.display(),
+                        flavor,
+                        out.display()
+                    );
+                    if verify {
+                        match dashi_exp::gguf_export::verify_mlm_round_trip(&model, flavor, &out) {
+                            Ok(()) => println!(
+                                "export: round-trip VERIFIED — every tensor re-reads bit-faithfully"
+                            ),
+                            Err(e) => {
+                                eprintln!("export: round-trip FAILED: {e}");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("export: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "tiny" | "tiny-ternary" => {
+            if verify {
+                eprintln!("export: --verify is the tinymlm arm's gate (the tiny arm is the validated closed surface)");
+                std::process::exit(2);
+            }
+            let out = out.unwrap_or_else(|| {
+                let stem = checkpoint
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                PathBuf::from(format!("results/grok-tern-{stem}.gguf"))
+            });
+            let model = match dashi_exp::gguf_export::load_model_from_checkpoint(&checkpoint) {
+                Ok(m) => m,
+                Err(e) => {
+                    eprintln!("export: cannot load {}: {e}", checkpoint.display());
+                    std::process::exit(2);
+                }
+            };
+            let n_params = model.params.param_count();
+            match dashi_exp::gguf_export::export_gguf(&model, flavor, &out) {
+                Ok(()) => {
+                    let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                    println!(
+                        "export: {} ({n_params} params, flavor {:?}) -> {} ({size} bytes)",
+                        checkpoint.display(),
+                        flavor,
+                        out.display()
+                    );
+                }
+                Err(e) => {
+                    eprintln!("export: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        other => {
+            eprintln!("export: unknown --model {other:?} (expected tiny|tiny-ternary|tinymlm)");
             std::process::exit(2);
-        }
-    };
-    let n_params = model.params.param_count();
-    match dashi_exp::gguf_export::export_gguf(&model, flavor, &out) {
-        Ok(()) => {
-            let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-            println!(
-                "export: {} ({n_params} params, flavor {:?}) -> {} ({size} bytes)",
-                checkpoint.display(),
-                flavor,
-                out.display()
-            );
-        }
-        Err(e) => {
-            eprintln!("export: {e}");
-            std::process::exit(1);
         }
     }
 }

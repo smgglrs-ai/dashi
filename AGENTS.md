@@ -502,6 +502,33 @@ dashi-exp/          the science experiments (binary + lib): grokking on
                     (tempura-kernels' NEON #![feature] gates — x86
                     builds unaffected), and the identity checksums
                     reproduce identically under both toolchains;
+                    export --model tinymlm (2027-01-01, dashi #4 M2 —
+                    the GGUF tinymlm arm, the matmulfree contract; the
+                    full contract lives in gguf_export.rs's module docs
+                    + issuecomment-8289961515): arch key `matmulfree`
+                    NEVER a llama fallthrough (tempura's
+                    from_gguf_name ends `_ => Architecture::Llama`;
+                    "matmulfree" matches no existing arm — tempura#62's
+                    M3 must grow the EXPLICIT arm and match the key
+                    exactly), ZERO rope/positional KVs (the MLGRU state
+                    carries position implicitly; the absence is
+                    test-pinned), h_{-1}=0 EXPLICIT
+                    (matmulfree.mixer.initial_state = "zeros", the
+                    loader's fail-closed contract); the FFN half is the
+                    validated llama-SwiGLU mapping VERBATIM under llama
+                    names, the mixer half is new surface
+                    (mlgru_{f,c,g,o} + _sub_norm + .bias,
+                    mixer_norm NOT attn_norm); the exported codes ARE
+                    the forward's (ternarize == QuantW::of); the
+                    ANCHOR replay is IDENTITY-bound: cutile+--gpu-offload
+                    reproduces the recorded shas (fresh AND resumed),
+                    feature-off replays its own cross-host-reproducible
+                    trajectory — never byte-compare across identities;
+                    export byte-identity is GATED across hosts AND
+                    identity-builds (the probe-the-binary rule: verify
+                    the binary's identity, never trust cargo's
+                    "Finished"); the d=128 TQ2_0 k-grain rides the
+                    f32-dequant route (warned per-tensor);
                     fingerprint subcommand prints the host-class
                     fingerprint + host facts; run writes the BOM manifest
                     (<stem>.manifest, atomic, at launch — dataset hash
