@@ -673,6 +673,36 @@ byte-gate (every standing anchor is a GB10 record). `--no-verify` is
 forbidden for agent commits; a red gate is fixed, never bypassed; a
 missing tool fails the gate closed with its install one-liner.
 
+## Reproducibility across driver upgrades
+
+The owner's 2027-01-01 ruling (the CVE-patching constraint:
+machines must stay updatable): **reproducibility survives driver
+upgrades.** The fingerprints (G5–G16, the det-gate ON≡OFF checksums,
+the host-class fingerprint) must reproduce across driver versions; a
+driver-upgrade fingerprint re-verification is the standing procedure per
+upgrade — and per BOOT into a newly installed kernel/kmod (the
+2027-01-01 upgrade installed kernel 264.29.1 + its NVIDIA kmod while
+grub's saved_entry pinned 264.24.1: the boundary crosses at the boot
+flip, not the install).
+
+The mechanism inventory (`results/driver-independence/`): the numerics
+path is AOT-equivalent by construction — toolkit-compiled cubins
+(tileiras, its sha256 in every cubin cache key), loaded as SASS with NO
+PTX JIT surface (the driver-rejection fallback recompiles via tileiras,
+never a driver JIT) and NO driver-provided math (the bitexact
+transcendentals are in-kernel polynomials; sqrt/divf are pinned IEEE
+ops). Launch/sync/CTA scheduling is proven bit-invisible (the
+ww1/capture/L-B gate evidence). AOT-compiled kernels stay the rule
+wherever construction allows; a new PTX-JIT or driver-math dependency
+in the numerics path is a design regression against this ruling.
+Execution bit-stability across drivers is verified EMPIRICALLY per the
+procedure above — green is recorded; red is a P1 finding root-caused
+against the tileiras sha (toolkit-codegen drift) vs the driver version
+(execution drift). First exercise: the 2027-01-01 81-package CVE
+upgrade — GREEN (every fingerprint + both det-gate checksums reproduced
+through a from-scratch staging + rebuild; the userspace boundary moved,
+the compute stack did not).
+
 ## Conventions
 
 - All commits must be signed off (`git commit -s`)
