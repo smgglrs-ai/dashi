@@ -79,7 +79,7 @@ use cuda_core::{Device, PinnedHostBuffer};
 use cutile::api;
 use cutile::prelude::DeviceOp;
 use cutile::tensor::Tensor;
-use dashi_kernels::cutile_rung4::{attention_backward_bitexact, CutileRung4};
+use dashi_kernels::cutile_rung4::CutileRung4;
 use dashi_kernels::cutile_ternary::{slot_view_f32, slot_view_i8, CutileTernary};
 use dashi_kernels::embedding::{embedding_backward, embedding_forward};
 
@@ -628,11 +628,17 @@ impl GpuOffload {
 
         // host caches the backward needs (the STE x-operands and the
         // rmsnorm x-operands stay device)
+        // SPIKE-B note: the qkv readback (D2H + host extraction) STAYS —
+        // its elimination is the full round's follow-on, not this
+        // spike's measurement window; the backward-window replacement
+        // alone is what the A/B isolates.
+        #[allow(dead_code)]
         struct HostLayer {
             q: Vec<f32>,
             k: Vec<f32>,
             v_: Vec<f32>,
         }
+        #[allow(unused_mut, dead_code)]
         let mut host_layers: Vec<HostLayer> = Vec::with_capacity(c.n_layers);
 
         for l in 0..c.n_layers {
@@ -1026,7 +1032,6 @@ impl GpuOffload {
         // layers, LAST to FIRST — the stage-synchronized mirror of the
         // production backward, gains grouped per sequence
         for l in (0..c.n_layers).rev() {
-            let hl = &host_layers[l];
             let li = &model.layers[l];
             let ps = &self.proj[l];
             let i_fsub = li.ffn_sub_norm.expect("ternary");
@@ -1250,8 +1255,9 @@ impl GpuOffload {
             }
             .expect("offload wo ste");
             // attn_sub backward: ONE launch (attn_raw device-resident from
-            // the forward, d_no straight off the transpose output); the
-            // d_attn_raw rows come back for the CPU attention backward
+            // the forward, d_no straight off the transpose output); its
+            // d_x output dx_dev IS the attention backward's d_out —
+            // device-resident for the spike-B GPU backward below
             self.rms_bwd(
                 &self.attn_raw_dev[l],
                 self.gain_off[l][2],
@@ -1281,7 +1287,6 @@ impl GpuOffload {
             d2h_len_nowait(&self.stream, &mut self.dw_pin, &self.dw_dev, tokens * d);
             sync_ctx(&self.stream);
 
-            let mut d_attn_raw = vec![0.0f32; tokens * d];
             let mut asub_scratch = vec![0.0f32; d];
             for s in 0..self.seqs {
                 for e in asub_scratch.iter_mut() {
@@ -1292,41 +1297,45 @@ impl GpuOffload {
                     for e in 0..d {
                         asub_scratch[e] += self.dw_pin.as_slice()[ti * d + e];
                     }
-                    d_attn_raw[ti * d..(ti + 1) * d]
-                        .copy_from_slice(&self.dx_pin.as_slice()[ti * d..(ti + 1) * d]);
                 }
                 for e in 0..d {
                     grads[off_attn_sub + e] += asub_scratch[e];
                 }
             }
 
-            let mut dq = vec![0.0f32; tokens * d];
-            let mut dk = vec![0.0f32; tokens * d];
-            let mut dv = vec![0.0f32; tokens * d];
-            for s in 0..self.seqs {
-                let r = s * seq;
-                attention_backward_bitexact(
+            // SPIKE-B MEASUREMENT ARM (dashi #4 spike B — NOT production
+            // wiring, the owner's call stays the owner's call): the GPU
+            // batched attention backward replaces the CPU per-seq
+            // companion window. d_attn_raw == dx_dev (the rms attn_sub
+            // backward's d_x output, device-resident — the CPU form's
+            // staging copy was the identity gather), q/k/v are the
+            // forward's qkv_dev slots, and dq/dk/dv land device-side in
+            // the dqv slots the transpose/STE launches already read —
+            // the CPU companion loop, the dqv staging, and the H2D all
+            // die. Bit-identity gate: the probe's AB6 arms (zero delta
+            // vs the companion) + the det-gate ON≡OFF at both shapes.
+            // SAFETY: whole-step dependency analysis (dashi #4): the
+            // launches are stream-ordered after the rms attn_sub
+            // backward that writes dx_dev (FIFO same-stream), and the
+            // downstream transpose/STE launches are stream-ordered
+            // after the pair (they read dqv_dev, struct-owned).
+            unsafe {
+                self.rung4.attention_backward_batched_async_on(
+                    &slot_view_f32(&self.dqv_dev, 0, tokens * d),
+                    &slot_view_f32(&self.dqv_dev, tokens * d, tokens * d),
+                    &slot_view_f32(&self.dqv_dev, 2 * tokens * d, tokens * d),
+                    &Arc::new(slot_view_f32(&self.qkv_dev, 0, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev, tokens * d, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev, 2 * tokens * d, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.dx_dev, 0, tokens * d)),
+                    self.seqs,
                     seq,
                     heads,
                     hd,
-                    &hl.q[r * d..(r + seq) * d],
-                    &hl.k[r * d..(r + seq) * d],
-                    &hl.v_[r * d..(r + seq) * d],
-                    &d_attn_raw[r * d..(r + seq) * d],
-                    &mut dq[r * d..(r + seq) * d],
-                    &mut dk[r * d..(r + seq) * d],
-                    &mut dv[r * d..(r + seq) * d],
-                );
+                    d,
+                )
             }
-            for j in 0..3 {
-                let (src, off) = match j {
-                    0 => (&dq, 0),
-                    1 => (&dk, tokens * d),
-                    _ => (&dv, 2 * tokens * d),
-                };
-                self.dqv_pin.as_mut_slice()[off..off + tokens * d].copy_from_slice(src);
-            }
-            self.h2d(&self.dqv_dev, &self.dqv_pin);
+            .expect("spike-b attn bwd");
             for j in 0..3 {
                 let p = &ps[j];
                 // SAFETY: whole-step dependency analysis (dashi #4):
