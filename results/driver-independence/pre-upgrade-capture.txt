@@ -1,0 +1,60 @@
+== dashi driver-independence gate: the PRE-UPGRADE capture (gx10-a772) ==
+captured: 2027-01-01 15:21:34 CET, live over ssh, node UP (dnf upgrade in
+flight since ~15:17 CET — the owner's CVE-patching system upgrade, the
+reboot imminent)
+
+=== platform ===
+driver:          620.70.10 (nvidia-smi --query-gpu=driver_version)
+gpu:             NVIDIA GB10, compute cap 12.1 (sm_121 — the fingerprint class)
+kernel:          6.12.0-264.24.1.el10_3.aarch64+64k
+os:              Red Hat Enterprise Linux 10.3 (Coughlan)
+toolkit:         /usr/local/cuda-13.5
+tileiras:        /usr/local/cuda-13.5/bin/tileiras
+tileiras build:  "NVIDIA (R) Cuda Tile IR optimizing assembler", Built on
+                 Thu_Nov_26_13:18:47_PST_2026
+tileiras sha256: 275f65dc234202dc68d874ae29a014edfee1185a562a9d8ce4b745e95b69fa64
+                 (the fork's TileFunctionKey::tileiras_fingerprint class — a
+                 toolkit change misses every cubin cache by construction; the
+                 sha here disambiguates driver-vs-toolkit attribution if the
+                 post-upgrade fingerprints shift: driver unchanged + tileiras
+                 changed = the toolchain class; tileiras unchanged = the
+                 driver-execution class)
+
+=== the PRE-UPGRADE fingerprint state (the standing record, same node, same day) ==
+source:          results/lb-sweep-rung/receipts-{main,probes}.txt (the L-B
+                 close `3b54110` bench session, dashi tip d76e740 class,
+                 fork 9ecaa52e5 = v2027.01-ww1+hooks, rustc 1.101.0) +
+                 results/graph-capture-rung/ (the capture close's re-bench,
+                 same tree class) — the re-verified standing state this gate
+                 must reproduce under the NEW driver:
+host_class_fingerprint: 0x4558c3d239152736
+G5 (ternary rung-1):    0x9d8951b27a8bfb8e
+G6 (rung-2):            0x1805be4fc7050f2c
+G12 (attention bitex):  0xd31f7f194b10b49e
+G13 (CE bitexact):      0x6afe598e29b2e064
+G14 (attention batched): 0x50c7f3e5329674b4
+G15 (lm_head):          0xfe52abfe70006a34
+G16 (silu-glu GL):      0xb939a5d2dc06f19b (own process — the wedge class)
+det-gate ON≡OFF smoke (d32/f64/b16 ×100): 0x490866d13f1afa5b cpu==gpu EXACT
+det-gate ON≡OFF arm   (d128/f512/b64 ×40): 0x5c76e1720e7e1cd8 cpu==gpu EXACT
+offload_bench (the L-B tip class):        11.53 ms/step (11.595 re-benched
+                                           in-session at the capture close)
+
+=== the re-verification procedure (post-upgrade, fail-closed) ==
+1. capture the post-upgrade platform versions (driver, kernel, tileiras
+   sha256 — the same fields as above); any tileiras sha change is recorded
+   FIRST (it re-JITs every cubin by construction — the toolchain class).
+2. stage dashi d76e740 + fork 9ecaa52e5 fresh (bundles; the node's prior
+   staging was drained), build cutile at the org-pinned rustc 1.101.0.
+3. the FULL battery at the SAME tree: ternary_gpu_probe (G1..G6, G12..G15 +
+   the AB arms) + siluglu_gpu_probe (G16, own process — the a772 wedge
+   class) + det-gate smoke + arm. VERDICT: every fingerprint == the column
+   above → driver-independence VERIFIED for this upgrade class; any shift →
+   the P1 finding, root-caused (driver-execution vs toolchain-codegen via
+   the tileiras sha) and recorded with the diff.
+4. the battery doubles as the spikes' re-baseline: the A/B measurements
+   (spike A's override arms, spike B's attention-backward arms) start ONLY
+   after the gate is green — a red gate blocks the spikes (fail-closed; the
+   platform changed under the experiment).
+
+— the #4 spikes + driver-gate agent, pre-upgrade capture 2027-01-01 15:22 CET
