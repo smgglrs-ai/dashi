@@ -159,6 +159,13 @@ pub struct GpuOffload {
     /// inputs; the wiring fed stale ones).
     qkv_dev: Vec<Arc<Tensor<f32>>>,
     qkv_pin: PinnedHostBuffer<f32>,
+    /// the attention-backward STATS stash (dashi #4, the [W]-lane
+    /// grammar round): [3·tokens·heads] — the per-row m/denom/rowdot
+    /// the stats kernel computes once per layer-launch; ONE shared
+    /// buffer is safe because the launches are single-stream FIFO
+    /// (each layer's stats launch overwrites before its consumers
+    /// read), and it carries no cross-step state
+    attn_stats_dev: Arc<Tensor<f32>>,
     attn_raw_dev: Vec<Arc<Tensor<f32>>>,
     n_o_dev: Vec<Arc<Tensor<f32>>>,
     wo_out_dev: Arc<Tensor<f32>>,
@@ -376,6 +383,7 @@ impl GpuOffload {
                 .map(|_| mk_dev(3 * tokens * d))
                 .collect::<Result<Vec<_>, _>>()?,
             qkv_pin: mk_pin(3 * tokens * d)?,
+            attn_stats_dev: mk_dev(3 * tokens * c.n_heads)?,
             attn_raw_dev: (0..c.n_layers)
                 .map(|_| mk_dev(tokens * d))
                 .collect::<Result<Vec<_>, _>>()?,
@@ -1322,22 +1330,29 @@ impl GpuOffload {
                 }
             }
 
-            // SPIKE-B MEASUREMENT ARM (dashi #4 spike B — NOT production
-            // wiring, the owner's call stays the owner's call): the GPU
-            // batched attention backward replaces the CPU per-seq
-            // companion window. d_attn_raw == dx_dev (the rms attn_sub
-            // backward's d_x output, device-resident — the CPU form's
-            // staging copy was the identity gather), q/k/v are the
-            // forward's qkv_dev slots, and dq/dk/dv land device-side in
-            // the dqv slots the transpose/STE launches already read —
-            // the CPU companion loop, the dqv staging, and the H2D all
-            // die. Bit-identity gate: the probe's AB6 arms (zero delta
-            // vs the companion) + the det-gate ON≡OFF at both shapes.
+            // THE [W]-LANE GRAMMAR ROUND (dashi #4): the GPU batched
+            // attention backward in its stash-reading form replaces the
+            // CPU per-seq companion window — the stats kernel computes
+            // each row's m/denom/rowdot ONCE (the spike-B form
+            // recomputed them per (i, j) pair at [1]-loads: dkv 485
+            // μs/launch, the pair ~1.34 ms/step vs the ~0.55 ms CPU
+            // window — the recorded negative), and the dq/dkv
+            // consumers read the stash over [HD]-wide loads with
+            // extract-serial dots (the lm_head L1-pinned pattern; the
+            // AB6 arms are the live FMA-contraction tripwire).
+            // d_attn_raw == dx_dev (the rms attn_sub backward's d_x
+            // output, device-resident — the CPU form's staging copy was
+            // the identity gather), q/k/v are the forward's qkv_dev
+            // slots, and dq/dk/dv land device-side in the dqv slots the
+            // transpose/STE launches already read — the CPU companion
+            // loop, the dqv staging, and the H2D all die.
+            // Bit-identity gate: the probe's AB6 arms (zero delta vs
+            // the companion) + the det-gate ON≡OFF at both shapes.
             // SAFETY: whole-step dependency analysis (dashi #4): the
             // launches are stream-ordered after the rms attn_sub
             // backward that writes dx_dev (FIFO same-stream), and the
             // downstream transpose/STE launches are stream-ordered
-            // after the pair (they read dqv_dev, struct-owned).
+            // after the chain (they read dqv_dev, struct-owned).
             unsafe {
                 self.rung4.attention_backward_batched_async_on(
                     &slot_view_f32(&self.dqv_dev, 0, tokens * d),
@@ -1347,6 +1362,7 @@ impl GpuOffload {
                     &Arc::new(slot_view_f32(&self.qkv_dev[l], tokens * d, tokens * d)),
                     &Arc::new(slot_view_f32(&self.qkv_dev[l], 2 * tokens * d, tokens * d)),
                     &Arc::new(slot_view_f32(&self.dx_dev, 0, tokens * d)),
+                    &self.attn_stats_dev,
                     self.seqs,
                     seq,
                     heads,
@@ -1354,7 +1370,7 @@ impl GpuOffload {
                     d,
                 )
             }
-            .expect("spike-b attn bwd");
+            .expect("attn bwd [w]-lane");
             for j in 0..3 {
                 let p = &ps[j];
                 // SAFETY: whole-step dependency analysis (dashi #4):

@@ -4320,6 +4320,7 @@ fn main() {
         // recorded identity).
         {
             let mut ab6_outs: Vec<Vec<f32>> = Vec::new();
+            let mut ab6_stats_outs: Vec<Vec<f32>> = Vec::new();
             let mut ab6_ok = true;
 
             // the AB shapes (arm/degenerate/genericity) x 2 draws
@@ -4364,11 +4365,19 @@ fn main() {
                     let dq_dev = mk_out();
                     let dk_dev = mk_out();
                     let dv_dev = mk_out();
+                    // the stats stash (dashi #4, the [W]-lane grammar
+                    // round): [3·tokens·heads], read back for the G19
+                    // fingerprint — the new producer surface, declared
+                    let stats_dev = Arc::new(
+                        api::zeros::<f32>(&[3 * tokens * heads])
+                            .sync_on(&stream)
+                            .expect("alloc ab6 stats"),
+                    );
 
                     rung4
                         .attention_backward_batched_into(
-                            &dq_dev, &dk_dev, &dv_dev, &q_dev, &k_dev, &v_dev, &d_dev, seqs, seq,
-                            heads, hd, d_all,
+                            &dq_dev, &dk_dev, &dv_dev, &q_dev, &k_dev, &v_dev, &d_dev, &stats_dev,
+                            seqs, seq, heads, hd, d_all,
                         )
                         .expect("ab6 1");
                     let pull = |t: &Arc<Tensor<f32>>| {
@@ -4377,10 +4386,11 @@ fn main() {
                     let gq1 = pull(&dq_dev);
                     let gk1 = pull(&dk_dev);
                     let gv1 = pull(&dv_dev);
+                    let gs1 = pull(&stats_dev);
                     rung4
                         .attention_backward_batched_into(
-                            &dq_dev, &dk_dev, &dv_dev, &q_dev, &k_dev, &v_dev, &d_dev, seqs, seq,
-                            heads, hd, d_all,
+                            &dq_dev, &dk_dev, &dv_dev, &q_dev, &k_dev, &v_dev, &d_dev, &stats_dev,
+                            seqs, seq, heads, hd, d_all,
                         )
                         .expect("ab6 2");
                     let gq2 = pull(&dq_dev);
@@ -4429,6 +4439,7 @@ fn main() {
                     ab6_outs.push(gq1);
                     ab6_outs.push(gk1);
                     ab6_outs.push(gv1);
+                    ab6_stats_outs.push(gs1);
                 }
             }
 
@@ -4479,6 +4490,11 @@ fn main() {
                 let dq_dev = mk_out();
                 let dk_dev = mk_out();
                 let dv_dev = mk_out();
+                let stats_dev = Arc::new(
+                    api::zeros::<f32>(&[3 * tokens * heads])
+                        .sync_on(&stream)
+                        .expect("alloc ab6c stats"),
+                );
                 rung4
                     .attention_backward_batched_into(
                         &dq_dev,
@@ -4488,6 +4504,7 @@ fn main() {
                         &mk_dev(&kr),
                         &mk_dev(&vr),
                         &mk_dev(&dr),
+                        &stats_dev,
                         seqs,
                         seq,
                         heads,
@@ -4531,6 +4548,14 @@ fn main() {
             }
             let g17 = hash_outs(&ab6_outs);
             println!("G17 attention-bwd-batched gpu-output fingerprint: 0x{g17:016x}");
+            // G19 (dashi #4, the [W]-lane grammar round): the stats
+            // producer's own fingerprint — the m/denom/rowdot stash the
+            // dq/dkv kernels read; declared at the round's landing,
+            // never silent (the AB6 zero-delta arms are its
+            // correctness gate — any stats divergence propagates into
+            // dq/dk/dv and trips)
+            let g19 = hash_outs(&ab6_stats_outs);
+            println!("G19 attention-bwd-stats gpu-output fingerprint: 0x{g19:016x}");
         }
     }
 

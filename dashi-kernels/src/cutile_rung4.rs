@@ -472,26 +472,30 @@ pub mod kernels {
         out.store(out_acc);
     }
 
-    /// The bit-exact attention BACKWARD — the `d_q` half (dashi #4 spike
-    /// B, the GPU attention-backward feasibility form): one program per
-    /// (sequence, head, query row), the SAME per-element op sequence as
-    /// the strided CPU companion core (`attention_core_backward_bitexact`
-    /// — the FD-gated companion's own dq path): the row softmax
-    /// recomputed with the forward's three-pass construction (dot
-    /// e-ascending, max/sum j-ascending, the per-j nearest-even divide),
-    /// `dp[j] = ⟨d_out_i, v_j⟩` e-ascending, `rowdot = Σ_j
-    /// probs[j]·dp[j]` j-ascending (the companion's operand order),
-    /// `ds[j] = probs[j]·(dp[j] − rowdot)`, and per [HD] lane `dq[e] =
-    /// scale·Σ_j ds[j]·k[j,e]` — j-ascending, the scale multiplied ONCE
-    /// at the end (the companion's per-e chain verbatim). The dp/dq
-    /// products are GENERIC f32 — the FMA-contraction seam class pinned
-    /// empirically uncontracted by the STE/lm_head rungs (the gate
-    /// records the verdict). `q`/`k`/`v`/`d_out`/`dq` are
-    /// `[seqs·seq, heads·hd]` row-major; program id == the out tile
-    /// index `(s·seq + i)·heads + h`.
+    /// The bit-exact attention BACKWARD — the per-row STATS producer
+    /// (dashi #4, the [W]-lane grammar round): one program per
+    /// (sequence, head, query row), the row's softmax stats — `m`
+    /// (j-ascending max over the causal scaled dots), `denom`
+    /// (j-ascending exp sum), `rowdot` (j-ascending Σ p_j·dp_j, the
+    /// companion's probs·dp operand order, dp e-ascending) — computed
+    /// ONCE and STASHED (3 scalars per row) for the dq/dkv consumers:
+    /// the spike-B kernels RECOMPUTED these per (i, j) pair at the
+    /// [1]-load serial-chain grammar — the dkv's 485 μs/launch O(seq²)
+    /// blowup per column — where this pass is O(seq·HD) per row. The
+    /// [W]-lane form: the q/d_out rows loaded ONCE as [HD] tiles
+    /// (loop-invariant — the spike-B form reloaded them per (j, e)
+    /// pair), k/v rows wide per j, the dots extract-serial e-ascending
+    /// (the lm_head L1-pinned extract×generic pattern — the SAME
+    /// per-value op sequence as the [1]-load form, order preserved;
+    /// the AB6 zero-delta gates are the live FMA-contraction tripwire).
+    /// `m_out`/`denom_out`/`rowdot_out` are `[tokens·heads]`;
+    /// `q`/`k`/`v`/`d_out` are `[seqs·seq, heads·hd]` row-major;
+    /// program id == the stats row index `(s·seq + i)·heads + h`.
     #[cutile::entry()]
-    pub fn attention_backward_dq_batched<const HD: i32>(
-        dq: &mut Tensor<f32, { [HD] }>,
+    pub fn attention_backward_stats_batched<const HD: i32>(
+        m_out: &mut Tensor<f32, { [1] }>,
+        denom_out: &mut Tensor<f32, { [1] }>,
+        rowdot_out: &mut Tensor<f32, { [1] }>,
         q: &Tensor<f32, { [-1] }>,
         k: &Tensor<f32, { [-1] }>,
         v: &Tensor<f32, { [-1] }>,
@@ -505,23 +509,26 @@ pub mod kernels {
         let rem = pid % (seq * heads);
         let i = rem / heads;
         let h = rem % heads;
-        let part_q = q.partition(shape![1]);
-        let part_k = k.partition(shape![1]);
-        let part_v = v.partition(shape![1]);
-        let part_do = d_out.partition(shape![1]);
+        let part_q_wide = q.partition(shape![HD]);
         let part_k_wide = k.partition(shape![HD]);
+        let part_v_wide = v.partition(shape![HD]);
+        let part_do_wide = d_out.partition(shape![HD]);
         let scale_t: Tile<f32, { [1] }> = broadcast_scalar(scale, shape![1]);
         let ninf: Tile<f32, { [1] }> = broadcast_scalar(-3.4028235e38_f32, shape![1]);
         let j_end = i + 1;
         let q_row = (s * seq + i) * heads + h;
+        // the [W]-lane hoist: the row-invariant operands loaded ONCE
+        let q_t: Tile<f32, { [HD] }> = part_q_wide.load([q_row]);
+        let do_t: Tile<f32, { [HD] }> = part_do_wide.load([q_row]);
 
         // pass 1: the row max over the causal keys (j-ascending)
         let mut m = ninf;
         for j in 0i32..j_end {
+            let kt: Tile<f32, { [HD] }> = part_k_wide.load([(s * seq + j) * heads + h]);
             let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..HD {
-                let qe: Tile<f32, { [1] }> = part_q.load([q_row * HD + e]);
-                let ke: Tile<f32, { [1] }> = part_k.load([((s * seq + j) * heads + h) * HD + e]);
+                let qe: Tile<f32, { [1] }> = extract(q_t, [scalar_to_tile(e)]);
+                let ke: Tile<f32, { [1] }> = extract(kt, [scalar_to_tile(e)]);
                 acc = acc + qe * ke;
             }
             m = maxf(m, acc * scale_t, nan::Disabled, ftz::Disabled);
@@ -530,10 +537,11 @@ pub mod kernels {
         // pass 2: exp + denom (the j-ascending sum)
         let mut denom: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
         for j in 0i32..j_end {
+            let kt: Tile<f32, { [HD] }> = part_k_wide.load([(s * seq + j) * heads + h]);
             let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..HD {
-                let qe: Tile<f32, { [1] }> = part_q.load([q_row * HD + e]);
-                let ke: Tile<f32, { [1] }> = part_k.load([((s * seq + j) * heads + h) * HD + e]);
+                let qe: Tile<f32, { [1] }> = extract(q_t, [scalar_to_tile(e)]);
+                let ke: Tile<f32, { [1] }> = extract(kt, [scalar_to_tile(e)]);
                 acc = acc + qe * ke;
             }
             let x = acc * scale_t - m;
@@ -545,45 +553,109 @@ pub mod kernels {
         // e-ascending, probs·dp operand order, j-ascending
         let mut rowdot: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
         for j in 0i32..j_end {
+            let kt: Tile<f32, { [HD] }> = part_k_wide.load([(s * seq + j) * heads + h]);
             let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..HD {
-                let qe: Tile<f32, { [1] }> = part_q.load([q_row * HD + e]);
-                let ke: Tile<f32, { [1] }> = part_k.load([((s * seq + j) * heads + h) * HD + e]);
+                let qe: Tile<f32, { [1] }> = extract(q_t, [scalar_to_tile(e)]);
+                let ke: Tile<f32, { [1] }> = extract(kt, [scalar_to_tile(e)]);
                 acc = acc + qe * ke;
             }
             let x = acc * scale_t - m;
             let e_j = bitexact_exp_tile(x);
             let p_j = divf(e_j, denom, rounding::NearestEven, ftz::Disabled);
+            let vt: Tile<f32, { [HD] }> = part_v_wide.load([(s * seq + j) * heads + h]);
             let mut dp: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..HD {
-                let doe: Tile<f32, { [1] }> = part_do.load([q_row * HD + e]);
-                let ve: Tile<f32, { [1] }> = part_v.load([((s * seq + j) * heads + h) * HD + e]);
+                let doe: Tile<f32, { [1] }> = extract(do_t, [scalar_to_tile(e)]);
+                let ve: Tile<f32, { [1] }> = extract(vt, [scalar_to_tile(e)]);
                 dp = dp + doe * ve;
             }
             rowdot = rowdot + p_j * dp;
         }
+        m_out.store(m);
+        denom_out.store(denom);
+        rowdot_out.store(rowdot);
+    }
 
-        // pass 4: per [HD] lane dq[e] = scale·Σ_j ds[j]·k[j,e] —
-        // j-ascending per lane, the scale ONCE at the end
+    /// The bit-exact attention BACKWARD — the `d_q` half, the
+    /// stash-reading [W]-lane form (dashi #4, the [W]-lane grammar
+    /// round): one program per (sequence, head, query row), reading the
+    /// row's m/denom/rowdot from the STATS STASH
+    /// ([`attention_backward_stats_batched`] computed them once per
+    /// row — the same chains this kernel's spike-B form recomputed in
+    /// its passes 1-3; bit-identical by construction) and running ONLY
+    /// the companion's per-row dq chain: `ds[j] = p_j·(dp[j] −
+    /// rowdot)` with `p_j = exp(⟨q_i,k_j⟩·scale − m)/denom`,
+    /// `dp[j] = ⟨d_out_i, v_j⟩` (both dots extract-serial e-ascending
+    /// over [HD]-wide loads, the q/d_out rows hoisted ONCE), and per
+    /// [HD] lane `dq[e] = scale·Σ_j ds[j]·k[j,e]` — j-ascending, the
+    /// scale ONCE at the end (the companion's per-e chain verbatim).
+    /// The products are GENERIC f32 — the FMA-contraction seam class;
+    /// the extract×generic combination is the lm_head L1 pin and the
+    /// AB6 zero-delta gates are the live tripwire, FAIL CLOSED on a
+    /// tileiras contraction change. `q`/`k`/`v`/`d_out`/`dq` are
+    /// `[seqs·seq, heads·hd]` row-major; `m_stats`/`denom_stats`/
+    /// `rowdot_stats` are `[tokens·heads]`; program id == the out tile
+    /// index `(s·seq + i)·heads + h`.
+    #[cutile::entry()]
+    pub fn attention_backward_dq_batched<const HD: i32>(
+        dq: &mut Tensor<f32, { [HD] }>,
+        q: &Tensor<f32, { [-1] }>,
+        k: &Tensor<f32, { [-1] }>,
+        v: &Tensor<f32, { [-1] }>,
+        d_out: &Tensor<f32, { [-1] }>,
+        m_stats: &Tensor<f32, { [-1] }>,
+        denom_stats: &Tensor<f32, { [-1] }>,
+        rowdot_stats: &Tensor<f32, { [-1] }>,
+        scale: f32,
+        seq: i32,
+        heads: i32,
+    ) {
+        let pid = program_id(0);
+        let s = pid / (seq * heads);
+        let rem = pid % (seq * heads);
+        let i = rem / heads;
+        let h = rem % heads;
+        let part_k_wide = k.partition(shape![HD]);
+        let part_v_wide = v.partition(shape![HD]);
+        let part_m = m_stats.partition(shape![1]);
+        let part_denom = denom_stats.partition(shape![1]);
+        let part_rowdot = rowdot_stats.partition(shape![1]);
+        let part_q_wide = q.partition(shape![HD]);
+        let part_do_wide = d_out.partition(shape![HD]);
+        let scale_t: Tile<f32, { [1] }> = broadcast_scalar(scale, shape![1]);
+        let j_end = i + 1;
+        let q_row = (s * seq + i) * heads + h;
+        // the stash: the row's stats, computed once by the stats kernel
+        let m: Tile<f32, { [1] }> = part_m.load([pid]);
+        let denom: Tile<f32, { [1] }> = part_denom.load([pid]);
+        let rowdot: Tile<f32, { [1] }> = part_rowdot.load([pid]);
+        // the [W]-lane hoist: the row-invariant operands loaded ONCE
+        let q_t: Tile<f32, { [HD] }> = part_q_wide.load([q_row]);
+        let do_t: Tile<f32, { [HD] }> = part_do_wide.load([q_row]);
+
+        // the companion's dq chain: per [HD] lane dq[e] = scale·Σ_j
+        // ds[j]·k[j,e] — j-ascending per lane, the scale ONCE at the end
         let mut dq_acc: Tile<f32, { [HD] }> = broadcast_scalar(0.0_f32, shape![HD]);
         for j in 0i32..j_end {
+            let kt: Tile<f32, { [HD] }> = part_k_wide.load([(s * seq + j) * heads + h]);
             let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..HD {
-                let qe: Tile<f32, { [1] }> = part_q.load([q_row * HD + e]);
-                let ke: Tile<f32, { [1] }> = part_k.load([((s * seq + j) * heads + h) * HD + e]);
+                let qe: Tile<f32, { [1] }> = extract(q_t, [scalar_to_tile(e)]);
+                let ke: Tile<f32, { [1] }> = extract(kt, [scalar_to_tile(e)]);
                 acc = acc + qe * ke;
             }
             let x = acc * scale_t - m;
             let e_j = bitexact_exp_tile(x);
             let p_j = divf(e_j, denom, rounding::NearestEven, ftz::Disabled);
+            let vt: Tile<f32, { [HD] }> = part_v_wide.load([(s * seq + j) * heads + h]);
             let mut dp: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..HD {
-                let doe: Tile<f32, { [1] }> = part_do.load([q_row * HD + e]);
-                let ve: Tile<f32, { [1] }> = part_v.load([((s * seq + j) * heads + h) * HD + e]);
+                let doe: Tile<f32, { [1] }> = extract(do_t, [scalar_to_tile(e)]);
+                let ve: Tile<f32, { [1] }> = extract(vt, [scalar_to_tile(e)]);
                 dp = dp + doe * ve;
             }
             let ds_j = p_j * (dp - rowdot);
-            let kt: Tile<f32, { [HD] }> = part_k_wide.load([(s * seq + j) * heads + h]);
             let dsb = ds_j.broadcast(shape![HD]);
             dq_acc = dq_acc + dsb * kt;
         }
@@ -591,25 +663,27 @@ pub mod kernels {
         dq.store(s_b * dq_acc);
     }
 
-    /// The bit-exact attention BACKWARD — the `d_k`/`d_v` half (dashi #4
-    /// spike B): one program per (sequence, head, KEY column), the
+    /// The bit-exact attention BACKWARD — the `d_k`/`d_v` half, the
+    /// stash-reading [W]-lane form (dashi #4, the [W]-lane grammar
+    /// round): one program per (sequence, head, KEY column), the
     /// companion's cross-row accumulation order verbatim — for fixed
-    /// column `j`, `dv[kb+e] += probs[i,j]·d_out[i,e]` and `dk[kb+e] +=
-    /// ds[i,j]·q[i,e]`, i-ASCENDING over the rows that attend `j`
-    /// (`i = j..seq`), with each row's softmax recomputed in-program
-    /// (the forward's three-pass construction — probs/ds bit-identical
-    /// to the companion's by the same op sequence), and the final
-    /// `dk *= scale` applied ONCE after all accumulation (the
-    /// companion's separate closing pass). The per-(i, j) full-row
-    /// recompute (rowdot needs every `j' ≤ i`) is the no-stash form's
-    /// recorded cost — O(seq) extra FLOPs per column program, immaterial
-    /// at the production shapes (seq ≤ 8); the stash-through-scratch
-    /// variant is the full round's optimization follow-on if the
-    /// feasibility verdict is positive. GENERIC f32 products — the
-    /// FMA-contraction seam class (the pinned-uncontracted record).
-    /// `q`/`k`/`v`/`d_out`/`dk`/`dv` are `[seqs·seq, heads·hd]`
-    /// row-major; program id == the out tile index `(s·seq + j)·heads +
-    /// h`.
+    /// column `j`, `dv[kb+e] += p_ij·d_out[i,e]` and `dk[kb+e] +=
+    /// ds_ij·q[i,e]`, i-ASCENDING over the rows that attend `j` (`i =
+    /// j..seq`), with the per-pair `p_ij = exp(⟨q_i,k_j⟩·scale −
+    /// m_i)/denom_i` and `ds_ij = p_ij·(dp_ij − rowdot_i)` reading the
+    /// row stats from the STASH ([`attention_backward_stats_batched`] —
+    /// the same chains the spike-B form recomputed per (i, j) pair at
+    /// [1]-loads, the 485 μs/launch O(seq²) blowup; bit-identical by
+    /// construction) — ONE score dot + ONE dp dot per pair, both
+    /// extract-serial e-ascending over [HD]-wide loads (the column's
+    /// k/v rows hoisted ONCE, the row's q/d_out loaded wide per i),
+    /// and the final `dk *= scale` applied ONCE after all accumulation
+    /// (the companion's separate closing pass). The products are
+    /// GENERIC f32 — the extract×generic FMA-contraction seam class,
+    /// the AB6 gates the live tripwire. `q`/`k`/`v`/`d_out`/`dk`/`dv`
+    /// are `[seqs·seq, heads·hd]` row-major; `m_stats`/`denom_stats`/
+    /// `rowdot_stats` are `[tokens·heads]` indexed `(s·seq + i)·heads
+    /// + h`; program id == the out tile index `(s·seq + j)·heads + h`.
     #[cutile::entry()]
     pub fn attention_backward_dkv_batched<const HD: i32>(
         dk: &mut Tensor<f32, { [HD] }>,
@@ -618,6 +692,9 @@ pub mod kernels {
         k: &Tensor<f32, { [-1] }>,
         v: &Tensor<f32, { [-1] }>,
         d_out: &Tensor<f32, { [-1] }>,
+        m_stats: &Tensor<f32, { [-1] }>,
+        denom_stats: &Tensor<f32, { [-1] }>,
+        rowdot_stats: &Tensor<f32, { [-1] }>,
         scale: f32,
         seq: i32,
         heads: i32,
@@ -627,15 +704,18 @@ pub mod kernels {
         let rem = pid % (seq * heads);
         let j = rem / heads;
         let h = rem % heads;
-        let part_q = q.partition(shape![1]);
-        let part_k = k.partition(shape![1]);
-        let part_v = v.partition(shape![1]);
-        let part_do = d_out.partition(shape![1]);
         let part_q_wide = q.partition(shape![HD]);
+        let part_k_wide = k.partition(shape![HD]);
+        let part_v_wide = v.partition(shape![HD]);
         let part_do_wide = d_out.partition(shape![HD]);
+        let part_m = m_stats.partition(shape![1]);
+        let part_denom = denom_stats.partition(shape![1]);
+        let part_rowdot = rowdot_stats.partition(shape![1]);
         let scale_t: Tile<f32, { [1] }> = broadcast_scalar(scale, shape![1]);
-        let ninf: Tile<f32, { [1] }> = broadcast_scalar(-3.4028235e38_f32, shape![1]);
         let k_row = (s * seq + j) * heads + h;
+        // the [W]-lane hoist: the column's k/v rows loaded ONCE
+        let kt: Tile<f32, { [HD] }> = part_k_wide.load([k_row]);
+        let vt: Tile<f32, { [HD] }> = part_v_wide.load([k_row]);
 
         let mut dv_acc: Tile<f32, { [HD] }> = broadcast_scalar(0.0_f32, shape![HD]);
         let mut dk_acc: Tile<f32, { [HD] }> = broadcast_scalar(0.0_f32, shape![HD]);
@@ -643,80 +723,37 @@ pub mod kernels {
         // the i-ascending accumulation over the rows attending column j
         for i in j..seq {
             let i_row = (s * seq + i) * heads + h;
-            let j_end = i + 1;
-            // row i's softmax: the row max (j'-ascending)
-            let mut m = ninf;
-            for jp in 0i32..j_end {
-                let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-                for e in 0i32..HD {
-                    let qe: Tile<f32, { [1] }> = part_q.load([i_row * HD + e]);
-                    let ke: Tile<f32, { [1] }> =
-                        part_k.load([((s * seq + jp) * heads + h) * HD + e]);
-                    acc = acc + qe * ke;
-                }
-                m = maxf(m, acc * scale_t, nan::Disabled, ftz::Disabled);
-            }
-            // the denom (j'-ascending)
-            let mut denom: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-            for jp in 0i32..j_end {
-                let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-                for e in 0i32..HD {
-                    let qe: Tile<f32, { [1] }> = part_q.load([i_row * HD + e]);
-                    let ke: Tile<f32, { [1] }> =
-                        part_k.load([((s * seq + jp) * heads + h) * HD + e]);
-                    acc = acc + qe * ke;
-                }
-                let x = acc * scale_t - m;
-                let e_j = bitexact_exp_tile(x);
-                denom = denom + e_j;
-            }
-            // rowdot_i = Σ_j' p_ij'·dp_ij' (j'-ascending, probs·dp order)
-            let mut rowdot: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-            for jp in 0i32..j_end {
-                let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-                for e in 0i32..HD {
-                    let qe: Tile<f32, { [1] }> = part_q.load([i_row * HD + e]);
-                    let ke: Tile<f32, { [1] }> =
-                        part_k.load([((s * seq + jp) * heads + h) * HD + e]);
-                    acc = acc + qe * ke;
-                }
-                let x = acc * scale_t - m;
-                let e_j = bitexact_exp_tile(x);
-                let p_ijp = divf(e_j, denom, rounding::NearestEven, ftz::Disabled);
-                let mut dp: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
-                for e in 0i32..HD {
-                    let doe: Tile<f32, { [1] }> = part_do.load([i_row * HD + e]);
-                    let ve: Tile<f32, { [1] }> =
-                        part_v.load([((s * seq + jp) * heads + h) * HD + e]);
-                    dp = dp + doe * ve;
-                }
-                rowdot = rowdot + p_ijp * dp;
-            }
-            // the fixed column j: p_ij, dp_ij, ds_ij (the same op
-            // sequence, recomputed for this column)
+            let stats_idx = i_row;
+            // the row's stats, stashed once by the stats kernel
+            let m: Tile<f32, { [1] }> = part_m.load([stats_idx]);
+            let denom: Tile<f32, { [1] }> = part_denom.load([stats_idx]);
+            let rowdot: Tile<f32, { [1] }> = part_rowdot.load([stats_idx]);
+            let q_t: Tile<f32, { [HD] }> = part_q_wide.load([i_row]);
+            let do_t: Tile<f32, { [HD] }> = part_do_wide.load([i_row]);
+            // p_ij: the score dot e-ascending, exp, the nearest-even
+            // divide onto the stashed denom
             let mut acc: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..HD {
-                let qe: Tile<f32, { [1] }> = part_q.load([i_row * HD + e]);
-                let ke: Tile<f32, { [1] }> = part_k.load([k_row * HD + e]);
+                let qe: Tile<f32, { [1] }> = extract(q_t, [scalar_to_tile(e)]);
+                let ke: Tile<f32, { [1] }> = extract(kt, [scalar_to_tile(e)]);
                 acc = acc + qe * ke;
             }
             let x = acc * scale_t - m;
             let e_j = bitexact_exp_tile(x);
             let p_ij = divf(e_j, denom, rounding::NearestEven, ftz::Disabled);
+            // dp_ij = ⟨d_out_i, v_j⟩ e-ascending (the fixed column's v)
             let mut dp: Tile<f32, { [1] }> = broadcast_scalar(0.0_f32, shape![1]);
             for e in 0i32..HD {
-                let doe: Tile<f32, { [1] }> = part_do.load([i_row * HD + e]);
-                let ve: Tile<f32, { [1] }> = part_v.load([k_row * HD + e]);
+                let doe: Tile<f32, { [1] }> = extract(do_t, [scalar_to_tile(e)]);
+                let ve: Tile<f32, { [1] }> = extract(vt, [scalar_to_tile(e)]);
                 dp = dp + doe * ve;
             }
             let ds_ij = p_ij * (dp - rowdot);
             // the accumulation: dv[k_row+e] += p_ij·d_out[i,e];
             // dk[k_row+e] += ds_ij·q[i,e] (the companion's order)
             let pb = p_ij.broadcast(shape![HD]);
-            let do_t: Tile<f32, { [HD] }> = part_do_wide.load([i_row]);
             dv_acc = dv_acc + pb * do_t;
             let dsb = ds_ij.broadcast(shape![HD]);
-            let q_t: Tile<f32, { [HD] }> = part_q_wide.load([i_row]);
             dk_acc = dk_acc + dsb * q_t;
         }
         // the companion's closing pass: dk *= scale ONCE after all
@@ -1081,18 +1118,27 @@ impl CutileRung4 {
         Ok(())
     }
 
-    /// The batched multi-head attention BACKWARD (dashi #4 spike B): two
-    /// launches — [`kernels::attention_backward_dq_batched`] (one
-    /// program per (sequence, head, query row)) then
-    /// [`kernels::attention_backward_dkv_batched`] (one program per
-    /// (sequence, head, key column)) — bit-identical to the per-sequence
-    /// CPU companion ([`attention_backward_bitexact`], the FD-gated
+    /// The batched multi-head attention BACKWARD, the [W]-lane grammar
+    /// form (dashi #4, the [W]-lane grammar round): THREE launches —
+    /// [`kernels::attention_backward_stats_batched`] (one program per
+    /// (sequence, head, query row): the row's m/denom/rowdot computed
+    /// ONCE and stashed), then
+    /// [`kernels::attention_backward_dq_batched`] (the stash-reading
+    /// dq chain), then
+    /// [`kernels::attention_backward_dkv_batched`] (the stash-reading
+    /// per-column accumulation) — bit-identical to the per-sequence CPU
+    /// companion ([`attention_backward_bitexact`], the FD-gated
     /// reference) by the op-sequence construction; the probe battery's
-    /// AB6 arms gate the ZERO delta and the G17 fingerprint records the
-    /// new surface. `dq`/`dk`/`dv` are caller-owned `[tokens, d_all]`
-    /// buffers (the offload passes `dqv` slot views); single-stream
-    /// launch order makes the pair safe (the dkv launch reads no output
-    /// of the dq launch).
+    /// AB6 arms gate the ZERO delta, the G19 fingerprint records the
+    /// new stats surface, and G17 stays IDENTICAL (the family's
+    /// dq/dk/dv outputs unchanged). `dq`/`dk`/`dv` are caller-owned
+    /// `[tokens, d_all]` buffers (the offload passes `dqv` slot views);
+    /// `stats` is a caller-owned `[3·tokens·heads]` scratch (m at
+    /// `[0..th)`, denom at `[th..2·th)`, rowdot at `[2·th..3·th)`,
+    /// th = tokens·heads — reusable per layer: single-stream FIFO
+    /// order means each layer's stats launch overwrites before its
+    /// consumers read); the dkv launch reads no output of the dq
+    /// launch, both read only the stats launch's outputs.
     pub fn attention_backward_batched_into(
         &self,
         dq: &Tensor<f32>,
@@ -1102,6 +1148,7 @@ impl CutileRung4 {
         k: &Arc<Tensor<f32>>,
         v: &Arc<Tensor<f32>>,
         d_out: &Arc<Tensor<f32>>,
+        stats: &Tensor<f32>,
         seqs: usize,
         seq: usize,
         heads: usize,
@@ -1109,6 +1156,7 @@ impl CutileRung4 {
         d_all: usize,
     ) -> Result<(), KernelError> {
         let tokens = seqs * seq;
+        let th = tokens * heads;
         if hd == 0 || tokens == 0 || heads == 0 || d_all != heads * hd {
             return Err(KernelError::Shape {
                 expected: 1,
@@ -1122,6 +1170,7 @@ impl CutileRung4 {
             || k.size() < tokens * d_all
             || v.size() < tokens * d_all
             || d_out.size() < tokens * d_all
+            || stats.size() < 3 * th
         {
             return Err(KernelError::Shape {
                 expected: tokens * d_all,
@@ -1142,12 +1191,32 @@ impl CutileRung4 {
         // the production kernel's OWN host-side scale form — identical
         // bits on both sides by construction (the forward wrapper's rule)
         let scale = 1.0f32 / (hd as f32).sqrt();
+        let stats_view =
+            |off: usize| -> Tensor<f32> { crate::cutile_ternary::slot_view_f32(stats, off, th) };
+        kernels::attention_backward_stats_batched(
+            stats_view(0).partition([1]),
+            stats_view(th).partition([1]),
+            stats_view(2 * th).partition([1]),
+            Arc::clone(q),
+            Arc::clone(k),
+            Arc::clone(v),
+            Arc::clone(d_out),
+            scale,
+            seq as i32,
+            heads as i32,
+        )
+        .generics(vec![hd.to_string()])
+        .sync_on(stream)
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
         kernels::attention_backward_dq_batched(
             mk_view(dq).partition([hd]),
             Arc::clone(q),
             Arc::clone(k),
             Arc::clone(v),
             Arc::clone(d_out),
+            Arc::new(stats_view(0)),
+            Arc::new(stats_view(th)),
+            Arc::new(stats_view(2 * th)),
             scale,
             seq as i32,
             heads as i32,
@@ -1162,6 +1231,9 @@ impl CutileRung4 {
             Arc::clone(k),
             Arc::clone(v),
             Arc::clone(d_out),
+            Arc::new(stats_view(0)),
+            Arc::new(stats_view(th)),
+            Arc::new(stats_view(2 * th)),
             scale,
             seq as i32,
             heads as i32,
@@ -1172,18 +1244,19 @@ impl CutileRung4 {
         Ok(())
     }
 
-    /// The ASYNC sweep variant (dashi #4 spike B): the same launch pair
-    /// as [`Self::attention_backward_batched_into`] enqueued WITHOUT
-    /// blocking the host.
+    /// The ASYNC sweep variant (dashi #4, the [W]-lane grammar round):
+    /// the same THREE-launch chain as
+    /// [`Self::attention_backward_batched_into`] (stats → dq → dkv)
+    /// enqueued WITHOUT blocking the host.
     ///
     /// # Safety
     ///
     /// The caller owns the `async_on` contract verbatim: establish GPU
-    /// completion before any host access to `dq`/`dk`/`dv`, keep every
-    /// submitted resource alive until then, and order conflicting
-    /// accesses (the offload's whole-step dependency analysis: FIFO
-    /// single-stream order, struct-owned buffers, d2h joins at every
-    /// host-consumption site).
+    /// completion before any host access to `dq`/`dk`/`dv`/`stats`,
+    /// keep every submitted resource alive until then, and order
+    /// conflicting accesses (the offload's whole-step dependency
+    /// analysis: FIFO single-stream order, struct-owned buffers, d2h
+    /// joins at every host-consumption site).
     pub unsafe fn attention_backward_batched_async_on(
         &self,
         dq: &Tensor<f32>,
@@ -1193,6 +1266,7 @@ impl CutileRung4 {
         k: &Arc<Tensor<f32>>,
         v: &Arc<Tensor<f32>>,
         d_out: &Arc<Tensor<f32>>,
+        stats: &Tensor<f32>,
         seqs: usize,
         seq: usize,
         heads: usize,
@@ -1200,6 +1274,7 @@ impl CutileRung4 {
         d_all: usize,
     ) -> Result<(), KernelError> {
         let tokens = seqs * seq;
+        let th = tokens * heads;
         if hd == 0 || tokens == 0 || heads == 0 || d_all != heads * hd {
             return Err(KernelError::Shape {
                 expected: 1,
@@ -1213,6 +1288,7 @@ impl CutileRung4 {
             || k.size() < tokens * d_all
             || v.size() < tokens * d_all
             || d_out.size() < tokens * d_all
+            || stats.size() < 3 * th
         {
             return Err(KernelError::Shape {
                 expected: tokens * d_all,
@@ -1233,6 +1309,28 @@ impl CutileRung4 {
         // the production kernel's OWN host-side scale form — identical
         // bits on both sides by construction (the forward wrapper's rule)
         let scale = 1.0f32 / (hd as f32).sqrt();
+        let stats_view =
+            |off: usize| -> Tensor<f32> { crate::cutile_ternary::slot_view_f32(stats, off, th) };
+        // the three launches enqueued async, FIFO same-stream — the
+        // consumers read only the stats launch's outputs (the async_on
+        // contract's single-stream clause)
+        unsafe {
+            kernels::attention_backward_stats_batched(
+                stats_view(0).partition([1]),
+                stats_view(th).partition([1]),
+                stats_view(2 * th).partition([1]),
+                Arc::clone(q),
+                Arc::clone(k),
+                Arc::clone(v),
+                Arc::clone(d_out),
+                scale,
+                seq as i32,
+                heads as i32,
+            )
+            .generics(vec![hd.to_string()])
+            .async_on(stream)
+        }
+        .map_err(|e| KernelError::Transport(e.to_string()))?;
         unsafe {
             kernels::attention_backward_dq_batched(
                 mk_view(dq).partition([hd]),
@@ -1240,6 +1338,9 @@ impl CutileRung4 {
                 Arc::clone(k),
                 Arc::clone(v),
                 Arc::clone(d_out),
+                Arc::new(stats_view(0)),
+                Arc::new(stats_view(th)),
+                Arc::new(stats_view(2 * th)),
                 scale,
                 seq as i32,
                 heads as i32,
@@ -1256,6 +1357,9 @@ impl CutileRung4 {
                 Arc::clone(k),
                 Arc::clone(v),
                 Arc::clone(d_out),
+                Arc::new(stats_view(0)),
+                Arc::new(stats_view(th)),
+                Arc::new(stats_view(2 * th)),
                 scale,
                 seq as i32,
                 heads as i32,
