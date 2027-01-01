@@ -1,0 +1,19 @@
+# The M1c anchor (the gen-2 pattern; dashi #4, 2027-01-02)
+# Recording host class: gx10-a772 (aarch64, cutile build, X925-pinned).
+# Identity: the M1b ON arm + the M1c levers (the head offload + the
+# mixer packing + the join drop), driven by the run path's explicit
+# --gpu-offload (OffloadMode::MlmBatched, fail closed, anti-vacuity
+# asserted: 8800 input + 6800 ffn + 800 mixer + 1000 head launches =
+# steps x layers x 41 + steps x 5; the resumed arm the half-counts).
+# fresh 0->200 vs resumed 100->200 (resume-100.dshk + parent manifest):
+#   chronology.dshl BYTE-IDENTICAL; step-200.dshk MATCH; resume-200.dshk MATCH.
+# BIT-INVARIANCE THROUGH THE WHOLE M1c ROUND: all three shas EQUAL the
+# M1a/M1b recorded anchor — the head offload + the packing + the join
+# drop are identity-preserving (the softmax-CE site stays CPU in BOTH
+# arms; no new experiment identity, no new anchor).
+chronology.dshl f8e6208b8dd02199b4734fb684470f8fb5ffae95ae706f49d3da1cae1e41864f
+step-200.dshk   c5d4c42fbc8096b0cef5f3ea7b84feb6bf185746f8438bb033d363a4193ea916
+resume-200.dshk 94bd185cf2576555dbf2f3a819071e7d959a8cc60db1088c8d05247dc8869ca7
+# (the stores live git-ignored at results/grok-grok-tinymlm-m1c-*-store/
+#  on the recording host — regenerable by replay from the seeds in the
+#  committed manifests.)

@@ -1,0 +1,6 @@
+  loss: ref 37.749877930 vs batched 37.749877930 (bits MATCH)
+  total: 0/553600 mismatched
+  anti-vacuity: input 44 (exp 1x2x22=44), ffn 34 (exp 1x2x17=34), mixer 4 (exp 4), head 5 (exp 5)
+  tier-vs-tier grads mismatch count: 0/553600
+  loss: ref 37.749877930 vs batched 37.749877930 (bits MATCH)
+  total: 0/553600 mismatched

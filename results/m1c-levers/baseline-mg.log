@@ -1,0 +1,6 @@
+BENCH-b gpu batched window (1+1 launches, launch+sync wall): 0.030 ms/window
+BENCH-c gpu per-seq window (the M1a wiring form: xfers+launches+syncs): 15.669 ms/window
+BENCH-d scan profile T=4 (seqs=64, 32768 elems, batched fwd launch+sync): 0.013 ms
+BENCH-d scan profile T=64 (seqs=4, 32768 elems, batched fwd launch+sync): 0.046 ms
+== verdict: 0 failure(s) ==
+ALL MG GATES PASS

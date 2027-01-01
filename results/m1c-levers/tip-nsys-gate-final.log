@@ -1,0 +1,2 @@
+det-gate-gpu-mlm: param checksums cpu=0x3028a496b2fb80ec gpu=0x3028a496b2fb80ec (identical: true)
+det-gate-gpu-mlm: PASS — 4 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
