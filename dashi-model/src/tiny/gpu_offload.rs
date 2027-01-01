@@ -149,7 +149,15 @@ pub struct GpuOffload {
     x_pin: PinnedHostBuffer<f32>,
     x_in_dev: Vec<Arc<Tensor<f32>>>,
     normed1_dev: Vec<Arc<Tensor<f32>>>,
-    qkv_dev: Arc<Tensor<f32>>,
+    /// PER-LAYER qkv (the spike-B fix): the forward overwrites one shared
+    /// buffer per layer, but the REVERSE-order backward needs every
+    /// layer's q/k/v — the CPU form kept per-layer host copies
+    /// (`host_layers`); the GPU backward reads them device-side, so the
+    /// buffers are per-layer (`attn_raw_dev`'s pattern). One shared
+    /// buffer handed layer 0's backward layer 1's qkv — the det-gate
+    /// caught it (AB6 was green: the kernels are bit-exact given right
+    /// inputs; the wiring fed stale ones).
+    qkv_dev: Vec<Arc<Tensor<f32>>>,
     qkv_pin: PinnedHostBuffer<f32>,
     attn_raw_dev: Vec<Arc<Tensor<f32>>>,
     n_o_dev: Vec<Arc<Tensor<f32>>>,
@@ -360,7 +368,9 @@ impl GpuOffload {
             normed1_dev: (0..c.n_layers)
                 .map(|_| mk_dev(tokens * d))
                 .collect::<Result<Vec<_>, _>>()?,
-            qkv_dev: mk_dev(3 * tokens * d)?,
+            qkv_dev: (0..c.n_layers)
+                .map(|_| mk_dev(3 * tokens * d))
+                .collect::<Result<Vec<_>, _>>()?,
             qkv_pin: mk_pin(3 * tokens * d)?,
             attn_raw_dev: (0..c.n_layers)
                 .map(|_| mk_dev(tokens * d))
@@ -657,7 +667,7 @@ impl GpuOffload {
             // q/k/v: three launches into the qkv slots
             for j in 0..3 {
                 let p = &ps[j];
-                let out_view = slot_view_f32(&self.qkv_dev, j * tokens * d, tokens * d);
+                let out_view = slot_view_f32(&self.qkv_dev[l], j * tokens * d, tokens * d);
                 // SAFETY: whole-step dependency analysis (dashi #4):
                 // FIFO same-stream order, struct-owned buffers, d2h
                 // joins at every host-consumption site.
@@ -686,9 +696,9 @@ impl GpuOffload {
             unsafe {
                 self.rung4.attention_forward_batched_async_on(
                     &self.attn_raw_dev[l],
-                    &Arc::new(slot_view_f32(&self.qkv_dev, 0, tokens * d)),
-                    &Arc::new(slot_view_f32(&self.qkv_dev, tokens * d, tokens * d)),
-                    &Arc::new(slot_view_f32(&self.qkv_dev, 2 * tokens * d, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev[l], 0, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev[l], tokens * d, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev[l], 2 * tokens * d, tokens * d)),
                     self.seqs,
                     seq,
                     heads,
@@ -701,7 +711,7 @@ impl GpuOffload {
             // sweep): the copy is stream-ordered after the accumulates,
             // and the host copy-out below rides the wo_out join — one
             // fewer sync per layer, same data
-            d2h_nowait(&self.stream, &mut self.qkv_pin, &self.qkv_dev);
+            d2h_nowait(&self.stream, &mut self.qkv_pin, &self.qkv_dev[l]);
 
             // attn sub-norm → n_o → wo → residual (resident n_o for the
             // STE; the rmsnorm launch reads attn_raw device-side)
@@ -1324,9 +1334,9 @@ impl GpuOffload {
                     &slot_view_f32(&self.dqv_dev, 0, tokens * d),
                     &slot_view_f32(&self.dqv_dev, tokens * d, tokens * d),
                     &slot_view_f32(&self.dqv_dev, 2 * tokens * d, tokens * d),
-                    &Arc::new(slot_view_f32(&self.qkv_dev, 0, tokens * d)),
-                    &Arc::new(slot_view_f32(&self.qkv_dev, tokens * d, tokens * d)),
-                    &Arc::new(slot_view_f32(&self.qkv_dev, 2 * tokens * d, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev[l], 0, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev[l], tokens * d, tokens * d)),
+                    &Arc::new(slot_view_f32(&self.qkv_dev[l], 2 * tokens * d, tokens * d)),
                     &Arc::new(slot_view_f32(&self.dx_dev, 0, tokens * d)),
                     self.seqs,
                     seq,
