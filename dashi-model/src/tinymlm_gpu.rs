@@ -110,25 +110,40 @@ pub fn init(t_len: usize, d: usize, n_layers: usize) -> Result<(), String> {
             h: mk_dev(&[n, 1])?,
         });
     }
+    // hoisted: `stream` moves into the struct literal, so every
+    // closure that borrows it runs FIRST
+    let op_buf = mk_dev(&[n, 1])?;
+    let d_op_buf = mk_dev(&[n])?;
+    let daf_buf = mk_dev(&[n, 1])?;
+    let dac_buf = mk_dev(&[n, 1])?;
+    let dag_buf = mk_dev(&[n, 1])?;
+    let pin_a_f = mk_pin(n)?;
+    let pin_a_c = mk_pin(n)?;
+    let pin_a_g = mk_pin(n)?;
+    let pin_d_op = mk_pin(n)?;
+    let pin_op = mk_pin(n)?;
+    let pin_d_a_f = mk_pin(n)?;
+    let pin_d_a_c = mk_pin(n)?;
+    let pin_d_a_g = mk_pin(n)?;
     let mut gpu = MlgruGpu {
         stream,
         kern,
         t_len,
         d,
         slots,
-        op: mk_dev(&[n, 1])?,
-        d_op: mk_dev(&[n])?,
-        d_a_f: mk_dev(&[n, 1])?,
-        d_a_c: mk_dev(&[n, 1])?,
-        d_a_g: mk_dev(&[n, 1])?,
-        pin_a_f: mk_pin(n)?,
-        pin_a_c: mk_pin(n)?,
-        pin_a_g: mk_pin(n)?,
-        pin_d_op: mk_pin(n)?,
-        pin_op: mk_pin(n)?,
-        pin_d_a_f: mk_pin(n)?,
-        pin_d_a_c: mk_pin(n)?,
-        pin_d_a_g: mk_pin(n)?,
+        op: op_buf,
+        d_op: d_op_buf,
+        d_a_f: daf_buf,
+        d_a_c: dac_buf,
+        d_a_g: dag_buf,
+        pin_a_f,
+        pin_a_c,
+        pin_a_g,
+        pin_d_op,
+        pin_op,
+        pin_d_a_f,
+        pin_d_a_c,
+        pin_d_a_g,
     };
     // warmup: pay the JIT + validate the launch at init (fail closed).
     // The zero-filled pins are the staged inputs (h_{-1}=0 semantics).
