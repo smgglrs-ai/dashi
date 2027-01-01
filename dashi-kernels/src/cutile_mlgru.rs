@@ -535,6 +535,7 @@ impl CutileMlgru {
                 seqs as i32,
             )
             .generics(vec![w_lane.to_string()])
+            .grid(((seqs * (d / w_lane)) as u32, 1, 1))
             .sync_on(stream)
         }
         .map_err(|e| KernelError::Transport(e.to_string()))?;
@@ -594,6 +595,7 @@ impl CutileMlgru {
             seqs as i32,
         )
         .generics(vec![w_lane.to_string()])
+        .grid(((seqs * (d / w_lane)) as u32, 1, 1))
         .async_on(stream)
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
@@ -664,6 +666,7 @@ impl CutileMlgru {
                 seqs as i32,
             )
             .generics(vec![w_lane.to_string()])
+            .grid(((seqs * (d / w_lane)) as u32, 1, 1))
             .sync_on(stream)
         }
         .map_err(|e| KernelError::Transport(e.to_string()))?;
@@ -738,6 +741,7 @@ impl CutileMlgru {
             seqs as i32,
         )
         .generics(vec![w_lane.to_string()])
+        .grid(((seqs * (d / w_lane)) as u32, 1, 1))
         .async_on(stream)
         .map_err(|e| KernelError::Transport(e.to_string()))?;
         Ok(())
