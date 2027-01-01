@@ -1,0 +1,31 @@
+Generating SQLite file /tmp/m1b-nsys.sqlite from /tmp/m1b-nsys.nsys-rep
+Processing [/tmp/m1b-nsys.sqlite] with [/opt/nvidia/nsight-systems/2026.5.2/target-linux-sbsa-armv8/reports/cuda_api_sum.py]... 
+
+ ** CUDA API Summary (cuda_api_sum):
+
+ Time (%)  Total Time (ns)  Num Calls   Avg (ns)     Med (ns)    Min (ns)   Max (ns)   StdDev (ns)          Name        
+ --------  ---------------  ---------  -----------  -----------  --------  ----------  -----------  --------------------
+     43.2      249,088,873     60,040      4,148.7      4,240.0     3,072      23,312        670.9  cuMemcpyHtoDAsync_v2
+     22.7      130,961,664     20,046      6,533.1      6,384.0     4,272     588,269      4,167.0  cuLaunchKernel      
+     15.6       89,785,326     20,044      4,479.4      4,464.0       944      64,256        879.3  cuStreamSynchronize 
+     14.6       83,941,585     20,032      4,190.4      4,160.0     3,664      15,312        290.3  cuMemcpyDtoHAsync_v2
+      2.9       16,903,172          5  3,380,634.4  1,227,866.0   748,909  10,411,889  4,065,556.7  cuModuleLoadData    
+      0.9        5,360,169         26    206,160.3      1,760.0     1,472   5,310,969  1,041,181.3  cuMemAllocAsync     
+      0.1          460,270         16     28,766.9      4,976.0     4,480     384,335     94,820.0  cuMemAllocHost_v2   
+      0.0          218,510          6     36,418.3      3,128.0     2,448     130,847     54,792.4  cuStreamCreate      
+      0.0           79,648         26      3,063.4      2,744.0     2,464       9,232      1,293.5  cuEventRecord       
+      0.0           55,663          8      6,957.9      8,231.5     2,512      10,016      2,933.2  cuInit              
+      0.0           20,624         26        793.2        720.0       528       2,272        319.1  cuEventCreate       
+      0.0           16,016         26        616.0        496.0       464       1,920        301.6  cuEventDestroy_v2   
+      0.0            3,952          1      3,952.0      3,952.0     3,952       3,952          0.0  cuCtxSetCurrent     
+
+Processing [/tmp/m1b-nsys.sqlite] with [/opt/nvidia/nsight-systems/2026.5.2/target-linux-sbsa-armv8/reports/cuda_gpu_kern_sum.py]... 
+
+ ** CUDA GPU Kernel Summary (cuda_gpu_kern_sum):
+
+ Time (%)  Total Time (ns)  Instances  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)            Name           
+ --------  ---------------  ---------  --------  --------  --------  --------  -----------  -------------------------
+     99.9       61,193,466     20,010   3,058.1   3,040.0     2,880     8,896        120.6  mlgru_forward_wide_entry 
+      0.1           66,016         10   6,601.6   6,192.0     6,048     8,864        946.9  mlgru_backward_wide_entry
+      0.0           19,616         26     754.5     672.0       576     1,760        272.9  full_entry               
+
