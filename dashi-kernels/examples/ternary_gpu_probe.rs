@@ -4308,6 +4308,230 @@ fn main() {
         }
         let g14 = hash_outs(&ab_outs);
         println!("G14 attention-batched gpu-output fingerprint: 0x{g14:016x}");
+
+        // ---- AB6 (dashi #4 spike B): the batched attention BACKWARD ----
+        // The GPU dq/dkv kernel pair vs the per-sequence COMPANION
+        // (`attention_backward_bitexact` — the offload's own CPU form,
+        // FD-gated by AB4 above) at ZERO delta — the feasibility gate's
+        // bit-identity question. The companion's FD gate transfers: the
+        // kernel is gated bit-identical to the companion, which AB4
+        // already pins to the true f64 adjoint. Plus launch determinism,
+        // fault injection, and the G17 fingerprint (the new surface's
+        // recorded identity).
+        {
+            let mut ab6_outs: Vec<Vec<f32>> = Vec::new();
+            let mut ab6_ok = true;
+
+            // the AB shapes (arm/degenerate/genericity) x 2 draws
+            for &(seqs, heads, hd) in &ab_shapes {
+                let seq = 4usize;
+                let tokens = seqs * seq;
+                let d_all = heads * hd;
+                for draw in ["realistic", "stress"] {
+                    let seed = 0xB6_u64
+                        ^ ((seqs as u64) << 24)
+                        ^ ((heads as u64) << 12)
+                        ^ ((hd as u64) << 4)
+                        ^ draw.as_bytes().len() as u64;
+                    let mut rng = SplitMix64::new(seed);
+                    let (lo, hi) = if draw == "realistic" {
+                        (-2.0, 4.0)
+                    } else {
+                        (-40.0, 80.0)
+                    };
+                    let qr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
+                    let kr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
+                    let vr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
+                    let dr: Vec<f32> = (0..tokens * d_all).map(|_| rng.uniform(lo, hi)).collect();
+                    let mk_dev = |v: &Vec<f32>| {
+                        Arc::new(
+                            api::copy_host_vec_to_device::<f32>(&Arc::new(v.clone()))
+                                .sync_on(&stream)
+                                .expect("H2D ab6"),
+                        )
+                    };
+                    let q_dev = mk_dev(&qr);
+                    let k_dev = mk_dev(&kr);
+                    let v_dev = mk_dev(&vr);
+                    let d_dev = mk_dev(&dr);
+                    let mk_out = || {
+                        Arc::new(
+                            api::zeros::<f32>(&[tokens * d_all])
+                                .sync_on(&stream)
+                                .expect("alloc ab6"),
+                        )
+                    };
+                    let dq_dev = mk_out();
+                    let dk_dev = mk_out();
+                    let dv_dev = mk_out();
+
+                    rung4
+                        .attention_backward_batched_into(
+                            &dq_dev, &dk_dev, &dv_dev, &q_dev, &k_dev, &v_dev, &d_dev, seqs, seq,
+                            heads, hd, d_all,
+                        )
+                        .expect("ab6 1");
+                    let pull = |t: &Arc<Tensor<f32>>| {
+                        t.clone().to_host_vec().sync_on(&stream).expect("D2H ab6")
+                    };
+                    let gq1 = pull(&dq_dev);
+                    let gk1 = pull(&dk_dev);
+                    let gv1 = pull(&dv_dev);
+                    rung4
+                        .attention_backward_batched_into(
+                            &dq_dev, &dk_dev, &dv_dev, &q_dev, &k_dev, &v_dev, &d_dev, seqs, seq,
+                            heads, hd, d_all,
+                        )
+                        .expect("ab6 2");
+                    let gq2 = pull(&dq_dev);
+                    let gk2 = pull(&dk_dev);
+                    let gv2 = pull(&dv_dev);
+
+                    // the block-diagonal reference: the companion per
+                    // sequence (the offload's own CPU backward form)
+                    let mut cq = vec![0.0f32; tokens * d_all];
+                    let mut ck = vec![0.0f32; tokens * d_all];
+                    let mut cv = vec![0.0f32; tokens * d_all];
+                    for s in 0..seqs {
+                        let r = s * seq * d_all;
+                        attention_backward_bitexact(
+                            seq,
+                            heads,
+                            hd,
+                            &qr[r..r + seq * d_all],
+                            &kr[r..r + seq * d_all],
+                            &vr[r..r + seq * d_all],
+                            &dr[r..r + seq * d_all],
+                            &mut cq[r..r + seq * d_all],
+                            &mut ck[r..r + seq * d_all],
+                            &mut cv[r..r + seq * d_all],
+                        );
+                    }
+
+                    let (mq, _) = bit_compare(&gq1, &cq);
+                    let (mk_, _) = bit_compare(&gk1, &ck);
+                    let (mv, _) = bit_compare(&gv1, &cv);
+                    let (dq_det, _) = bit_compare(&gq1, &gq2);
+                    let (dk_det, _) = bit_compare(&gk1, &gk2);
+                    let (dv_det, _) = bit_compare(&gv1, &gv2);
+                    let ok =
+                        mq == 0 && mk_ == 0 && mv == 0 && dq_det == 0 && dk_det == 0 && dv_det == 0;
+                    println!(
+                        "AB6a+6b attention-bwd-batched seqs={seqs} h={heads} hd={hd} draw={draw}: bit_mismatches_vs_companion dq={mq} dk={mk_} dv={mv} det={dq_det}/{dk_det}/{dv_det} {}",
+                        if ok { "PASS" } else { "FAIL" }
+                    );
+                    if !ok {
+                        ab6_ok = false;
+                        failures.push(format!(
+                            "AB6a/6b attention-bwd seqs={seqs} h={heads} hd={hd} draw={draw}"
+                        ));
+                    }
+                    ab6_outs.push(gq1);
+                    ab6_outs.push(gk1);
+                    ab6_outs.push(gv1);
+                }
+            }
+
+            // AB6c: fault injection — one perturbed k element must trip
+            {
+                let (seqs, heads, hd, seq) = (4usize, 4usize, 32usize, 4usize);
+                let tokens = seqs * seq;
+                let d_all = heads * hd;
+                let mut rng = SplitMix64::new(0xB6C_u64);
+                let draw = |rng: &mut SplitMix64| rng.uniform(-2.0, 4.0);
+                let qr: Vec<f32> = (0..tokens * d_all).map(|_| draw(&mut rng)).collect();
+                let mut kr: Vec<f32> = (0..tokens * d_all).map(|_| draw(&mut rng)).collect();
+                let vr: Vec<f32> = (0..tokens * d_all).map(|_| draw(&mut rng)).collect();
+                let dr: Vec<f32> = (0..tokens * d_all).map(|_| draw(&mut rng)).collect();
+                let mut cq = vec![0.0f32; tokens * d_all];
+                let mut ck = vec![0.0f32; tokens * d_all];
+                let mut cv = vec![0.0f32; tokens * d_all];
+                for s in 0..seqs {
+                    let r = s * seq * d_all;
+                    attention_backward_bitexact(
+                        seq,
+                        heads,
+                        hd,
+                        &qr[r..r + seq * d_all],
+                        &kr[r..r + seq * d_all],
+                        &vr[r..r + seq * d_all],
+                        &dr[r..r + seq * d_all],
+                        &mut cq[r..r + seq * d_all],
+                        &mut ck[r..r + seq * d_all],
+                        &mut cv[r..r + seq * d_all],
+                    );
+                }
+                kr[d_all + 3] += 1.0;
+                let mk_dev = |v: &Vec<f32>| {
+                    Arc::new(
+                        api::copy_host_vec_to_device::<f32>(&Arc::new(v.clone()))
+                            .sync_on(&stream)
+                            .expect("H2D ab6c"),
+                    )
+                };
+                let mk_out = || {
+                    Arc::new(
+                        api::zeros::<f32>(&[tokens * d_all])
+                            .sync_on(&stream)
+                            .expect("alloc ab6c"),
+                    )
+                };
+                let dq_dev = mk_out();
+                let dk_dev = mk_out();
+                let dv_dev = mk_out();
+                rung4
+                    .attention_backward_batched_into(
+                        &dq_dev,
+                        &dk_dev,
+                        &dv_dev,
+                        &mk_dev(&qr),
+                        &mk_dev(&kr),
+                        &mk_dev(&vr),
+                        &mk_dev(&dr),
+                        seqs,
+                        seq,
+                        heads,
+                        hd,
+                        d_all,
+                    )
+                    .expect("ab6c");
+                let pull = |t: &Arc<Tensor<f32>>| {
+                    t.clone().to_host_vec().sync_on(&stream).expect("D2H ab6c")
+                };
+                let gq = pull(&dq_dev);
+                let gk = pull(&dk_dev);
+                let gv = pull(&dv_dev);
+                let (mq, _) = bit_compare(&gq, &cq);
+                let (mk_, _) = bit_compare(&gk, &ck);
+                let (mv, _) = bit_compare(&gv, &cv);
+                let trip = mq != 0 || mk_ != 0 || mv != 0;
+                println!(
+                    "AB6c attention-bwd-batched fault injection: {}",
+                    if trip {
+                        "TRIPPED (PASS)"
+                    } else {
+                        "NO TRIP (FAIL)"
+                    }
+                );
+                if !trip {
+                    ab6_ok = false;
+                    failures.push("AB6c attention-bwd fault injection".into());
+                }
+                ab6_outs.push(gq);
+                ab6_outs.push(gk);
+                ab6_outs.push(gv);
+            }
+
+            println!(
+                "AB6 attention-bwd-batched verdict: {}",
+                if ab6_ok { "PASS" } else { "FAIL" }
+            );
+            if !ab6_ok {
+                failures.push("AB6 attention-bwd-batched class".into());
+            }
+            let g17 = hash_outs(&ab6_outs);
+            println!("G17 attention-bwd-batched gpu-output fingerprint: 0x{g17:016x}");
+        }
     }
 
     // ---- L1-L6: the lm_head linear family (dashi #4, the lm_head rung) --
