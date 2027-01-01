@@ -67,5 +67,49 @@ statistically indistinguishable (the arms overlap within the baseline's own
 for this kernel (the minimal, best-understood restoration); Some(2) recorded
 as the sweep's indistinguishable edge. The plateau round's lever 2 is CLOSED.
 
-=== ARM B: spike B — the GPU attention backward ===
-[TO BE FILLED — stage3]
+=== ARM B: spike B — the GPU attention backward: bit-exact PROVEN, recovery NEGATIVE at this form ===
+the named question, both halves answered:
+(1) CAN the CPU attention backward move to GPU at bit-exactness-by-construction?
+    YES — PROVEN end-to-end:
+    - AB6a/6b: the GPU dq/dkv pair vs the per-seq companion (the offload's
+      own CPU form, FD-gated by AB4) at ZERO delta — dq=0 dk=0 dv=0,
+      det=0/0/0 — at 3 shapes (arm 16/4/32, degenerate 1/4/32, genericity
+      4/2/8) x 2 draws. AB6c fault injection TRIPPED.
+    - G17 (the new surface's fingerprint): 0x4bd5f3794e97b9eb
+    - det-gate ON≡OFF through the LIVE offload wiring: smoke
+      0x490866d13f1afa5b + arm 0x5c76e1720e7e1cd8 cpu==gpu EXACT — the
+      standing checksums reproduce with the GPU backward in the path.
+(2) WHAT does it recover? NOTHING at this form — it COSTS:
+    baseline (main):            11.453 / 11.450 / 11.580  (mean 11.49)
+    spike-b (fixed, gated):     11.800 / 11.818 / 11.822  (mean 11.81)
+    => +0.36 ms/step: the no-stash GPU pair's exposed exec exceeds the
+    CPU window it replaces (~0.55 ms host time -> ~0.9 ms GPU exec).
+
+THE HONEST DEBUG RECORD (the wiring bug the gates caught): the first
+build FAILED the det-gate (gpu=0x653c8d7f352e7a4c) while AB6 was green —
+the kernels were bit-exact, the WIRING fed stale inputs: ONE shared
+qkv_dev, overwritten per forward layer, handed layer 0's reverse-order
+backward layer 1's qkv (the CPU form had kept per-layer host copies).
+FIX: per-layer qkv buffers (attn_raw_dev's pattern; the 2-layer cost is
+786KB) — commit 2638649. The broken build's bench (11.72/11.80/11.80)
+matches the fixed one: the timing was never the bug's fault.
+
+[THE NSYS ATTRIBUTION — stage 4, appended below]
+
+THE VERDICT: the FULL ROUND IS NOT WORTH ITS NEW-FINGERPRINT SURFACE in
+this form — the feasibility is PROVEN (the matched-companion grammar
+works: zero-delta, FD-transferred, end-to-end ON≡OFF) but the recovery
+is negative at the no-stash form. The identified flip-the-sign paths
+(the owner's call, now informed by the measured numbers):
+(a) the stash-through-scratch variant — the dkv kernel recomputes every
+    row's full softmax per (i, j) pair (the no-stash form's O(seq) blowup
+    per column program); stashing probs/ds from the dq pass kills it at
+    the cost of scratch buffers + a second launch's dependency;
+(b) the qkv readback elimination (kept in this spike by design — the
+    spike isolates the backward window; ~0.1-0.2 ms of additional
+    recoverable step time);
+(c) the A-arm lands FIRST regardless (independent surface): the
+    re-ranked pool at the new tip.
+SPIKE-B CODE DOES NOT LAND: preserved on the branch `dashi4-spike-b`
+(the kernels + wrappers + AB6/G17 probe arms + the measurement wiring)
+for the owner's full-round decision.
