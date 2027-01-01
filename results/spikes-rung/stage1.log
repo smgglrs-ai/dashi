@@ -1,0 +1,21 @@
+[15:39:59] --- main probe battery (FULL output) ---
+G6 rung-2 gpu-output fingerprint: 0x1805be4fc7050f2c
+G5 gpu-output fingerprint: 0x9d8951b27a8bfb8e
+G12 attention gpu-output fingerprint: 0xd31f7f194b10b49e
+G13 softmax-ce gpu-output fingerprint: 0x6afe598e29b2e064
+G14 attention-batched gpu-output fingerprint: 0x50c7f3e5329674b4
+G15 lm_head gpu-output fingerprint: 0xfe52abfe70006a34
+== verdict: 0 failure(s) ==
+[15:41:40] --- wedge canary (re-run) ---
+timeout: failed to run command ‘target/release/examples/silu_wedge_probe’: No such file or directory
+[15:41:40] --- det-gate smoke (d32/f64/b16 x100) ---
+run: gpu offload ACTIVE (dashi #4 production wiring: the ternary class on the GPU, bit-identical to CPU)
+det-gate-gpu: 100 steps, 16 seqs/step (64 tokens); cpu=14.9 ms/step, gpu-offload=13.5 ms/step (1.10x)
+det-gate-gpu: param checksums cpu=0x490866d13f1afa5b gpu=0x490866d13f1afa5b (identical: true)
+det-gate-gpu: PASS — 100 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+[15:42:02] --- det-gate arm (d128/f512/b64 x40) ---
+run: gpu offload ACTIVE (dashi #4 production wiring: the ternary class on the GPU, bit-identical to CPU)
+det-gate-gpu: 40 steps, 64 seqs/step (256 tokens); cpu=1089.7 ms/step, gpu-offload=808.9 ms/step (1.35x)
+det-gate-gpu: param checksums cpu=0x5c76e1720e7e1cd8 gpu=0x5c76e1720e7e1cd8 (identical: true)
+det-gate-gpu: PASS — 40 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+[15:44:10] --- STAGE 1 DONE ---
