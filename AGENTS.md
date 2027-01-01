@@ -175,7 +175,18 @@ dashi-kernels/      f32 CPU reference kernels: forward + hand-written
                     measured inert, the recorded negative), async_on
                     just enqueues; scheduling-only, bit-invisible
                     (both gen-2 checksums exact through it), the step
-                    15.49 → 12.43 ms/step) + the rung-4 POC
+                    15.49 → 12.43 ms/step) + the whole-step async
+                    sweep, 2027-01-01: every post-phase-0 launch
+                    enqueued async through 13 `*_async_on` twins (the
+                    blocking variants stay for the probe battery), the
+                    joins restructured 31 → 21 context syncs/step, the
+                    step 12.43 → 11.53 ms/step — the design note's
+                    dependency map IS the unsafe contract (single-stream
+                    FIFO, struct-owned buffers, the d2h joins; both
+                    gen-2 checksums + the resume-tail byte-gate exact
+                    through it); the remaining wall−busy gap is
+                    host-exposed compute + the enqueue path (~1 ms —
+                    the graph class's pool) + the rung-4 POC
                     bitexact_exp (exp as a fixed-order f32 polynomial
                     shared verbatim by CPU and GPU — bit-exact at zero
                     mismatches, 1.4e-5 relative seam vs libm; the

@@ -1,5 +1,40 @@
 # dashi status — current
 
+Last updated: 2027-01-01 (dashi #4 **THE WHOLE-STEP ASYNC SWEEP — the
+re-ranked lever 2 (the L-B class) landed: every post-phase-0 launch
+enqueued WITHOUT blocking (13 `*_async_on` twins, the blocking variants
+verbatim for the probe battery), the joins restructured 31 → 21 context
+syncs/step, and the offloaded step 12.43 → 11.53 ms/step (−0.90 ms,
+−7.2%, 25.2× vs the CPU form)** with the bit-invisibility contract held
+EXACT — both gen-2 det-gate checksums `0x490866d13f1afa5b`/
+`0x5c76e1720e7e1cd8` cpu==gpu, the probe battery G5–G16 every
+fingerprint IDENTICAL, the gen-2 resume-tail byte-gate FULL MATCH ×2
+(all five shas + CSV rows; the gate also caught a dropped `--wd 0.1`
+from my own first invocation — fail-closed doing its job). THE HONEST
+MEASUREMENT vs THE MANDATE'S BAND: the sweep measured −0.90 ms against
+the projected −1.5..−2 — the nsys decomposition says why: the GPU
+exec-SUM is UNCHANGED at 10.785 ms/step (scheduling-only verified) and
+the wall−busy gap folded 3.8 → 2.9 ms, but the remainder is the
+host-exposed compute windows (the CPU attention backward, residuals,
+per-seq loops) PLUS the enqueue path itself (~99 launches × ~10.5 μs ≈
+1 ms of host issue time that async_on does not remove — only capture
+does). Recorded, not tuned. Commits `f15586b` (the twins) + `3b54110`
+(the offload restructure: qkv-readback sync deleted, the dx/dw pairs
+merged, the lm_dw read riding the final-norm join, the ffn_sub window
+hoisted, the ffn_norm residual/gains loop split under the pin-rewrite
+discipline); receipts results/lb-sweep-rung/; workspace 209/0 cutile
+(a772) + 242/0 feature-off (laptop); validated on gx10-a772 at the
+org-pinned 1.101.0, the commit gate green on every commit. The
+re-ranked follow-ons at 11.53 ms/step: (1) the graph/capture class (the
+fork's `graph_on` + capture-tolerance patches in-tree — the ~1 ms
+enqueue-path pool; the wedge caveat arms the round); (2) the
+host-exposed compute (~1 ms — a GPU attention-backward kernel is a
+new-fingerprint-surface round, owner's call); (3) the fwd accumulate's
++14% (~0.4 ms); (4) the CE backward form (0.53 ms). The full record:
+smgglrs-ai/dashi#4 issuecomment-8279729117 (the design note — the
+whole-step dependency map, recorded before the code) + -8280837354
+(the round close).)
+
 Last updated: 2027-01-01 (org #10 wave-in follow-up — **THE QUEUED
 RESUME-TAIL BYTE-GATE IS GREEN: the fmt-class round close's last arm,
 paid on gx10-a772 at the orchestrator's follow-up (gb10-a772 claimed,

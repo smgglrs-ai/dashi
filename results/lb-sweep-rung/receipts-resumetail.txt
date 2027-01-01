@@ -1,0 +1,20 @@
+== resume-tail byte-gate (gen-2 anchor, resume-1000->2000 through the async sweep) ==
+=== grok-resume from step 1000 of run "grok-siluglu-tip" ===
+parent fingerprint: 0x4558c3d239152736
+parent config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=2000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=500
+delta: - (a pure resume — the continuation must be bit-identical)
+run: gpu offload ACTIVE (dashi #4 production wiring: the ternary class on the GPU, bit-identical to CPU)
+=== grokking pilot: results/grok-siluglu-resume-lb2 ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=2000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=500
+wall: 0h01m35s (10.4 steps/s)
+memorization step: none (train acc never reached 99%)
+generalization step: none (val acc never reached 90%)
+final @ step 2000: train_loss=0.156522 train_acc=0.9800 val_loss=4.173938 val_acc=0.4023
+GROKKING SIGNATURE: NOT observed
+== shas ==
+1a4486aace09d1437cba13a0270a1a47fcdf6214a40582394b50710b4d1c3bdc  results/grok-siluglu-resume-lb2-store/run-2416795373/resume-1500.dshk
+e692a1f3b2daa0d6b783541e64514da25d0c2f700bfdeb32f5d679c119c34e55  results/grok-siluglu-resume-lb2-store/run-2416795373/resume-2000.dshk
+e4f21a2db8007fe5e490bea72a74832d6a941a0df1c9f45ff15e0edc50477d06  results/grok-siluglu-resume-lb2-store/run-2416795373/step-1500.dshk
+bceef94f97860449f9dc000efbaa458cfb348ab0ee9250a9d5d13c4e6a452dfe  results/grok-siluglu-resume-lb2-store/run-2416795373/step-2000.dshk
+a56050ec52c32116d2c02393a400f6b3ad6c6353d0a0cef214e73a48da09c012  results/grok-siluglu-resume-lb2-store/run-2416795373/chronology.dshl
+CSV data rows BYTE-IDENTICAL

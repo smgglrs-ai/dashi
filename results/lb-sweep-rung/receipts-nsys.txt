@@ -1,0 +1,43 @@
+== nsys per-kernel sum (200-step profile of offload_bench, per-step = /201) ==
+
+ ** CUDA GPU Kernel Summary (cuda_gpu_kern_sum):
+
+ Time (%)  Total Time (ns)  Instances  Avg (ns)   Med (ns)   Min (ns)  Max (ns)  StdDev (ns)                  Name                 
+ --------  ---------------  ---------  ---------  ---------  --------  --------  -----------  -------------------------------------
+     33.9      735,574,608      2,814  261,398.2  119,904.0   115,040   528,542    165,536.1  ternary_accumulate_batched_wide_entry
+     33.0      715,221,044      2,814  254,165.3  114,095.5   100,415   555,614    165,117.7  ternary_absmean_wide_entry           
+      9.7      209,926,113      2,814   74,600.6   36,288.0    35,072   203,711     44,887.5  ternary_transpose_batched_wide_entry 
+      7.6      163,773,784      2,814   58,199.6   37,536.0    36,767   143,295     23,871.6  ternary_ste_grad_segmented_wide_entry
+      5.0      107,494,384        201  534,797.9  533,886.0   529,054   561,822      3,886.2  softmax_ce_backward_bitexact_entry   
+      4.1       88,903,448      2,814   31,593.3   14,448.0    12,576    88,480     20,462.5  ternary_codes_entry                  
+      2.8       59,681,724      1,809   32,991.6   19,296.0    19,040   135,424     24,486.9  rmsnorm_backward_entry               
+      1.1       23,515,129        201  116,990.7  116,031.0   114,879   144,479      3,937.0  lm_head_forward_wide_entry           
+      1.1       23,347,784      1,809   12,906.5    6,720.0     6,592    76,768     11,145.9  rmsnorm_forward_entry                
+      1.0       21,445,353        402   53,346.6   51,936.0    49,216   129,824      6,163.4  attention_forward_batched_entry      
+      0.3        6,319,942        201   31,442.5   30,240.0    30,016    65,440      5,226.0  lm_head_dw_segmented_wide_entry      
+      0.3        5,834,450        201   29,027.1   27,808.0    27,136    62,272      4,970.1  lm_head_dx_wide_entry                
+      0.1        2,817,302        201   14,016.4   13,408.0    13,248    39,679      3,015.7  softmax_ce_forward_bitexact_entry    
+      0.1        1,926,107        402    4,791.3    4,512.0     4,384    23,072      1,376.4  silu_glu_backward_wide_entry         
+      0.1        1,878,805        402    4,673.6    4,128.0     4,032    30,240      2,707.0  silu_glu_forward_wide_entry          
+      0.0           93,952         46    2,042.4    1,488.0       640     5,792      1,291.4  full_entry                           
+
+
+== exec-SUM vs wall-SPAN (the interval analysis, python3 over the sqlite) ==
+
+== exec-SUM vs wall-SPAN (ms/step) ==
+ternary_accumulate_batched_wid_1...                        sum=   3.660 span=   3.660 overlap= 1.00x
+ternary_absmean_wide_entry                                 sum=   3.558 span=   1.406 overlap= 2.53x
+ternary_transpose_batched_wide_6...                        sum=   1.044 span=   1.044 overlap= 1.00x
+ternary_ste_grad_segmented_wid_7...                        sum=   0.815 span=   0.815 overlap= 1.00x
+softmax_ce_backward_bitexact_e_4...                        sum=   0.535 span=   0.535 overlap= 1.00x
+ternary_codes_entry                                        sum=   0.442 span=   0.436 overlap= 1.02x
+rmsnorm_backward_entry                                     sum=   0.297 span=   0.297 overlap= 1.00x
+lm_head_forward_wide_entry                                 sum=   0.117 span=   0.117 overlap= 1.00x
+
+whole-step: exec_sum=10.785 ms  gpu_busy_union=8.256 ms  (all-stream union)
+
+== memcpy summary ==
+ --------  ---------------  -----  --------  --------  --------  --------  -----------  ----------------------------
+     52.6       40,365,440  6,633   6,085.5   5,248.0       224    82,592      4,507.8  [CUDA memcpy Host-to-Device]
+     47.4       36,440,825  8,844   4,120.4   3,008.0       543    80,544      6,075.8  [CUDA memcpy Device-to-Host]
+
