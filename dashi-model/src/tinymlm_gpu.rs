@@ -1274,9 +1274,14 @@ pub fn forward_mixer_batched(
         return;
     }
     // stage + enqueue: ONE packed H2D (the pin the input phase's bias
-    // adds composed into) → ONE fwd launch → the phase's single join
-    // (the pin is not reused until the next layer's input phase, which
-    // starts after this join)
+    // adds composed into) → ONE fwd launch. NO JOIN: nothing host-reads
+    // this phase's outputs (the op/h persist device-side, stream-
+    // ordered into the output-side and backward phases), and the
+    // `bpin_a3` pin is not touched again until the NEXT layer's input
+    // phase — three downstream joins later (the output fwd, the FFN
+    // pre-glu, the FFN post-glu) — so the M1b "one join before any pin
+    // reuse" discipline holds without this phase's own sync (the M1c
+    // lever-3 finding: the join was pure serial wall).
     let t0 = Instant::now();
     let bn = seqs * t_len * d;
     let stream = gpu.stream.clone();
@@ -1292,7 +1297,6 @@ pub fn forward_mixer_batched(
             )
             .expect("mlgru mixer batched fwd launch");
     }
-    stream.synchronize().expect("mlgru mixer batched join");
     BATCHED_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
     BATCHED_LAUNCHES.fetch_add(1, Ordering::Relaxed);
 }
