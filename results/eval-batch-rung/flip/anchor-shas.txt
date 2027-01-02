@@ -1,0 +1,11 @@
+# The production flip's AUTO-anchor replay (dashi #4, 2027-01-02)
+# THE FLIP'S OWN GATE: the run path at its DEFAULT flags (Auto -> the
+# batched arm on a GPU host; NO --gpu-offload flag) must reproduce the
+# standing anchor shas — the offload is a host capability, never identity.
+chronology.dshl f8e6208b8dd02199b4734fb684470f8fb5ffae95ae706f49d3da1cae1e41864f
+step-200.dshk c5d4c42fbc8096b0cef5f3ea7b84feb6bf185746f8438bb033d363a4193ea916
+resume-200.dshk 94bd185cf2576555dbf2f3a819071e7d959a8cc60db1088c8d05247dc8869ca7
+-- resumed-arm files:
+chronology.dshl f8e6208b8dd02199b4734fb684470f8fb5ffae95ae706f49d3da1cae1e41864f
+step-200.dshk c5d4c42fbc8096b0cef5f3ea7b84feb6bf185746f8438bb033d363a4193ea916
+resume-200.dshk 94bd185cf2576555dbf2f3a819071e7d959a8cc60db1088c8d05247dc8869ca7

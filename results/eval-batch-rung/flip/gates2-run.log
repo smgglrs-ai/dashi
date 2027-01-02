@@ -1,0 +1,44 @@
+=== rebuild cutile 14:29:09
+rebuild OK 14:29:09
+=== bin identity tripwire 14:29:09
+bin identity OK (cutile strings present)
+=== detgate-8 14:29:09
+det-gate-gpu-mlm: param checksums cpu=0xb8d5145adc928b84 gpu=0xb8d5145adc928b84 (identical: true)
+det-gate-gpu-mlm: PASS — 8 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+=== detgate-64 x3 14:30:32
+det-gate-gpu-mlm: param checksums cpu=0x1715b46384822e24 gpu=0x1715b46384822e24 (identical: true)
+det-gate-gpu-mlm: PASS — 64 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+det-gate-gpu-mlm: param checksums cpu=0x1715b46384822e24 gpu=0x1715b46384822e24 (identical: true)
+det-gate-gpu-mlm: PASS — 64 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+det-gate-gpu-mlm: param checksums cpu=0x1715b46384822e24 gpu=0x1715b46384822e24 (identical: true)
+det-gate-gpu-mlm: PASS — 64 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+=== probes 14:36:25
+G20 mlgru gpu-output fingerprint: 0x26606e4682d92640
+== verdict: 0 failure(s) ==
+G15 lm_head gpu-output fingerprint: 0xfe52abfe70006a34
+== verdict: 0 failure(s) ==
+G16 silu-glu gpu-output fingerprint: 0xb939a5d2dc06f19b
+== verdict: 0 failure(s) ==
+=== THE AUTO ANCHOR — fresh (DEFAULT flags, no offload flag) 14:38:34
+run: tinymlm batched GPU arm ACTIVE via Auto — the production default (the 2027-01-02 owner flip) (dashi #4: one launch per site per layer per step, train step AND eval path — the mixer bridge + the input side + the FFN sites + the head + the batched eval, bit-identical to CPU)
+run: tinymlm batched arm anti-vacuity OK — 11644 input-side + 9012 ffn + 1116 mixer + 1316 head launches (200 steps + 2 eval records x 79 chunks); input window 3.358 ms/step, ffn window 7.455 ms/step, mixer window 0.209 ms/step, head window 0.464 ms/step
+wall: 0h00m18s (10.8 steps/s)
+final @ step 200: train_loss=4.576938 train_acc=0.0120 val_loss=4.596737 val_acc=0.0087
+=== THE AUTO ANCHOR — resumed 14:38:53
+run: tinymlm batched GPU arm ACTIVE via Auto — the production default (the 2027-01-02 owner flip) (dashi #4: one launch per site per layer per step, train step AND eval path — the mixer bridge + the input side + the FFN sites + the head + the batched eval, bit-identical to CPU)
+run: tinymlm batched arm anti-vacuity OK — 5822 input-side + 4506 ffn + 558 mixer + 658 head launches (100 steps + 1 eval records x 79 chunks); input window 3.412 ms/step, ffn window 7.548 ms/step, mixer window 0.219 ms/step, head window 0.481 ms/step
+wall: 0h00m15s (6.4 steps/s)
+final @ step 200: train_loss=4.576938 train_acc=0.0120 val_loss=4.596737 val_acc=0.0087
+=== shas 14:39:09
+# The production flip's AUTO-anchor replay (dashi #4, 2027-01-02)
+# THE FLIP'S OWN GATE: the run path at its DEFAULT flags (Auto -> the
+# batched arm on a GPU host; NO --gpu-offload flag) must reproduce the
+# standing anchor shas — the offload is a host capability, never identity.
+chronology.dshl f8e6208b8dd02199b4734fb684470f8fb5ffae95ae706f49d3da1cae1e41864f
+step-200.dshk c5d4c42fbc8096b0cef5f3ea7b84feb6bf185746f8438bb033d363a4193ea916
+resume-200.dshk 94bd185cf2576555dbf2f3a819071e7d959a8cc60db1088c8d05247dc8869ca7
+-- resumed-arm files:
+chronology.dshl f8e6208b8dd02199b4734fb684470f8fb5ffae95ae706f49d3da1cae1e41864f
+step-200.dshk c5d4c42fbc8096b0cef5f3ea7b84feb6bf185746f8438bb033d363a4193ea916
+resume-200.dshk 94bd185cf2576555dbf2f3a819071e7d959a8cc60db1088c8d05247dc8869ca7
+=== FLIP GATES PHASE-2 DONE 14:39:09

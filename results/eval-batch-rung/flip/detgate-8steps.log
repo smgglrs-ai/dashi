@@ -1,0 +1,9 @@
+det-gate: host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: rustc 1.101.0 (4fe83d837 2026-12-22)
+det-gate: gpu-offload arm (dashi #4 rung 3): ON vs OFF bit-identity gate
+det-gate-gpu-mlm: 8 steps, 64 seqs/step (256 tokens); cpu=4311.2 ms/step, gpu-batched=165.3 ms/step (26.08x)
+det-gate-gpu-mlm: batched mixer window 0.957 ms/step (348 batched launches = steps x layers x 2 + records x chunks x layers, CPU companion window 1.301 ms/step at this shape)
+det-gate-gpu-mlm: input-side window 25.928 ms/step (3196 input-side launches = steps x layers x 22 + records x chunks x layers x 9)
+det-gate-gpu-mlm: ffn window 62.244 ms/step (2484 ffn launches = steps x layers x 17 + records x chunks x layers x 7; the silu-glu seam CPU, not counted)
+det-gate-gpu-mlm: head window 3.662 ms/step (356 head launches = steps x 5 + records x chunks x 2; the softmax-CE site CPU in both arms, not counted)
+det-gate-gpu-mlm: param checksums cpu=0xb8d5145adc928b84 gpu=0xb8d5145adc928b84 (identical: true)
+det-gate-gpu-mlm: PASS — 8 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off

@@ -942,6 +942,16 @@ the compute stack did not).
   full)** — treat them as the most budget-constrained host; never stage
   anything in /tmp there beyond small scripts; model weights for future
   GPU work go to fishtank /data/models, never a GB10 home dir.
+- **GPU-host staging hazard (the 2027-01-02 flip round's finding)**: the
+  default `cargo test --workspace` REBUILDS `target/release/dashi-exp`
+  feature-off (the `CARGO_BIN_EXE_` guarantee — cargo test builds the
+  plain bin at the current feature set), silently clobbering a
+  previously cutile-built binary. On GPU hosts, re-run the cutile build
+  after any default-features battery and VERIFY the bin's identity
+  (`strings target/release/dashi-exp | grep "batched GPU arm ACTIVE"`)
+  before bin-driven gates — a gate against a feature-off bin is a
+  VACUOUS PASS (the `--gpu-offload` flag fails closed with "unknown
+  flag", but a default-flag run silently takes the CPU path).
 - The GB10s (gx10-9b99/a772/d33b.local) have no GitHub access — sync via
   git bundles over ssh (the established tempura workflow). NEVER stage
   multi-GB files in `/tmp` (tmpfs = RAM, it OOMs hosts).

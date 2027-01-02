@@ -1,5 +1,45 @@
 # dashi status — current
 
+Last updated: 2027-01-02 afternoon (dashi #4 **THE PRODUCTION FLIP
+LANDED, owner-ruled "flip to the best option": `Auto` runs the tinymlm
+batched arm — train step AND eval path — whenever a GPU is present;
+the four rounds' earned default, gated END-TO-END at the merged+flipped
+state, THE ANCHOR SHAS UNCHANGED at the DEFAULT flags
+(f8e6208b…/c5d4c42f…/94bd185c…)**. main @ `b40c6bf` = the merge
+`ea8e814` (dashi4-eval-batch into main @ fba7a65 — one conflict in
+docs/status/current.md resolved newest-first; #5's git-ref deps + the
+[[example]] entry both live; marker-sweep clean; the merge gated on
+cargo test 249/0 non-vacuously) + the flip commit `b40c6bf`.
+THE FLIP: `mlm_batched_arm` arms on `Auto` (the silent CPU-companion
+fallback stays — a host capability, never experiment identity);
+`--gpu-offload` keeps its FAIL-CLOSED semantics (the anchor/det-gate
+driver); the det-gate's arm A takes the production CPU entry explicitly
+(the flip would otherwise initialize the state before arm B — the
+B-vs-C checksums unchanged); AGENTS.md records the new default + the
+operational finding (the default `cargo test --workspace` REBUILDS the
+bin feature-off via the CARGO_BIN_EXE_ guarantee — re-build cutile +
+verify the bin's identity before bin-driven gates on GPU hosts; the
+first phase of this gate run hit it, was killed by inspection before
+any vacuous receipt landed, and the phase-2 script carries the
+strings-based bin-identity tripwire). THE GATES at b40c6bf (a772,
+X925-pinned; receipts `results/eval-batch-rung/flip/`): the batteries
+252/0 cutile + 249/0 default; the tripwires 8-step
+`0xb8d5145adc928b84` + 64-step ×3 `0x1715b46384822e24` EXACT (gpu arm
+165.3 ms/step at 8 steps, 42.5-42.6 at 64 — 26.1×/18.7×); G20/G15/G16
+fingerprints EXACT; **THE AUTO ANCHOR (the flip's own decisive gate):
+the run at its DEFAULT flags arms the batched arm ("ACTIVE via Auto"),
+fresh 0→200 wall 18s + resumed 100→200 wall 15s, anti-vacuity exact
+(11644/9012/1116/1316 + the resumed half-counts), the eval line
+verbatim, ALL THREE SHAS EQUAL the standing record**; CI green on the
+push (the CI job's 249-class default battery + fmt, cargo-deny, Docs;
+TLC path-filtered by design). BLOCKERS: none. THE NEXT-DECISION LIST
+stands (the owner's, unchanged): (1) the whole-step async/L-B sweep;
+(2) the softmax-CE + silu-glu declared-identity swap (a NEW anchor);
+(3) the bit-invisible eval micro-levers; (4) ~~the production flip~~
+DONE (this round).
+
+# dashi status — current
+
 Last updated: 2027-01-02 midday (dashi #4 **THE EVAL-PATH BATCH
 ROUND — THE M1c DECOMPOSITION'S NEXT LEVER LANDED: the amortized
 per-seq eval (~96% of the det-gate's ms/step) batched through the

@@ -124,3 +124,59 @@ anti-vacuity-proven at both the per-call and whole-run level,
 identity-preserving (the anchor shas UNCHANGED — the softmax-CE site
 stays CPU, the silu site stays CPU, no new kernel surfaces). BLOCKERS:
 none.
+
+================================================================================
+THE PRODUCTION FLIP (owner-ruled 2027-01-02 "flip to the best option"): Auto
+runs the tinymlm batched arm — the merged + flipped state's gates (main @
+b40c6bf = the merge ea8e814 of dashi4-eval-batch into main @ fba7a65 + the
+flip commit; a772, X925-pinned; receipts in flip/)
+================================================================================
+- THE MERGE: dashi4-eval-batch into main (the M1c precedent — a MERGE
+  COMMIT, no rebase). One conflict (docs/status/current.md — both rounds
+  prepended entries; resolved newest-first, both live); dashi-exp/Cargo.toml
+  + Cargo.lock auto-merged with BOTH changesets live (#5's git-ref deps +
+  the [[example]] entry); marker-sweep clean; the merge gated on
+  cargo test --workspace (249/0 default, non-vacuously verified).
+- THE FLIP (b40c6bf): mlm_batched_arm arms on Auto (the silent
+  CPU-companion fallback stays — a host capability, never identity);
+  --gpu-offload keeps its FAIL-CLOSED semantics (the anchor/det-gate
+  driver); the det-gate's arm A takes the production CPU entry
+  explicitly (the flip would otherwise initialize the mixer state
+  before arm B and break the CPU-companion premise — the B-vs-C
+  checksum comparison unchanged).
+- CI ON THE PUSH: the flip push (fba7a65..b40c6bf) GREEN — the CI job
+  (cargo test --workspace default 249-class in 57s + fmt), cargo-deny,
+  Deploy Docs (run 53303530298/53303530947/53303530297); TLC
+  path-filtered (no tla/** change — fires by design only on spec
+  changes).
+- THE BATTERIES at the merged+flipped state: 252/0 aarch64 cutile +
+  249/0 default (19 ok-lines each).
+- THE TRIPWIRES: 8-step cpu=gpu=0xb8d5145adc928b84 EXACT (gpu arm
+  165.3 ms/step, 26.1x); 64-step x3 cpu=gpu=0x1715b46384822e24 EXACT
+  every rep (gpu arm 42.5-42.6 ms/step, 18.7x; cpu 797.4-798.2).
+- THE FINGERPRINTS: G20 0x26606e4682d92640, G15 0xfe52abfe70006a34,
+  G16 0xb939a5d2dc06f19b — EXACT (0 failures each battery).
+- THE AUTO ANCHOR — THE FLIP'S OWN DECISIVE GATE: the run path at its
+  DEFAULT flags (NO offload flag) arms the batched arm on the GPU host
+  ("ACTIVE via Auto — the production default (the 2027-01-02 owner
+  flip)"): fresh 0->200 wall 18s, resumed 100->200 wall 15s,
+  anti-vacuity exact (11644 input + 9012 ffn + 1116 mixer + 1316 head;
+  the resumed arm 5822/4506/558/658), the recorded eval line verbatim,
+  and ALL THREE SHAS EQUAL the standing anchor
+  (f8e6208b.../c5d4c42f.../94bd185c...) with the resumed arm's files
+  IDENTICAL — THE OFFLOAD IS A HOST CAPABILITY, NEVER IDENTITY, now at
+  the production default.
+- THE OPERATIONAL FINDING (recorded in AGENTS.md): the default
+  `cargo test --workspace` REBUILDS target/release/dashi-exp
+  feature-off (the CARGO_BIN_EXE_ guarantee) — the first phase of this
+  gate run drove the det-gates + the AUTO anchor against a
+  feature-clobbered binary and was KILLED by inspection before any
+  vacuous receipt landed (the orphaned anchor's artifacts deleted; the
+  phase-2 script re-builds cutile + verifies the bin's identity via
+  strings BEFORE the gates — the operational anti-vacuity tripwire).
+
+VERDICT (the flip): the production default is the batched arm for
+tinymlm on GPU hosts — gated END-TO-END at the merged+flipped state
+(batteries both feature sets, the tripwire pair, every fingerprint,
+the AUTO anchor at the default flags, CI on the push), the standing
+records byte-identical. BLOCKERS: none.
