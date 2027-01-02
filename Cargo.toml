@@ -36,4 +36,19 @@ dashi-model = { path = "dashi-model", version = "0.1.0" }
 # SRC-LEVEL change in the allreduce path: the b128x-t90 byte-gate re-run
 # is the mandatory empirical gate).
 tp-ring = { git = "https://github.com/smgglrs-ai/collectives", tag = "v0.2.1", version = "0.2.0" }
+# The org's cuda-oxide FORK (dashi #5, the org #10 R2 tail — tempura#55's
+# exact shape, replacing the cross-repo path deps): the GPU seam's crates
+# as git deps pinned to the fork tag. A path dep resolves whatever tree
+# happens to be checked out beside the workspace — the lock does not
+# freeze it, CI could not reproduce the local build (deny.yml's recorded
+# three-checkout deviation, run 52676574194), and `cargo metadata`
+# hard-failed without the sibling. v2027.01-ww1 (1845af942) is dashi's
+# RECORDED PROVENANCE TREE — the #4 M-series batteries, the gen-2 anchor
+# and the fmt round's green resume-tail all sit there; it is
+# v2026.12-capture (c47e0ce15, tempura's pin) plus the #4 toolchain
+# round's one-worker-warp compiler lever, so the older tag would revert
+# a landed lever of the active GPU line (the deviation from dashi #5's
+# named tag, recorded on the issue).
+cutile = { git = "https://github.com/smgglrs-ai/cuda-oxide", tag = "v2027.01-ww1", version = "0.6.0" }
+cuda-core = { git = "https://github.com/smgglrs-ai/cuda-oxide", tag = "v2027.01-ww1", version = "0.5.0" }
 proptest = "1"

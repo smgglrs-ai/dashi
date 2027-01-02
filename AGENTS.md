@@ -729,10 +729,11 @@ pin):
 
 - `cargo fmt -p dashi-kernel-api -p dashi-kernels -p dashi-opt -p
   dashi-data -p dashi-train -p dashi-model -p dashi-exp -- --check` —
-  always, sub-second. SCOPED `-p`, NEVER `--all`: cargo fmt --all also
-  walks local path-based deps, and this workspace's Cargo.lock carries
-  the serve-oracle tempura subtree — `--all` would gate (and in fix
-  mode REWRITE) the sibling repo's tree. Staged `*.rs` additionally
+  always, sub-second. SCOPED `-p`, NEVER `--all`: the members are the
+  gate's scope, never any dep tree (the pre-dashi#5 form walked the
+  serve-oracle tempura sibling; git deps are outside fmt's reach since
+  the flip, but the scope stays pinned to the seven members).
+  Staged `*.rs` additionally
   gets a direct `rustfmt --check --edition 2021` pass (files not yet
   mod-declared are invisible to cargo fmt).
 - actionlint — when `.github/workflows/*.yml` is staged.
@@ -889,10 +890,11 @@ the compute stack did not).
   installs isolated; RHEL 10 minimal has no /usr/bin/time — read peak RSS
   from the systemd scope's cgroup `memory.peak`; HTTPS egress works
   (kani setup + crates.io fine), GitHub SSH does not.
-- org #7: the SIBLING TEMPURA CHECKOUT requirement is DEAD for tp-ring
-  (git dep). It survives for exactly ONE opt-in surface:
-  dashi-exp's `serve-oracle` feature paths in tempura-engine. The default
-  workspace battery needs NO tempura checkout on any host.
+- org #7 + dashi #5: the SIBLING CHECKOUT requirement is DEAD — tp-ring
+  is a tag-pinned git dep, and the serve-oracle engine is a REV-pinned
+  git dep (tempura@2de320d7; cuda-oxide@v2027.01-ww1 for `cutile`).
+  NO dashi battery, probe or CI job needs a tempura or cuda-oxide
+  checkout on any host; cargo fetches the pinned trees itself.
 - **Checkpoint streams live in the MAIN checkout's git-ignored
   results/, never inside worktrees** — worktree pruning deletes
   untracked files (this killed the grok-long stream TWICE; both times

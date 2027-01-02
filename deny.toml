@@ -17,14 +17,17 @@
 # SCOPE (the checked graph): the DEFAULT-feature tree — 58 packages:
 # the seven workspace crates + tp-ring v0.2.1 (collectives' uverbs,
 # pure-std default) + proptest. The OPT-IN serve-oracle feature adds
-# tempura-engine as a path dep into the sibling tempura checkout;
+# tempura-engine as a rev-pinned git dep (tempura@2de320d7, dashi #5);
 # its ~150-package subtree (tokenizers/gemm/indicatif: two
 # unmaintained-crate advisories live there — paste RUSTSEC-2024-0436,
 # number_prefix RUSTSEC-2025-0119, both "no safe upgrade available")
-# is TEMPURA's supply chain and stays tempura's own gate to run when
-# its deferred org #9 round lands; dashi's gate deliberately does not
-# check it (no --all-features), so dashi's deny.toml carries no
-# cross-repo advisory exceptions to re-review.
+# is TEMPURA's supply chain and stays tempura's own gate (its own
+# cargo-deny round has since landed on tempura main); dashi's gate
+# deliberately does not check it (no --all-features), so dashi's
+# deny.toml carries no cross-repo advisory exceptions to re-review.
+# The lock carries that subtree (and the cutile/cuda-core fork crates
+# at tag v2027.01-ww1) as GIT packages — manifest-loadable anywhere,
+# no sibling checkout needed at any layout.
 
 [licenses]
 version = 2

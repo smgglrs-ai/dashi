@@ -19,11 +19,11 @@ dashi-kernels.workspace = true
 dashi-data.workspace = true
 dashi-opt.workspace = true
 dashi-train.workspace = true
-# The GPU seam (optional, feature `cutile`) — the same trusted-seam
-# wiring dashi-kernels uses (the fork's tree state is part of a GPU
-# kernel's provenance).
-cutile = { path = "../../../NVLabs/cuda-oxide/cutile-rs/cutile", optional = true }
-cuda-core = { path = "../../../NVLabs/cuda-oxide/cuda-core", optional = true }
+# The GPU seam (optional, feature `cutile`) — the same tag-pinned
+# workspace-level git dep dashi-kernels uses (the fork's tree state is
+# part of a GPU kernel's provenance; the tag freezes it in the lock).
+cutile = { workspace = true, optional = true }
+cuda-core = { workspace = true, optional = true }
 
 [lints.rust]
 # cfg(kani) gates the staged harnesses (inert under cargo build/test);

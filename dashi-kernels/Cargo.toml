@@ -15,11 +15,12 @@ cutile = ["dep:cutile", "dep:cuda-core"]
 
 [dependencies]
 dashi-kernel-api.workspace = true
-# The GPU seam (optional, feature `cutile`): the NVLabs fork of CUDA
-# Rust — the same trusted-seam wiring tempura's kernels crate uses
-# (the fork's tree state is part of a GPU kernel's provenance).
-cutile = { path = "../../../NVLabs/cuda-oxide/cutile-rs/cutile", optional = true }
-cuda-core = { path = "../../../NVLabs/cuda-oxide/cuda-core", optional = true }
+# The GPU seam (optional, feature `cutile`): the org's cuda-oxide fork
+# as a tag-pinned git dep — the workspace-level pin (root Cargo.toml)
+# is the tempura#55 shape; the fork's tree state is part of a GPU
+# kernel's provenance, and the tag freezes it in the lock.
+cutile = { workspace = true, optional = true }
+cuda-core = { workspace = true, optional = true }
 
 [dev-dependencies]
 dashi-data.workspace = true

@@ -7,12 +7,12 @@ repository.workspace = true
 description = "The first science experiment: grokking on modular arithmetic, fully recorded"
 
 [features]
-# The rung-3 serving oracle: pulls tempura-engine (the sibling checkout —
-# still required for THIS feature alone; org #7 freed the tp-ring dep
-# from the layout but the engine path dep stays) so the
-# dashi-oracle bin can drive tempura's validated forward_quantized path
-# against the exported GGUF. Opt-in: the default workspace battery
-# never builds the engine (required-features skips the bin).
+# The rung-3 serving oracle: pulls tempura-engine (a rev-pinned git dep
+# since dashi #5 — the LAST cross-repo path dep is dead; no sibling
+# checkout is needed on any host) so the dashi-oracle bin can drive
+# tempura's validated forward_quantized path against the exported GGUF.
+# Opt-in: the default workspace battery never builds the engine
+# (required-features skips the bin).
 serve-oracle = ["dep:tempura-engine"]
 # The rung-3 GPU offload (dashi #4): the det-gate's --gpu-offload arm.
 # Default-off — the flip-on is the owner's (runbook gate 5).
@@ -25,7 +25,20 @@ dashi-kernels.workspace = true
 dashi-model.workspace = true
 dashi-opt.workspace = true
 dashi-train.workspace = true
-tempura-engine = { path = "../../tempura/engine", version = "0.1.0", optional = true }
+# The serving oracle's engine, as a REV-pinned git dep (dashi #5, the
+# pinning-convention call per the org #10 audit's §3 tension — "two
+# pinning conventions, no arbiter rule"): the org's rule is TAG pins
+# where a tag exists (cuda-oxide, collectives), but NO tempura tag
+# covers the engine surface (the repo's tags are months old), and
+# dashi may not create tags in tempura — so the pin is the REV, and it
+# moves to a tag when tempura grows one covering this surface. The rev
+# IS tempura#55's merge (first parent af5e32c8 = the recorded pin of
+# the 2026-12-30 serving rungs, the validated serve-oracle surface,
+# byte-untouched by the flip) + the #55 cuda-oxide git-dep conversion,
+# which is what makes the engine subtree resolve on a bare checkout —
+# pinning the pre-flip af5e32c8 would regrow the path-dep class
+# through tempura's own manifests.
+tempura-engine = { git = "https://github.com/smgglrs-ai/tempura", rev = "2de320d72e575e5d41c86b815a5cec8b3cd37344", version = "0.1.0", optional = true }
 
 [[bin]]
 name = "dashi-oracle"

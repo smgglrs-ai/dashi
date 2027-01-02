@@ -12,9 +12,10 @@
 #   - fmt, ALWAYS (sub-second): rustfmt under the rust-toolchain.toml pin
 #     (1.101.0) over the seven workspace members, plus a direct
 #     rustfmt --check on every staged *.rs. SCOPED -p, NEVER --all:
-#     cargo fmt --all also walks local path-based deps, and this
-#     workspace's Cargo.lock carries the serve-oracle tempura subtree —
-#     --all would gate (and in fix mode REWRITE) the sibling repo's tree.
+#     the members are the gate's scope, never any dep tree (the
+#     pre-dashi#5 form walked the serve-oracle tempura sibling; git
+#     deps are outside fmt's reach since the flip, the scope stays
+#     pinned to the seven members).
 #   - actionlint on staged .github/workflows/*.yml
 #   - zola build in docs/ when docs/** is staged (pages.yml's Build site
 #     step; Zola 0.19.2)
@@ -29,10 +30,9 @@
 #     hosts, never this hook's laptop surface).
 #
 # Fail closed: a missing tool blocks with its install one-liner. The fmt
-# arm loads the workspace manifests, which resolve the serve-oracle/
-# cutile path deps — the sibling tempura + NVLabs/cuda-oxide checkouts
-# must exist at the org layout (deny.yml's header records the same
-# constraint for CI).
+# arm loads the workspace manifests — since dashi #5 the serve-oracle/
+# cutile deps are git deps (fetched + cached by cargo on first resolve),
+# so NO sibling checkout is needed at any layout.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
