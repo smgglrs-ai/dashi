@@ -206,8 +206,8 @@ fn main() {
                 dashi_model::tinymlm_gpu::head_launches(),
                 (steps + 1) * 4,
                 (steps + 1) * 44,
-                (steps + 1) * 34,
-                (steps + 1) * 5,
+                (steps + 1) * 38,
+                (steps + 1) * 8,
             );
         }
         Err(e) => println!("tinymlm-step-bench: gpu init FAILED: {e}"),

@@ -1310,22 +1310,49 @@ impl TinyMLM {
         }
         let cache = self.batch_forward_cached(seqs_tokens);
         // the per-seq loss sum, sequences ascending — the OFF arm's
-        // own fold (`acc += loss` per seq)
+        // own fold (`acc += loss` per seq). The CE forward runs as ONE
+        // GPU phase over the batch's rows since the identity-swap
+        // round (the bitexact class; the per-row losses fold in the
+        // OFF arm's own trees); the fallback folds the companion
+        // per-position per-seq, VERBATIM.
+        let b = seqs_tokens.len();
         let v = self.config.vocab;
         let positions = t_len - 1;
         let mut loss_sum = 0.0f32;
-        for (s, tokens) in seqs_tokens.iter().enumerate() {
-            let mut per_position = Vec::with_capacity(positions);
-            let mut l = 0.0f32;
-            for t in 0..positions {
-                ce_fwd_site(
-                    &cache.logits[s * t_len * v + t * v..s * t_len * v + (t + 1) * v],
-                    tokens[t + 1],
-                    &mut l,
-                );
-                per_position.push(l);
+        if crate::tinymlm_gpu::head_side_ready(t_len, self.config.d_model, b, v) {
+            let mut row_losses = vec![0.0f32; b * t_len];
+            let tokens_flat: Vec<u32> =
+                seqs_tokens.iter().flat_map(|t| t.iter().copied()).collect();
+            let ok = crate::tinymlm_gpu::forward_ce_batched(
+                t_len,
+                b,
+                v,
+                &tokens_flat,
+                &cache.logits,
+                &mut row_losses,
+            );
+            assert!(ok, "the pre-decided CE forward arm must not fall back");
+            for s in 0..b {
+                let mut per_position = Vec::with_capacity(positions);
+                for t in 0..positions {
+                    per_position.push(row_losses[s * t_len + t]);
+                }
+                loss_sum += mean_over_positions(&per_position);
             }
-            loss_sum += mean_over_positions(&per_position);
+        } else {
+            for (s, tokens) in seqs_tokens.iter().enumerate() {
+                let mut per_position = Vec::with_capacity(positions);
+                let mut l = 0.0f32;
+                for t in 0..positions {
+                    ce_fwd_site(
+                        &cache.logits[s * t_len * v + t * v..s * t_len * v + (t + 1) * v],
+                        tokens[t + 1],
+                        &mut l,
+                    );
+                    per_position.push(l);
+                }
+                loss_sum += mean_over_positions(&per_position);
+            }
         }
         let grads = self.batch_backward_from(seqs_tokens, d_loss, &cache);
         (loss_sum, grads)
@@ -1338,8 +1365,9 @@ impl TinyMLM {
     /// init-validated `seqs` runs the per-seq companion loops,
     /// bit-identical). Returns the full logits flat
     /// `[b][t_len][vocab]` — the harness's eval fold reads the
-    /// response rows on host (the softmax-CE site stays CPU in BOTH
-    /// arms, the libm seam). The per-value bit-identity argument is
+    /// response rows on host (the harness's own fold — the bitexact
+    /// transcendentals under `cutile`, the identity-swap round). The
+    /// per-value bit-identity argument is
     /// the batched step's own: every site is a zero-delta kernel or a
     /// verbatim CPU loop, each value a pure function of its own
     /// sequence's inputs — no cross-seq reductions — so the logits
@@ -1757,10 +1785,11 @@ impl TinyMLM {
         // ---- the head (the M1c form): the final norm + the lm_head as
         // ONE batched GPU phase (2 launches over the batch's token
         // rows) when the state is live + matched, the per-seq loop
-        // verbatim otherwise. The softmax-CE site stays CPU in BOTH
-        // arms (the exp seam — swapping it is a declared identity
-        // increment, the recorded next decision), so the phase D2Hs
-        // the logits for the host loss fold; in the GPU arm `normed_f`
+        // verbatim otherwise. Since the identity-swap round the CE
+        // site is a SEPARATE GPU phase (the train fold reads the
+        // per-row losses; the eval fold keeps the host logits), so
+        // the phase still D2Hs the logits for the target gather + the
+        // eval fold; in the GPU arm `normed_f`
         // stays ZERO (the device twin is the backward's own operand —
         // the M1a h-slot contract; both arms consult the same liveness
         // condition), while `logits` is ALWAYS written by whichever
@@ -1876,26 +1905,18 @@ impl TinyMLM {
         let mut head_final_dw_rows: Option<Vec<f32>> = None;
         let mut head_lm_dw: Option<Vec<f32>> = None;
         if crate::tinymlm_gpu::head_side_ready(t_len, d, b, v) {
-            // the CPU CE site (both arms' own class — the exp seam):
-            // d_logits rows per seq positions-ascending
-            let mut d_logits = vec![0.0f32; b * t_len * v];
-            {
-                // the d_loss/P scaling is applied ONCE, here, not per
-                // position
-                let d_ce = d_loss / positions as f32;
-                for s in 0..b {
-                    let tokens = &seqs_tokens[s];
-                    let logits = &cache.logits[s * t_len * v..(s + 1) * t_len * v];
-                    let d_logits_s = &mut d_logits[s * t_len * v..(s + 1) * t_len * v];
-                    for t in 0..positions {
-                        ce_bwd_site(
-                            &logits[t * v..(t + 1) * v],
-                            tokens[t + 1],
-                            d_ce,
-                            &mut d_logits_s[t * v..(t + 1) * v],
-                        );
-                    }
-                }
+            // the one-hot delta (the identity-swap round: the CE
+            // backward runs on the GPU as the stats+apply pair — the
+            // host CE-bwd loop died with the CPU seam). The d_loss/P
+            // scaling is applied ONCE via d_ce, exactly like the OFF
+            // arm; the seq-boundary rows ride the next seq's token —
+            // computed-but-unread (the position-(t_len−1) bound).
+            let d_ce = d_loss / positions as f32;
+            let mut delta = vec![0.0f32; b * t_len * v];
+            let tokens_flat: Vec<u32> =
+                seqs_tokens.iter().flat_map(|t| t.iter().copied()).collect();
+            for ti in 0..b * t_len - 1 {
+                delta[ti * v + tokens_flat[ti + 1] as usize] = 1.0;
             }
             let mut final_dw_rows = vec![0.0f32; bm];
             let mut lm_dw = vec![0.0f32; v * d];
@@ -1905,7 +1926,8 @@ impl TinyMLM {
                 b,
                 v,
                 EPS,
-                &d_logits,
+                &delta,
+                d_ce,
                 &mut d_resid,
                 &mut final_dw_rows,
                 &mut lm_dw,

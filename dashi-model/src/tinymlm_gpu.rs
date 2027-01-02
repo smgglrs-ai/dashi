@@ -228,26 +228,38 @@ pub struct MlgruGpu {
     fpin_gateup: PinnedHostBuffer<f32>,
     fpin_dn2: PinnedHostBuffer<f32>,
     fpin_sub: PinnedHostBuffer<f32>,
-    // the M1c head (the CE head's identity-neutral sites — the final
-    // RMSNorm + the lm_head GEMV, ONE phase pair per step; the softmax-CE
-    // site itself stays CPU in BOTH arms: its exp/ln is the LIBM seam,
-    // the same class as the silu-glu seam — swapping it is a declared
-    // identity increment, the recorded next decision, not this round):
-    // the forward's device-resident state (x_final/normed_f persist to
+    // the head (the M1c phase pair + the identity-swap round's CE
+    // extension: the final RMSNorm + the lm_head GEMV, PLUS the CE
+    // forward as its own phase and the CE backward's stats+apply pair
+    // inside the head backward — d_logits written DEVICE-SIDE INTO
+    // head_logits, the ternary offload's overwrite contract): the
+    // forward's device-resident state (x_final/normed_f persist to
     // the backward's own sites; logits device-resident between the
-    // GEMV launch and the D2H the host CE site reads) + the backward's
-    // packed output (d_resid rows ‖ the final-norm per-row gain grads ‖
-    // the lm_head d_w, ONE packed D2H)
+    // GEMV launch and the D2H the target gather + the eval fold
+    // read) + the backward's packed output (d_resid rows ‖ the
+    // final-norm per-row gain grads ‖ the lm_head d_w, ONE packed
+    // D2H) + the CE site's own buffers (targets/losses/delta/stats)
     vocab: usize,
     head_x_final: Arc<Tensor<f32>>,
     head_normed_f: Arc<Tensor<f32>>,
     head_w_lm: Arc<Tensor<f32>>,
     head_logits: Arc<Tensor<f32>>,
     head_bwd_out: Arc<Tensor<f32>>,
+    // the CE site's device state (the identity-swap round): the
+    // per-row target logits + losses (fwd) and the one-hot delta +
+    // the per-row m/s stash (bwd — the stats+apply split); d_logits
+    // reuses head_logits (the ternary offload's own overwrite
+    // contract: the fwd's host consumption precedes the bwd, FIFO)
+    ce_target_dev: Arc<Tensor<f32>>,
+    ce_loss_dev: Arc<Tensor<f32>>,
+    ce_delta_dev: Arc<Tensor<f32>>,
+    ce_stats_dev: Arc<Tensor<f32>>,
     hpin_x: PinnedHostBuffer<f32>,
     hpin_wlm: PinnedHostBuffer<f32>,
     hpin_dlogits: PinnedHostBuffer<f32>,
     hpin_out: PinnedHostBuffer<f32>,
+    ce_target_pin: PinnedHostBuffer<f32>,
+    ce_loss_pin: PinnedHostBuffer<f32>,
 }
 
 static GPU: OnceLock<Mutex<MlgruGpu>> = OnceLock::new();
@@ -297,12 +309,14 @@ static FFN_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
 /// CPU silu-glu seam between the phases is NOT in this window).
 static FFN_WINDOW_NANOS: AtomicU64 = AtomicU64::new(0);
 
-/// The M1c head's batched-launch counter (the anti-vacuity tripwire):
-/// 5 per step — 2 in the forward (the final-norm rmsnorm + the lm_head
-/// GEMV), 3 in the backward (the lm_head d_x, the lm_head d_w, the
-/// final-norm rmsnorm backward). The softmax-CE site stays CPU in BOTH
-/// arms (the libm seam) and never counts. Reset at init (after the
-/// warmup pays the JIT).
+/// The head's batched-launch counter (the anti-vacuity tripwire): 8
+/// per step since the identity-swap round — 3 in the forward (the
+/// final-norm rmsnorm + the lm_head GEMV + the CE forward over the
+/// whole batch's token rows), 5 in the backward (the CE stats+apply
+/// pair + the lm_head d_x, the lm_head d_w, the final-norm rmsnorm
+/// backward). The CE site is GPU-resident (the bitexact class); the
+/// EVAL path's head phase stays 2 launches (its fold is the
+/// harness's own). Reset at init (after the warmup pays the JIT).
 static HEAD_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
 
 /// The accumulated head-phase wall time in nanoseconds (the M1c window:
@@ -465,9 +479,15 @@ pub fn init(
     // the rmsnorm backward's own d_out operand, NEVER aliasing the
     // d_x it writes (the M1b slots rule)
     let head_bwd_out_buf = mk_dev(&[2 * bm + lm + bm])?;
+    let ce_target_buf = mk_dev(&[tokens])?;
+    let ce_loss_buf = mk_dev(&[tokens])?;
+    let ce_delta_buf = mk_dev(&[tokens * vocab])?;
+    let ce_stats_buf = mk_dev(&[2 * tokens])?;
     let hpin_x = mk_pin(bm)?;
     let hpin_wlm = mk_pin(d + lm)?;
     let hpin_dlogits = mk_pin(tokens * vocab)?;
+    let ce_target_pin = mk_pin(tokens)?;
+    let ce_loss_pin = mk_pin(tokens)?;
     let hpin_out = mk_pin(2 * bm + lm)?;
     // hoisted: `stream` moves into the struct literal, so every
     // closure that borrows it runs FIRST
@@ -578,10 +598,16 @@ pub fn init(
         head_w_lm: head_w_lm_buf,
         head_logits: head_logits_buf,
         head_bwd_out: head_bwd_out_buf,
+        ce_target_dev: ce_target_buf,
+        ce_loss_dev: ce_loss_buf,
+        ce_delta_dev: ce_delta_buf,
+        ce_stats_dev: ce_stats_buf,
         hpin_x,
         hpin_wlm,
         hpin_dlogits,
         hpin_out,
+        ce_target_pin,
+        ce_loss_pin,
     };
     // warmup: pay the JIT + validate every launch form at init (fail
     // closed). The zero-filled pins are the staged inputs (h_{-1}=0
@@ -958,6 +984,38 @@ pub fn init(
                 )
             }
             .map_err(|e| format!("warmup head rmsnorm bwd: {e:?}"))?;
+            // the CE site's warmup (the identity-swap round): the
+            // forward (targets = the zeroed pin, reading the GEMV
+            // warmup's own logits output) + the stats+apply pair (the
+            // delta = the zeroed dlogits pin; the apply overwrites
+            // head_logits in place — nothing after reads it as logits)
+            gpu.ce_target_pin.as_mut_slice().fill(0.0);
+            h2d(&gpu.stream, &gpu.ce_delta_dev, &gpu.hpin_dlogits)
+                .map_err(|e| format!("warmup ce h2d delta: {e}"))?;
+            h2d(&gpu.stream, &gpu.ce_target_dev, &gpu.ce_target_pin)
+                .map_err(|e| format!("warmup ce h2d targets: {e}"))?;
+            unsafe {
+                gpu.rung4.softmax_ce_forward_bitexact_async_on(
+                    &gpu.ce_loss_dev,
+                    &gpu.head_logits,
+                    &gpu.ce_target_dev,
+                    tokens,
+                    gpu.vocab,
+                )
+            }
+            .map_err(|e| format!("warmup ce fwd: {e:?}"))?;
+            unsafe {
+                gpu.rung4.softmax_ce_backward_bitexact_async_on(
+                    &gpu.head_logits,
+                    &gpu.head_logits,
+                    &gpu.ce_delta_dev,
+                    &gpu.ce_stats_dev,
+                    1e-3,
+                    tokens,
+                    gpu.vocab,
+                )
+            }
+            .map_err(|e| format!("warmup ce bwd: {e:?}"))?;
             gpu.stream
                 .synchronize()
                 .map_err(|e| format!("warmup head sync: {e}"))?;
@@ -2591,22 +2649,24 @@ pub fn batch_step(
 }
 
 // ---------------------------------------------------------------------------
-// The M1c head phases (the CE head's identity-neutral sites, ONE phase
-// pair per step — the final RMSNorm + the lm_head GEMV on the landed
-// production-gated kernels: the G11 rmsnorm family, the L1/L2/L4-pinned
-// lm_head linear family at the tiny-ternary offload's own instantiation
-// K=d/W=32/SEQ=t_len — NO new kernel surface). The softmax-CE site
-// itself stays CPU in BOTH arms: its exp/ln is the LIBM seam (the
-// silu-glu seam's own class — swapping it is a declared identity
-// increment, the recorded next decision, NOT this round), so the
-// forward phase D2Hs the logits for the host loss fold and the
-// backward phase stages the host d_logits flat back up. Every
-// production bound is preserved EXACTLY: the d_w accumulation trees
-// are the harness's own (the lm_head d_w via the SEGMENTED kernel's
-// (s,t) chain with the t bound at positions; the final-norm gain d_w
-// as per-row values the caller folds t-ascending per seq — the raw
-// pieces), and the position-(t_len−1) rows are computed-but-unread
-// (d_resid rows NEVER copied there, staying ZERO like the OFF arm's).
+// The head phases (the M1c form + the identity-swap round's CE
+// extension): the final RMSNorm + the lm_head GEMV on the landed
+// production-gated kernels (the G11 rmsnorm family, the
+// L1/L2/L4-pinned lm_head linear family at the tiny-ternary
+// offload's own instantiation K=d/W=32/SEQ=t_len — NO new kernel
+// surface), PLUS the CE site as GPU phases since the identity-swap
+// round: `forward_ce_batched` (ONE launch, the per-row bitexact
+// losses; the target logits gathered host-side from the D2H'd
+// logits) and the CE backward inside `backward_head_batched` (the
+// stats+apply pair, d_logits written DEVICE-SIDE INTO head_logits —
+// the ternary offload's overwrite contract; only the one-hot delta
+// crosses up). Every production bound is preserved EXACTLY: the
+// d_w accumulation trees are the harness's own (the lm_head d_w via
+// the SEGMENTED kernel's (s,t) chain with the t bound at positions;
+// the final-norm gain d_w as per-row values the caller folds
+// t-ascending per seq — the raw pieces), and the position-(t_len−1)
+// rows are computed-but-unread (d_resid rows NEVER copied there,
+// staying ZERO like the OFF arm's).
 //
 // The `async_on` contract holds by construction: single-stream FIFO
 // order, struct-owned buffers, ONE join per phase before any pin is
@@ -2639,7 +2699,8 @@ pub fn head_side_ready(t_len: usize, d: usize, seqs: usize, vocab: usize) -> boo
 /// The head forward (the M1c form): ONE final-norm rmsnorm launch +
 /// ONE lm_head GEMV launch over the whole batch's token rows, then ONE
 /// D2H of the logits (the host softmax-CE site reads them — the loss
-/// fold + the CE backward stay CPU in BOTH arms, the exp seam). GPU
+/// fold keeps the host logits; the CE backward is the phase's own
+/// stats+apply pair since the identity-swap round). GPU
 /// when ready + matched, `false` otherwise (the caller runs the
 /// per-seq loop verbatim). In the GPU arm the caller's `normed_f`
 /// cache flat stays ZERO — the state is device-resident and the
@@ -2714,18 +2775,88 @@ pub fn forward_head_batched(
     true
 }
 
-/// The head backward (the M1c form): the lm_head d_x + d_w and the
-/// final-norm rmsnorm backward as THREE launches reading the
-/// device-resident forward state (x_final/normed_f/w_lm persist from
-/// the forward phase; only the host `d_logits` flat — the CPU CE
-/// site's own output, rows 0..positions per seq, the
-/// position-(t_len−1) rows ZERO like the OFF arm's — is staged up),
-/// then ONE packed D2H (d_resid ‖ the final-norm per-row gain grads ‖
-/// the lm_head d_w) + the join. `d_resid_out` rows 0..positions per
-/// seq are written — the position-(t_len−1) rows stay ZERO (the OFF
-/// arm's own bound: the head loop never visits them); the gain rows
-/// and the lm_head d_w are the RAW pieces the caller folds in the OFF
-/// arm's own trees. GPU when ready + matched, `false` otherwise.
+/// The CE forward phase (the identity-swap round): ONE launch over
+/// the whole batch's token rows — the per-row losses of the bitexact
+/// softmax-CE (the companion's own op sequence, gated at zero delta),
+/// reading the head forward's DEVICE-resident logits. The target
+/// logits gather runs on host from the D2H'd logits (the head
+/// forward's own copy), the `[rows]` targets cross up, the `[rows]`
+/// losses cross down, and the caller folds them in the OFF arm's own
+/// two-level trees — bit-identical to the per-row companion fold.
+/// The position-(t_len−1) rows compute against a zeroed target and
+/// stay unread (the OFF arm's own bound; the seq-boundary rows gather
+/// the next seq's token — the ternary offload's own convention, also
+/// unread). GPU when the head state is live + matched, `false`
+/// otherwise (the caller runs the per-row companion fold).
+pub fn forward_ce_batched(
+    t_len: usize,
+    seqs: usize,
+    vocab: usize,
+    tokens_flat: &[u32],
+    logits_host: &[f32],
+    losses_out: &mut [f32],
+) -> bool {
+    let mut gpu = match GPU.get() {
+        Some(g) => g.lock().expect("mlgru gpu state poisoned"),
+        None => return false,
+    };
+    let rows = seqs * t_len;
+    if gpu.t_len != t_len || gpu.seqs != seqs || gpu.vocab != vocab {
+        return false;
+    }
+    if tokens_flat.len() < rows || logits_host.len() < rows * vocab || losses_out.len() < rows {
+        return false;
+    }
+    let t0 = Instant::now();
+    // the target gather (host): row ti's target logit
+    let tp = gpu.ce_target_pin.as_mut_slice();
+    for ti in 0..rows - 1 {
+        tp[ti] = logits_host[ti * vocab + tokens_flat[ti + 1] as usize];
+    }
+    tp[rows - 1] = 0.0;
+    let stream = gpu.stream.clone();
+    h2d(&stream, &gpu.ce_target_dev, &gpu.ce_target_pin).expect("ce h2d targets");
+    // SAFETY: FIFO same-stream order after the head forward's
+    // launches (head_logits is its device-resident output); the
+    // phase's single join before the pin is reused.
+    unsafe {
+        gpu.rung4.softmax_ce_forward_bitexact_async_on(
+            &gpu.ce_loss_dev,
+            &gpu.head_logits,
+            &gpu.ce_target_dev,
+            rows,
+            vocab,
+        )
+    }
+    .expect("ce fwd");
+    d2h(
+        &stream,
+        gpu.ce_loss_pin.as_mut_ptr(),
+        gpu.ce_loss_pin.len(),
+        &gpu.ce_loss_dev,
+    )
+    .expect("ce d2h losses");
+    stream.synchronize().expect("ce fwd join");
+    losses_out.copy_from_slice(gpu.ce_loss_pin.as_slice());
+    HEAD_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    HEAD_LAUNCHES.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
+/// The head backward (the M1c form + the identity-swap round): the CE
+/// backward as the stats+apply pair (d_logits written DEVICE-SIDE
+/// INTO head_logits — the ternary offload's overwrite contract), then
+/// the lm_head d_x + d_w and the final-norm rmsnorm backward as THREE
+/// launches reading the device-resident forward state
+/// (x_final/normed_f/w_lm persist from the forward phase; only the
+/// one-hot `delta` flat is staged up), then ONE packed D2H (d_resid ‖
+/// the final-norm per-row gain grads ‖ the lm_head d_w) + the join.
+/// `d_resid_out` rows 0..positions per seq are written — the
+/// position-(t_len−1) rows stay ZERO (the OFF arm's own bound: the
+/// head loop never visits them; their d_logits are
+/// computed-but-unread, the M1c contract); the gain rows and the
+/// lm_head d_w are the RAW pieces the caller folds in the OFF arm's
+/// own trees. GPU when ready + matched, `false` otherwise.
 #[allow(clippy::too_many_arguments)]
 pub fn backward_head_batched(
     t_len: usize,
@@ -2733,7 +2864,8 @@ pub fn backward_head_batched(
     seqs: usize,
     vocab: usize,
     eps: f32,
-    d_logits: &[f32],
+    delta_host: &[f32],
+    d_ce: f32,
     d_resid_out: &mut [f32],
     final_dw_rows_out: &mut [f32],
     lm_dw_out: &mut [f32],
@@ -2750,15 +2882,38 @@ pub fn backward_head_batched(
     let bm = rows * d;
     let lm = vocab * d;
     let positions = t_len - 1;
-    // stage: the host d_logits flat (the CPU CE site's output) up into
-    // the logits tensor — the forward's own values are dead (the host
-    // CE site consumed them before this phase), same-stream FIFO
-    // guarantees the overwrite postdates every forward launch
+    // stage: the one-hot delta (the identity-swap round: the CE
+    // BACKWARD now runs on the GPU as the stats+apply pair — the host
+    // CE-bwd compute died with the CPU seam). The delta rides the
+    // dlogits pin (its old use — staging the host d_logits up — died
+    // with the seam).
     gpu.hpin_dlogits
         .as_mut_slice()
-        .copy_from_slice(&d_logits[..rows * vocab]);
+        .copy_from_slice(&delta_host[..rows * vocab]);
     let stream = gpu.stream.clone();
-    h2d(&stream, &gpu.head_logits, &gpu.hpin_dlogits).expect("head h2d d_logits");
+    h2d(&stream, &gpu.ce_delta_dev, &gpu.hpin_dlogits).expect("head h2d delta");
+    // the CE backward (the identity-swap round): the stats+apply pair
+    // (the CE-bwd form round's split — the per-row m/s chains ONCE,
+    // stashed [2·rows], then the per-element apply reading the stash;
+    // G18-gated) — d_logits = d_ce·(p − delta) written INTO
+    // head_logits IN PLACE (the ternary offload's own overwrite
+    // contract: the forward's host consumption precedes this phase,
+    // same-stream FIFO; each element read before written within its
+    // program) — d_logits stays DEVICE-RESIDENT for the dx/dw below,
+    // and the position-(t_len−1) rows ride the delta's zeros (the
+    // OFF arm's own bound)
+    unsafe {
+        gpu.rung4.softmax_ce_backward_bitexact_async_on(
+            &gpu.head_logits,
+            &gpu.head_logits,
+            &gpu.ce_delta_dev,
+            &gpu.ce_stats_dev,
+            d_ce,
+            rows,
+            vocab,
+        )
+    }
+    .expect("head ce bwd");
     let wf = Arc::new(slot_view_f32(&gpu.head_w_lm, 0, d));
     let wl = Arc::new(slot_view_f32(&gpu.head_w_lm, d, lm));
     // the lm_head d_x: dn at the packed tail — the rmsnorm backward's
@@ -2832,6 +2987,6 @@ pub fn backward_head_batched(
     final_dw_rows_out.copy_from_slice(&po[bm..2 * bm]);
     lm_dw_out.copy_from_slice(&po[2 * bm..2 * bm + lm]);
     HEAD_WINDOW_NANOS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    HEAD_LAUNCHES.fetch_add(3, Ordering::Relaxed);
+    HEAD_LAUNCHES.fetch_add(5, Ordering::Relaxed);
     true
 }

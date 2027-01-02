@@ -1123,7 +1123,7 @@ fn run_loop(
         let exp_input = steps_run * cfg.n_layers * 22 + eval_chunks * cfg.n_layers * 9;
         let exp_ffn = steps_run * cfg.n_layers * 19 + eval_chunks * cfg.n_layers * 8;
         let exp_mixer = steps_run * cfg.n_layers * 2 + eval_chunks * cfg.n_layers;
-        let exp_head = steps_run * 5 + eval_chunks * 2;
+        let exp_head = steps_run * 8 + eval_chunks * 2;
         let got_input = dashi_model::tinymlm_gpu::input_launches();
         let got_ffn = dashi_model::tinymlm_gpu::ffn_launches();
         let got_mixer = dashi_model::tinymlm_gpu::batched_launches();
@@ -1707,7 +1707,7 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
     // rmsnorm + the lm_head GEMV; 3 bwd: the lm_head d_x + d_w + the
     // final-norm rmsnorm backward) + 2 per eval chunk. The softmax-CE
     // site stays CPU in BOTH arms (the libm seam) and never counts.
-    let expected_head = cfg.steps * 5 + eval_chunks * 2;
+    let expected_head = cfg.steps * 8 + eval_chunks * 2;
     let head_launches = dashi_model::tinymlm_gpu::head_launches();
     assert!(
         head_launches > 0 && head_launches == expected_head,
@@ -1839,7 +1839,7 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         ffn_launches,
     );
     println!(
-        "det-gate-gpu-mlm: head window {:.3} ms/step ({} head launches = steps x 5 + records x chunks x 2; the softmax-CE site CPU in both arms, not counted)",
+        "det-gate-gpu-mlm: head window {:.3} ms/step ({} head launches = steps x 8 + records x chunks x 2; the CE site GPU-resident since the identity-swap round)",
         head_window_secs * 1e3 / cfg.steps.max(1) as f64,
         head_launches,
     );
