@@ -1,5 +1,61 @@
 # dashi status — current
 
+Last updated: 2027-01-02 late evening (dashi #4 **THE IDENTITY SWAP
+LANDED, the master's prioritization ruling — next-decision (2): the
+softmax-CE + silu-glu seams join the bitexact class in BOTH arms AND
+the offload as GPU phases; THE NEW EXPERIMENT IDENTITY (the gen-2-mlm
+{MLGRU, silu-glu, softmax-CE}) DECLARED BEFORE ANY GATE, ITS OWN
+TRIPWIRE PAIR + ANCHOR RECORDED; every gate EXACT**. Branch
+`dashi4-identity-swap` @ `44008a2` off main @ `d7f838d`, pushed NOT
+merged (the owner's flip per the M-series convention). THE
+DECLARATION (issuecomment-8313625193, BEFORE the code): the M-series
+anchor (f8e6208b…/c5d4c42f…/94bd185c…) is the OLD identity's record —
+preserved, never replayed under this build; cross-identity
+byte-comparisons are meaningless BY DECLARATION; feature-off builds
+keep libm verbatim. THE COMMITS: `c185e63` the identity swap (the
+glu/ce dispatch helpers — the landed companions in both arms; the
+eleven call sites; the eval fold's bitexact transcendentals),
+`6521cd8` the glu wiring (the per-layer packed gu + the glu forward
+writing p device-side; the gt/up D2H + CPU seam + p H2D die; the
+backward's d_p device-resident through ffn_dp into the glu backward;
+FFN 17→19/layer/step), `c009eb2` the CE wiring (forward_ce_batched —
+the per-row losses phase; the stats+apply pair inside the head
+backward — d_logits device-resident into head_logits, the ternary
+overwrite contract; only the one-hot delta crosses; HEAD 5→8/step),
+`44008a2` the compile fix (the ffn_dp struct-literal entry missed by
+commit 2 — cutile-only, invisible to the feature-off check; the
+per-tip gate caught it; 6521cd8/c009eb2 do not build standalone —
+recorded honestly; the fix tip carries both wirings' gating). **THE
+GATES (a772, X925-pinned): the tripwire pair 8-step
+`0x7864d34d469add1e` (recorded at the identity tip, REPRODUCED at
+the wired tip — the wiring BIT-INVISIBLE within the identity) +
+64-step ×3 `0x0269263cb7d95fb6`; the evalbench bit-compare IDENTICAL
+(16.009 s per-seq vs 0.451 s batched — 35.5×); the probes G20/G15/G16
+EXACT; the batteries 252/0 aarch64 cutile + 249/0 default + 249/0
+laptop; THE NEW-IDENTITY ANCHOR: fresh 0→200 (wall 21s) vs resumed
+100→200 (wall 18s), both the Auto DEFAULT flags — chronology
+BYTE-IDENTICAL, the resumed files identical, THE NEW STANDING ANCHOR
+f6abea30…/e37ccea9…/8f5cb508… (results/idswap-rung/
+tinymlm-identity2-anchor-shas.txt), anti-vacuity exact
+(11644/10128/1116/1916 fresh + the resumed half-counts); the new
+identity's own eval line (4.577340/4.596843/0.0093 @ 200).** THE
+HONEST PERF REGISTER (the flip state → the swap tip): the eval
+record 0.568 → **0.451 s**; the train step 23.54 → **20.08 ms/step
+(−14.7%)**; the 64-step gate 42.6 → **36.1-36.5 ms/step (22.0×)**;
+the 8-step 165.3 → 135.1; the wall drop EXCEEDS the window drop —
+the dead host seams (the per-seq glu fwd/bwd + the host CE loops)
+were host compute between the windows, now GPU-resident; the [eval 0]
+JIT +3.3s (five new kernel forms, one-time). THE REGISTER'S
+RESIDUAL: the per-chunk QuantW + the BatchForwardCache alloc churn +
+the 38 launches/chunk — the recorded micro-levers. Receipts:
+`results/idswap-rung/`. NEXT-DECISION (the owner's): (1) the
+whole-step async/L-B sweep; (2) the eval-side micro-levers
+(codes-once-per-eval, the forward-only cache, wider chunks); (3) THE
+MERGE — the branch is pushed, gated, recorded; the owner's flip.
+BLOCKERS: none.
+
+# dashi status — current
+
 Last updated: 2027-01-02 afternoon (dashi #4 **THE PRODUCTION FLIP
 LANDED, owner-ruled "flip to the best option": `Auto` runs the tinymlm
 batched arm — train step AND eval path — whenever a GPU is present;

@@ -59,3 +59,89 @@ routes tinymlm's call sites to them:
    phase stays 2 (its fold is the harness's own).
 
 (THE GATES' NUMBERS TO FOLLOW AT CLOSE)
+
+================================================================================
+THE GATES (a772, X925-pinned; all EXACT; the honest process record included)
+================================================================================
+- THE HONEST PROCESS RECORD: the c1 identity tip gated GREEN FIRST
+  (8-step cpu=gpu=0x7864d34d469add1e PASS + the evalbench bit-compare
+  IDENTICAL at 16.024 s vs 0.528 s — banked); the c2 wiring tip FAILED
+  TO BUILD (the ffn_dp field's missing struct-literal entry — commit 2
+  added the field + buffer but missed the initializer; cutile-only
+  code, INVISIBLE to the laptop's feature-off check — the per-tip gate
+  caught it, never a vacuous receipt). 6521cd8 and c009eb2 do not
+  build under --features cutile standalone; the fix commit 44008a2
+  restores the build and carries BOTH wirings' gating — the fixed
+  tip's 8-step det-gate REPRODUCES c1's 0x7864d34d469add1e EXACTLY:
+  THE GLU + CE WIRINGS ARE BIT-INVISIBLE WITHIN THE NEW IDENTITY.
+- THE TRIPWIRE PAIR (the new identity's own): 8-step
+  cpu=gpu=0x7864d34d469add1e; 64-step x3 cpu=gpu=0x0269263cb7d95fb6 —
+  never compared to the old identity's pair (meaningless by
+  declaration).
+- THE EVALBENCH: per-seq 16.009 s (3.202 ms/probe) vs batched 0.451 s
+  (0.090 ms/probe) — 35.5x, bit-compare IDENTICAL (both arms the new
+  identity).
+- THE PROBES: G20 0x26606e4682d92640, G15 0xfe52abfe70006a34, G16
+  0xb939a5d2dc06f19b — every fingerprint EXACT (kernel-level,
+  identity-stable), 0 failures each battery.
+- THE BATTERIES: 252/0 aarch64 cutile + 249/0 default on a772 (19
+  ok-lines each) + 249/0 laptop default (feature-off — the OLD
+  identity's paths untouched).
+- THE BIN-IDENTITY TRIPWIRE: fired clean at every build (the flip
+  round's codified pattern — the default battery's CARGO_BIN_EXE_
+  clobber hazard re-checked before the anchor).
+- THE NEW-IDENTITY ANCHOR (the close gate; Auto DEFAULT flags — the
+  production flip's default now with the glu + CE sites GPU-resident):
+  fresh 0->200 wall 21s vs resumed 100->200 wall 18s —
+  chronology.dshl BYTE-IDENTICAL, step-200/resume-200 MATCH, the
+  resumed arm's files IDENTICAL. THE NEW STANDING ANCHOR:
+    chronology.dshl f6abea301df79f13af1b745e11aad17c2c648c18d8e02b91e5640cbd3de8c60b
+    step-200.dshk   e37ccea9465596ce57f6cdbd9313897b3cc1dc9c909695fec584e6ff51b9d251
+    resume-200.dshk 8f5cb508488459656b8c77767766678631ed8ba35ce01b79bbedef580a19b8d2
+  Anti-vacuity exact: fresh 11644 input + 10128 ffn + 1116 mixer +
+  1916 head (steps x layers x 19 + records x chunks x layers x 8 etc.);
+  the resumed arm 5822/5064/558/958. The new identity's own eval line:
+  train_loss=4.577340 train_acc=0.0120 val_loss=4.596843
+  val_acc=0.0093 @ 200 (NOT the old identity's line — by declaration).
+
+================================================================================
+THE HONEST PERF REGISTER (the flip state d7f838d -> the swap tip 44008a2;
+same node, same kernels, X925-pinned)
+================================================================================
+| metric                              | flip state | swap tip  | delta          |
+|-------------------------------------|------------|-----------|----------------|
+| the eval record (batched, 5000)     | 0.568 s    | 0.451 s   | -0.117 (-20.6%)|
+| the eval vs the per-seq form        | 28.2x      | 35.5x     |                |
+| the pure train step                 | 23.54 ms   | 20.08 ms  | -3.46 (-14.7%) |
+| the 64-step gate gpu arm            | 42.6 ms/st | 36.1-36.5 | -6.3 (-15%)    |
+| the 8-step gate gpu arm             | 165.3 ms/st| 135.1     | -30.2 (-18%)   |
+| the anchor run fresh (wall)         | 18 s       | 21 s      | +3 (the JIT)   |
+- The windows: ffn 5.25 -> 4.79 (the glu seam's host window dead),
+  head 0.34 -> 0.41 (the CE fwd/bwd launches add GPU time to the head
+  window), input/mixer unchanged. The step's wall drop (-3.46) EXCEEDS
+  the window drop (-1.04): the difference is the DEAD HOST SEAMS (the
+  per-seq silu-glu fwd/bwd ~1.7 ms + the host CE fwd/bwd loops
+  ~1.5 ms) — the host compute between the windows, now GPU-resident.
+- The eval record's residual (0.451 s = 79 chunks x ~5.7 ms): the
+  per-chunk QuantW recompute (~0.5-0.9 ms — cacheable per eval
+  record, bit-invisible), the BatchForwardCache alloc churn (~15
+  MB/chunk), the 38 launches + 1 join (~0.3 ms), the phase crossings,
+  the host CE fold (~0.06 ms/chunk). The [eval 0] anchor line's +16.3s
+  (vs the flip state's +13.0s): the five NEW kernel forms' JIT (the
+  glu fwd/bwd + the CE fwd/stats/apply at the tinymlm shapes) — a
+  one-time init cost, the recorded note.
+
+VERDICT: the identity swap landed as ONE round — both seams bitexact
+in BOTH arms (the gen-2-mlm identity, DECLARED before any gate), both
+seams GPU-resident in the batched arm (the crossings + the host seams
+dead), every gate EXACT (the new tripwire pair, the bit-invisible
+wiring proof, the new anchor with the resumed arm identical, every
+fingerprint, both feature sets' batteries). BLOCKERS: none.
+
+NEXT-DECISION (the owner's, unchanged + the swap's own additions):
+1. The whole-step async/L-B sweep (the M1c lever-3 remainder).
+2. The eval-side micro-levers (bit-invisible, measured-then-landed):
+   the codes-once-per-eval cache, the forward-only cache, wider
+   chunks — the remaining 0.451 s eval record's decomposition.
+3. The merge: dashi4-identity-swap into main is THE OWNER'S flip (the
+   M-series convention — the branch is pushed, gated, and recorded).

@@ -1,0 +1,9 @@
+run: tinymlm batched GPU arm ACTIVE via Auto — the production default (the 2027-01-02 owner flip) (dashi #4: one launch per site per layer per step, train step AND eval path — the mixer bridge + the input side + the FFN sites + the head + the batched eval, bit-identical to CPU)
+run: tinymlm batched arm anti-vacuity OK — 11644 input-side + 10128 ffn + 1116 mixer + 1916 head launches (200 steps + 2 eval records x 79 chunks); input window 3.413 ms/step, ffn window 6.972 ms/step, mixer window 0.219 ms/step, head window 0.554 ms/step
+=== grokking pilot: results/grok-tinymlm-idswap-full ===
+config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=200 eval_every=1000 ckpt_every=100 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.01 model=tinymlm resume_every=100
+wall: 0h00m21s (9.4 steps/s)
+memorization step: none (train acc never reached 99%)
+generalization step: none (val acc never reached 90%)
+final @ step 200: train_loss=4.577340 train_acc=0.0120 val_loss=4.596843 val_acc=0.0093
+GROKKING SIGNATURE: NOT observed

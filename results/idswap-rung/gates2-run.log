@@ -1,0 +1,60 @@
+From /home/fdupont/git-bundles/dashi-identity-swap.bundle
+   c009eb2..44008a2  dashi4-identity-swap -> bundle/idswap
+44008a2 dashi #4 the identity swap: the compile fix — the ffn_dp struct-literal entry (commit 2 added the field + buffer but missed the literal initializer; cutile-only code, invisible to the feature-off check — the laptop cannot compile this file) + the two phases' unused bm locals removed
+=== build 21:17:37
+build OK 21:17:46
+=== detgate-8 21:17:46
+det-gate-gpu-mlm: param checksums cpu=0x7864d34d469add1e gpu=0x7864d34d469add1e (identical: true)
+det-gate-gpu-mlm: PASS — 8 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+=== evalbench 21:19:12
+tinymlm-eval-bench: per-seq 16.009 s (3.202 ms/probe) vs batched 0.451 s (0.090 ms/probe) — 35.5x over 5000 pairs at batch 64
+tinymlm-eval-bench: bit-compare IDENTICAL — per-seq (loss 4.628725, acc 0.0110) vs batched (loss 4.628725, acc 0.0110)
+=== detgate-64 x3 21:19:45
+det-gate-gpu-mlm: param checksums cpu=0x0269263cb7d95fb6 gpu=0x0269263cb7d95fb6 (identical: true)
+det-gate-gpu-mlm: PASS — 64 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+det-gate-gpu-mlm: param checksums cpu=0x0269263cb7d95fb6 gpu=0x0269263cb7d95fb6 (identical: true)
+det-gate-gpu-mlm: PASS — 64 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+det-gate-gpu-mlm: param checksums cpu=0x0269263cb7d95fb6 gpu=0x0269263cb7d95fb6 (identical: true)
+det-gate-gpu-mlm: PASS — 64 step losses + 2 eval records + weights + optimizer moments BIT-IDENTICAL on vs off
+=== stepbench 21:25:46
+tinymlm-step-bench: cpu per-sequence form: 294.364 ms/step (10 steps, d=128 f=512 v=98 b=64)
+tinymlm-step-bench: cpu head block standalone: 6.261 ms/step (fwd+bwd, 10 steps)
+tinymlm-step-bench: gpu batched form: 20.079 ms/step (30 steps)
+tinymlm-step-bench: windows/step: mixer 0.184 ms, input 2.425 ms, ffn 4.786 ms, head 0.409 ms; launches: mixer 124, input 1364, ffn 1178, head 248 (exp 124/1364/1178/248)
+=== probes 21:26:05
+G20 mlgru gpu-output fingerprint: 0x26606e4682d92640
+== verdict: 0 failure(s) ==
+G15 lm_head gpu-output fingerprint: 0xfe52abfe70006a34
+== verdict: 0 failure(s) ==
+G16 silu-glu gpu-output fingerprint: 0xb939a5d2dc06f19b
+== verdict: 0 failure(s) ==
+=== battery cutile 21:28:15
+cutile rc=0
+=== battery default 21:28:41
+default rc=0
+-- workspace-cutile.log: 19 ok-lines; 252 passed; 0 failed
+-- workspace-default.log: 19 ok-lines; 249 passed; 0 failed
+=== THE NEW-IDENTITY ANCHOR (Auto default flags) 21:28:50
+run: tinymlm batched GPU arm ACTIVE via Auto — the production default (the 2027-01-02 owner flip) (dashi #4: one launch per site per layer per step, train step AND eval path — the mixer bridge + the input side + the FFN sites + the head + the batched eval, bit-identical to CPU)
+run: tinymlm batched arm anti-vacuity OK — 11644 input-side + 10128 ffn + 1116 mixer + 1916 head launches (200 steps + 2 eval records x 79 chunks); input window 3.413 ms/step, ffn window 6.972 ms/step, mixer window 0.219 ms/step, head window 0.554 ms/step
+wall: 0h00m21s (9.4 steps/s)
+final @ step 200: train_loss=4.577340 train_acc=0.0120 val_loss=4.596843 val_acc=0.0093
+run: tinymlm batched GPU arm ACTIVE via Auto — the production default (the 2027-01-02 owner flip) (dashi #4: one launch per site per layer per step, train step AND eval path — the mixer bridge + the input side + the FFN sites + the head + the batched eval, bit-identical to CPU)
+run: tinymlm batched arm anti-vacuity OK — 5822 input-side + 5064 ffn + 558 mixer + 958 head launches (100 steps + 1 eval records x 79 chunks); input window 3.363 ms/step, ffn window 6.923 ms/step, mixer window 0.212 ms/step, head window 0.533 ms/step
+wall: 0h00m18s (5.5 steps/s)
+final @ step 200: train_loss=4.577340 train_acc=0.0120 val_loss=4.596843 val_acc=0.0093
+# The gen-2-mlm identity's anchor (dashi #4, the identity-swap round, 2027-01-02)
+# The NEW experiment identity {MLGRU, silu-glu, softmax-CE}: fresh 0->200
+# vs resumed 100->200 at the DEFAULT flags (Auto -> the batched arm, now
+# with the glu + CE sites GPU-resident). The M-series anchor
+# (f8e6208b/c5d4c42f/94bd185c) is the OLD identity's record — preserved,
+# never replayed under this build; cross-identity byte-comparisons are
+# meaningless BY DECLARATION.
+chronology.dshl f6abea301df79f13af1b745e11aad17c2c648c18d8e02b91e5640cbd3de8c60b
+step-200.dshk e37ccea9465596ce57f6cdbd9313897b3cc1dc9c909695fec584e6ff51b9d251
+resume-200.dshk 8f5cb508488459656b8c77767766678631ed8ba35ce01b79bbedef580a19b8d2
+-- resumed-arm files:
+chronology.dshl f6abea301df79f13af1b745e11aad17c2c648c18d8e02b91e5640cbd3de8c60b
+step-200.dshk e37ccea9465596ce57f6cdbd9313897b3cc1dc9c909695fec584e6ff51b9d251
+resume-200.dshk 8f5cb508488459656b8c77767766678631ed8ba35ce01b79bbedef580a19b8d2
+======== IDSWAP GATES-2 DONE 21:29:30

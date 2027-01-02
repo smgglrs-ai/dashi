@@ -344,7 +344,27 @@ dashi-model/        the models: flat ParamStore (one
                     eval record 16.0 → 0.57 s (28×), the 64-step gate
                     534.5 → 42.6 ms/step, the anchor 50 → 18 s,
                     identity-preserving (the anchor shas unchanged;
-                    results/eval-batch-rung/); the det-gate
+                    results/eval-batch-rung/) + the IDENTITY SWAP
+                    (2027-01-02, the master's prioritization —
+                    next-decision (2)): the silu-glu + softmax-CE
+                    seams join the bitexact class in BOTH arms (the
+                    landed companions; feature-off keeps libm) AND
+                    the offload as GPU phases (the per-layer packed
+                    `gu` + the glu forward/backward with p/d_p
+                    device-resident; `forward_ce_batched` — the
+                    per-row losses; the stats+apply CE backward with
+                    d_logits device-resident into head_logits) — THE
+                    gen-2-mlm IDENTITY {MLGRU, silu-glu, softmax-CE},
+                    DECLARED before any gate, its own tripwire pair
+                    (0x7864d34d469add1e 8-step / 0x0269263cb7d95fb6
+                    64-step) + its own anchor
+                    (results/idswap-rung/tinymlm-identity2-anchor-
+                    shas.txt; the M-series anchor is the OLD
+                    identity's record — cross-identity byte-
+                    comparisons meaningless BY DECLARATION); the
+                    train step 23.5 → 20.1 ms/step, the eval record
+                    0.568 → 0.451 s, the 64-step gate 42.6 → 36.3
+                    ms/step; the det-gate
                     tripwire pair M1a-exact + the M1a-equal anchor
                     (results/m1b-bridge/) + the Lm trait (lm.rs) both models
                     implement so the experiment harness is model-agnostic

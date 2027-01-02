@@ -1,0 +1,14 @@
+# The gen-2-mlm identity's anchor (dashi #4, the identity-swap round, 2027-01-02)
+# The NEW experiment identity {MLGRU, silu-glu, softmax-CE}: fresh 0->200
+# vs resumed 100->200 at the DEFAULT flags (Auto -> the batched arm, now
+# with the glu + CE sites GPU-resident). The M-series anchor
+# (f8e6208b/c5d4c42f/94bd185c) is the OLD identity's record — preserved,
+# never replayed under this build; cross-identity byte-comparisons are
+# meaningless BY DECLARATION.
+chronology.dshl f6abea301df79f13af1b745e11aad17c2c648c18d8e02b91e5640cbd3de8c60b
+step-200.dshk e37ccea9465596ce57f6cdbd9313897b3cc1dc9c909695fec584e6ff51b9d251
+resume-200.dshk 8f5cb508488459656b8c77767766678631ed8ba35ce01b79bbedef580a19b8d2
+-- resumed-arm files:
+chronology.dshl f6abea301df79f13af1b745e11aad17c2c648c18d8e02b91e5640cbd3de8c60b
+step-200.dshk e37ccea9465596ce57f6cdbd9313897b3cc1dc9c909695fec584e6ff51b9d251
+resume-200.dshk 8f5cb508488459656b8c77767766678631ed8ba35ce01b79bbedef580a19b8d2

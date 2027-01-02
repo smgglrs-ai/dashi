@@ -1,0 +1,4 @@
+tinymlm-step-bench: cpu per-sequence form: 294.364 ms/step (10 steps, d=128 f=512 v=98 b=64)
+tinymlm-step-bench: cpu head block standalone: 6.261 ms/step (fwd+bwd, 10 steps)
+tinymlm-step-bench: gpu batched form: 20.079 ms/step (30 steps)
+tinymlm-step-bench: windows/step: mixer 0.184 ms, input 2.425 ms, ffn 4.786 ms, head 0.409 ms; launches: mixer 124, input 1364, ffn 1178, head 248 (exp 124/1364/1178/248)
