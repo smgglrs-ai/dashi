@@ -1,0 +1,32 @@
+# The eval-path round's anchor replay (dashi #4, 2027-01-02)
+# Recording host class: gx10-a772 (aarch64, cutile build, X925-pinned).
+# Identity: the M1b/M1c ON arm + the BATCHED EVAL (the eval-path round:
+# the probes through TinyMLM::batch_logits in seqs-sized chunks, the CE
+# fold on host — the run path's --gpu-offload arm now covers the eval
+# path too), driven by run --gpu-offload (OffloadMode::MlmBatched, fail
+# closed, anti-vacuity asserted: 11644 input + 9012 ffn + 1116 mixer +
+# 1316 head = steps x layers x sites + records x 79 chunks x sites; the
+# resumed arm 5822/4506/558/658 = the half-counts + its 1 record).
+# fresh 0->200 (wall 18s) vs resumed 100->200 (wall 15s):
+#   chronology.dshl BYTE-IDENTICAL; step-200.dshk MATCH; resume-200.dshk MATCH.
+# BIT-INVARIANCE THROUGH THE EVAL-PATH ROUND: all three shas EQUAL the
+# M1a/M1b/M1c recorded anchor — the batched eval is identity-preserving
+# (every site a zero-delta kernel or a verbatim CPU loop; the
+# softmax-CE site stays CPU in BOTH arms; no new kernel surface, no
+# new experiment identity, no new anchor). The recorded eval line
+# verbatim: train_loss=4.576938 train_acc=0.0120 val_loss=4.596737
+# val_acc=0.0087 @ step 200.
+chronology.dshl f8e6208b8dd02199b4734fb684470f8fb5ffae95ae706f49d3da1cae1e41864f
+step-200.dshk   c5d4c42fbc8096b0cef5f3ea7b84feb6bf185746f8438bb033d363a4193ea916
+resume-200.dshk 94bd185cf2576555dbf2f3a819071e7d959a8cc60db1088c8d05247dc8869ca7
+# the resumed arm's own files (all three IDENTICAL to the fresh arm's):
+# chronology.dshl f8e6208b... / step-200.dshk c5d4c42f... / resume-200.dshk 94bd185c...
+# (the stores live git-ignored at results/grok-tinymlm-eval-*-store/ on
+#  the recording host — regenerable by replay from the committed
+#  manifests; drained at close.)
+# The CSV shas (the eval records' byte gate, this round's NEW receipt):
+#   fresh 5252ed17f129c5f94d8bca00f5f3fa6e8e1eec2cfcc412cf648cfac6e2f7408c
+#   resume fda2d17cc154997bfeae2daebed2532708c44ff4fe3e989fca7aeb3ae1b69a45
+#   (the arms' CSVs are NOT comparable to each other — the segment
+#   writes its own header/record set; the fresh arm's final line is the
+#   recorded-eval-line gate above.)
