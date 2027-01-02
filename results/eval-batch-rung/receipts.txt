@@ -1,0 +1,126 @@
+dashi #4 — the eval-path batch round: receipts
+=============================================
+Host: gx10-a772.local (aarch64, GB10, sm_121), driver 620.70.10, kernel
+6.12.0-264.24.1 RUNNING (the M1a/M1b/M1c platform, unchanged). Preflight:
+vm.swappiness=60 / vm.watermark_scale_factor=500 ACTIVE; idle (load 0.14);
+toolchain rustc 1.101.0 under the rust-toolchain.toml pin, CUDA 13.5,
+cuda-oxide fork 9ecaa52e5, tempura sibling 6cd437dab (the manifest-resolution
+pin), branch dashi4-eval-batch off main @ cc3deea (the M1c merge). Binaries
+--release --features cutile --all-targets; benches X925-pinned
+(taskset -c 5-9,15-19). Recipe: the M1a/M1b/M1c manifest (p=97 B=64
+d_model=128 n_layers=2 d_ff=512 lr=0.001 wd=0.01 model=tinymlm).
+
+THE LEVER (the M1c decomposition's next-decision #1): ~96% of the
+det-gate's ms/step is amortized per-seq eval (2 records x ~16.3 s over 64
+steps — 5000 probes x ~3.2 ms each, the per-seq CPU companion forward +
+the per-seq GPU mixer form). The batched-step pattern (the M1b class-2
+precedent) applies: the probes through TinyMLM::batch_logits (the M1b
+composition's forward half, standalone) in seqs-sized chunks (the
+init-validated batch — the phase dispatchers' own liveness width), the
+partial tail PADDED to full width (bit-invisible by construction:
+per-(seq|row) programs, no cross-seq reductions — MG6's own argument; the
+pad rows' logits computed and discarded), the CE fold + argmax on host
+VERBATIM pairs-ascending (the softmax-CE site's libm seam stays CPU in
+BOTH arms), the per-call launch-delta anti-vacuity assert (17/layer/chunk
++ 2 head — a silent fallback is a red, not a slow pass). Commit 97b94f2
+(the whole lever, one commit — wiring only, NO new kernel surface).
+
+BASELINE (main @ cc3deea, BEFORE any edit — the receipts discipline):
+- stepbench: cpu per-seq 295.315 ms/step; cpu head block standalone
+  6.252 ms/step; gpu batched form 23.291 ms/step (windows mixer 0.187 /
+  input 2.398 / ffn 5.151 / head 0.329) — the M1c record reproduces.
+- MG battery: PASS, G20 0x26606e4682d92640 EXACT; ternary + siluglu
+  probes green (G15 0xfe52abfe70006a34, G16 0xb939a5d2dc06f19b).
+- 8-step det-gate: PASS, cpu=gpu=0xb8d5145adc928b84 EXACT;
+  cpu=4312.7 vs gpu=4108.2 ms/step.
+- 64-step det-gate x3: PASS every time, cpu=gpu=0x1715b46384822e24
+  EXACT; cpu=798.2-799.1 vs gpu=534.5-535.5 ms/step.
+- THE DECOMPOSITION (derived at both shapes, mutually consistent):
+  the eval-record wall ~= 16.34-16.36 s; the eval share of the 64-step
+  gpu arm ~= 2 x 16.36 s / 34.2 s = 95.7% ~= THE ~96% (the M1c finding
+  confirmed at this tip, from this round's own receipts).
+
+THE TIP (97b94f2) — every gate EXACT, no red first run, no wedge:
+- 8-step det-gate: PASS, cpu=gpu=0xb8d5145adc928b84 EXACT; cpu=4299.9
+  vs gpu-batched=165.8 ms/step (25.9x). Anti-vacuity EXACT: 348 mixer +
+  3196 input + 2484 ffn + 356 head = steps x layers x sites + records
+  (2) x chunks (79) x sites each — the batched eval ACTUALLY ran.
+- 64-step det-gate x3: PASS every time, cpu=gpu=0x1715b46384822e24
+  EXACT; cpu=795.7-797.2 vs gpu-batched=42.5-42.6 ms/step (18.7x) — the
+  gate wall 34.2 s -> 2.7 s.
+- evalbench (the round's instrument, 5000 probes at batch 64):
+  per-seq 16.031 s (3.206 ms/probe) vs batched 0.568 s (0.114
+  ms/probe) = 28.2x, BIT-COMPARE IDENTICAL (loss 4.628725 / acc 0.0110
+  both arms).
+- stepbench at the tip: gpu batched form 23.535 ms/step (baseline
+  23.291 — the train step UNCHANGED, the delta is run-to-run noise;
+  head 6.252, cpu per-seq 295.150).
+- THE ANCHOR (the close gate): fresh 0->200 wall 18s (the M1c record:
+  50s — 2.8x run-path throughput) vs resumed 100->200 wall 15s, both
+  --gpu-offload: chronology.dshl BYTE-IDENTICAL, step-200.dshk MATCH,
+  resume-200.dshk MATCH — ALL THREE SHAS EQUAL the M1a/M1b/M1c
+  recorded anchor (f8e6208b.../c5d4c42f.../94bd185c...):
+  IDENTITY-PRESERVING, no new anchor, no identity declaration. The
+  recorded eval line VERBATIM (train_loss=4.576938 train_acc=0.0120
+  val_loss=4.596737 val_acc=0.0087 @ 200). Anti-vacuity through the
+  anchor EXACT: fresh 11644 input + 9012 ffn + 1116 mixer + 1316 head
+  (200x2x22 + 2x79x2x9 etc.); resumed arm the half-counts + its 1
+  record's chunks (5822/4506/558/658).
+- The probe batteries at the tip: MG 52/0 (G20 0x26606e4682d92640
+  EXACT), ternary 203/0-class (G15 0xfe52abfe70006a34, G5 0x9d8951b27a8bfb8e,
+  G6 0x1805be4fc7050f2c — unchanged), siluglu 39/0-class (G16
+  0xb939a5d2dc06f19b — unchanged) — NO new kernel surfaces (no G21).
+- The workspace battery (both feature sets) + the feature-off laptop
+  battery: see the battery logs in this directory.
+
+THE MEASURED DECOMPOSITION (the round's record; the gate's ms/step is
+eval-amortized; the pure-eval instrument is the evalbench):
+| form                        | eval record wall | 64-step gate ms/step |
+|------------------------------|------------------|----------------------|
+| per-seq (baseline @ cc3deea) | 16.03-16.36 s    | cpu 798 / gpu 534.5  |
+| batched (tip @ 97b94f2)      | 0.568 s (28.2x)  | cpu 796 / gpu 42.6   |
+- The gate's gpu arm: 534.5 -> 42.6 ms/step (12.5x end-to-end; the eval
+  share dropped from ~96% to ~27% of the remaining wall).
+- The anchor run path: 50s -> 18s fresh (2.8x).
+- The train step is UNTOUCHED (23.29 -> 23.54 ms/step = noise).
+
+THE HONEST PERF REGISTER (projection vs measured):
+- Projected (the design note): ~0.4-0.7 s/record (36 launches/chunk +
+  crossings + the CPU silu-glu seam + the CE fold). MEASURED: 0.568 s
+  — inside the band. The per-chunk wall ~= 7.2 ms over 79 chunks.
+- The residual eval wall decomposes as (not separately timed — the
+  register's known unknowns): the CPU silu-glu seam (64 seqs x 2 layers
+  x 2048 exps/chunk — the declared-identity seam, the recorded
+  next-decision #3), the per-chunk QuantW::of recompute (14/layer/chunk,
+  ~0.5-0.9 ms/chunk — cacheable per eval record, bit-invisible: a pure
+  function of the frozen weights; the phase-0 pattern at eval level),
+  the BatchForwardCache alloc churn (~15 MB/chunk), and the 36
+  launches + 1 join/chunk (~0.25 ms host-API).
+- The 8-step gate's window print now mixes train + eval chunks (the
+  windows are cumulative): input 26.022 / ffn 62.612 ms/step at 8 steps
+  — the eval chunks dominate the counts BY DESIGN (2844 of 3196
+  input launches are eval).
+
+NEXT-DECISION (the owner's):
+1. The whole-step async/L-B sweep for tinymlm (the join structure —
+   the M1c lever-3 remainder, unchanged by this round).
+2. The two declared-identity seams (softmax-CE + silu-glu) as ONE swap
+   round: both arms to the bitexact companions, a NEW anchor with
+   M1a/M1b/M1c's as predecessors — kills the CE seam's crossings AND
+   the silu-glu seam's CPU time (now ~the largest single eval-chunk
+   cost class).
+3. The eval-side micro-levers (bit-invisible, measured-then-landed):
+   the codes-once-per-eval cache (kills the per-chunk QuantW), the
+   forward-only cache (kills the alloc churn), wider eval chunks
+   (needs init-shape buffers: 79 -> ~8 chunks at 512).
+4. The production flip (`run`'s `Auto` -> the batched arm for tinymlm):
+   the bit-identity evidence now spans the train step AND the eval
+   path, 8/64 steps + the 200-step anchor + the resume machinery
+   through four rounds.
+
+VERDICT: the batched eval landed, gated, measured — BIT-IDENTICAL
+through every gate (the tripwire pair + the anchor shas all EXACT),
+anti-vacuity-proven at both the per-call and whole-run level,
+identity-preserving (the anchor shas UNCHANGED — the softmax-CE site
+stays CPU, the silu site stays CPU, no new kernel surfaces). BLOCKERS:
+none.

@@ -330,7 +330,21 @@ dashi-model/        the models: flat ParamStore (one
                     mixer window's per-tensor staging collapsed to
                     ONE packed crossing per phase, the op/d_op/d_a_*
                     handoffs device-resident between the phases, the
-                    unified phase liveness); the det-gate
+                    unified phase liveness) + the BATCHED EVAL
+                    (2027-01-02, the eval-path round — the M1c
+                    decomposition's lever: the amortized per-seq eval
+                    was ~96% of the det-gate's ms/step): the probe
+                    pairs through `TinyMLM::batch_logits` (the M1b
+                    forward half standalone) in seqs-sized chunks,
+                    the partial tail PADDED (bit-invisible:
+                    per-(seq|row) programs, MG6's argument), the CE
+                    fold on host verbatim (the libm seam stays), the
+                    per-call launch-delta anti-vacuity (17/layer/chunk
+                    + 2 head) reconciled in the run/det-gate asserts —
+                    eval record 16.0 → 0.57 s (28×), the 64-step gate
+                    534.5 → 42.6 ms/step, the anchor 50 → 18 s,
+                    identity-preserving (the anchor shas unchanged;
+                    results/eval-batch-rung/); the det-gate
                     tripwire pair M1a-exact + the M1a-equal anchor
                     (results/m1b-bridge/) + the Lm trait (lm.rs) both models
                     implement so the experiment harness is model-agnostic

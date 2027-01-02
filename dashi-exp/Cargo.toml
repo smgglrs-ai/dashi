@@ -45,6 +45,10 @@ name = "dashi-oracle"
 path = "src/bin/dashi_oracle.rs"
 required-features = ["serve-oracle"]
 
+[[example]]
+name = "tinymlm_eval_bench"
+required-features = ["cutile"]
+
 [lints.rust]
 # cfg(kani) gates the staged harnesses (inert under cargo build/test);
 # registering it keeps the genuinely-unexpected cfg warnings live.

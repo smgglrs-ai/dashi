@@ -1,0 +1,44 @@
+== dashi #4 silu-glu rung: the GL gate battery ==
+GL1 glu fwd n=131072 W=8 draw=realistic: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=131072 W=8 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=131072 W=16 draw=realistic: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=131072 W=16 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=131072 W=32 draw=realistic: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=131072 W=32 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=131072 W=8 draw=stress: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=131072 W=8 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=131072 W=16 draw=stress: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=131072 W=16 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=131072 W=32 draw=stress: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=131072 W=32 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=8192 W=8 draw=realistic: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=8192 W=8 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=8192 W=16 draw=realistic: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=8192 W=16 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=8192 W=32 draw=realistic: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=8192 W=32 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=8192 W=8 draw=stress: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=8192 W=8 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=8192 W=16 draw=stress: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=8192 W=16 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=8192 W=32 draw=stress: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=8192 W=32 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=8 W=8 draw=realistic: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=8 W=8 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=8 W=8 draw=stress: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=8 W=8 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=48 W=8 draw=realistic: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=48 W=8 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=48 W=16 draw=realistic: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=48 W=16 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=48 W=8 draw=stress: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=48 W=8 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL1 glu fwd n=48 W=16 draw=stress: mismatches_vs_companion=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+GL2 glu bwd n=48 W=16 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0 max_delta=0.000e0/0.000e0 PASS
+GL3 glu fault injection: perturbed_g mismatches=1 TRIPPED
+GL4 glu libm-seam: mismatches_vs_libm=130301/131072 max_delta=1.806e-5 — the identity seam is REAL (the determination's declared boundary)
+GL5 glu fd/band n=16: fd_formula=PASS f32_band=PASS gpu_eq_companion=PASS PASS
+GL silu-glu verdict: PASS
+G16 silu-glu gpu-output fingerprint: 0xb939a5d2dc06f19b
+== verdict: 0 failure(s) ==
+ALL GL GATES PASS

@@ -1,0 +1,265 @@
+== dashi #4 rung 1: ternary GPU kernel gate battery ==
+arch=aarch64 tokens=256 shapes=[(128, 128, 8), (512, 128, 4), (128, 512, 2)]
+G1+G2 n=128 k=128 m=256 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+G3a n=128 k=128: codes[-1:6191,0:4137,+1:6056] out_energy=2.077e5 PASS
+G1+G2 n=128 k=128 m=256 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+G3a n=128 k=128: codes[-1:6191,0:4137,+1:6056] out_energy=2.308e8 PASS
+G1+G2 n=512 k=128 m=256 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+G3a n=512 k=128: codes[-1:24533,0:16534,+1:24469] out_energy=8.269e5 PASS
+G1+G2 n=512 k=128 m=256 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+G3a n=512 k=128: codes[-1:24533,0:16534,+1:24469] out_energy=9.188e8 PASS
+G1+G2 n=128 k=512 m=256 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+G3a n=128 k=512: codes[-1:24495,0:16486,+1:24555] out_energy=8.366e5 PASS
+G1+G2 n=128 k=512 m=256 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+G3a n=128 k=512: codes[-1:24495,0:16486,+1:24555] out_energy=9.295e8 PASS
+G1+G2 n=1 k=1 m=4 draw=generic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+G1+G2 n=3 k=5 m=4 draw=generic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+G1+G2 n=8 k=4 m=4 draw=generic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+G3b fault-injection: mismatches=256 (expected > 0) PASS
+B1+B7 transpose n=128 k=128 m=256 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+B3+B7 ste n=128 k=128 m=256 draw=realistic: bit_mismatches_vs_cpu=0 (verdict recorded) mismatches_launch2=0 max_delta=0.000e0 band=PASS PASS
+B1+B7 transpose n=128 k=128 m=256 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+B3+B7 ste n=128 k=128 m=256 draw=stress: bit_mismatches_vs_cpu=0 (verdict recorded) mismatches_launch2=0 max_delta=0.000e0 band=PASS PASS
+B1+B7 transpose n=512 k=128 m=256 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+B3+B7 ste n=512 k=128 m=256 draw=realistic: bit_mismatches_vs_cpu=0 (verdict recorded) mismatches_launch2=0 max_delta=0.000e0 band=PASS PASS
+B1+B7 transpose n=512 k=128 m=256 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+B3+B7 ste n=512 k=128 m=256 draw=stress: bit_mismatches_vs_cpu=0 (verdict recorded) mismatches_launch2=0 max_delta=0.000e0 band=PASS PASS
+B1+B7 transpose n=128 k=512 m=256 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+B3+B7 ste n=128 k=512 m=256 draw=realistic: bit_mismatches_vs_cpu=0 (verdict recorded) mismatches_launch2=0 max_delta=0.000e0 band=PASS PASS
+B1+B7 transpose n=128 k=512 m=256 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+B3+B7 ste n=128 k=512 m=256 draw=stress: bit_mismatches_vs_cpu=0 (verdict recorded) mismatches_launch2=0 max_delta=0.000e0 band=PASS PASS
+B1+B7 transpose n=1 k=1 m=4 draw=generic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+B3+B7 ste n=1 k=1 m=4 draw=generic: bit_mismatches_vs_cpu=0 (verdict recorded) mismatches_launch2=0 max_delta=0.000e0 band=PASS PASS
+B1+B7 transpose n=3 k=5 m=4 draw=generic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+B3+B7 ste n=3 k=5 m=4 draw=generic: bit_mismatches_vs_cpu=0 (verdict recorded) mismatches_launch2=0 max_delta=0.000e0 band=PASS PASS
+B1+B7 transpose n=8 k=4 m=4 draw=generic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+B3+B7 ste n=8 k=4 m=4 draw=generic: bit_mismatches_vs_cpu=0 (verdict recorded) mismatches_launch2=0 max_delta=0.000e0 band=PASS PASS
+B2 transpose-fd n=5 k=3: fd_formula=PASS f32_band=PASS bit_vs_cpu=0 PASS
+B2 transpose-fd n=8 k=4: fd_formula=PASS f32_band=PASS bit_vs_cpu=0 PASS
+B4 ste-fd n=5 k=3 m=4: fd_formula=PASS f32_band=PASS PASS
+B5 ternarize len=16384 case=realistic: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=16384 case=stress: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=65536 case=realistic: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=65536 case=stress: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=65536 case=realistic: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=65536 case=stress: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=1 case=generic: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=15 case=generic: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=32 case=generic: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=64 case=zero-clamp: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=64 case=sub-clamp: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=2 case=tie+: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B5 ternarize len=2 case=tie-: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+B6 transpose fault-injection: mismatches=256 (expected > 0) PASS
+B6 ste fault-injection: mismatches=128 (expected > 0) PASS
+B6 ternarize fault-injection: codes [1, 1] vs [1, 0] PASS
+B3 ste bit-verdict vs fixed-order reference: total_mismatches=0 max_delta=0.000e0 (recorded; band gates above are the pass bar)
+G6 rung-2 gpu-output fingerprint: 0x1805be4fc7050f2c
+G4 step-class workload (134217728 MACs/step): gpu_kernel_only=21.560 ms/step cpu_singlethread=116.713 ms/step speedup=5.4x
+G4 offload decomposition (shape 512x128, m=256): h2d=34.9us kernel_sync=2693.7us d2h=40.0us
+G5 gpu-output fingerprint: 0x9d8951b27a8bfb8e
+BR1 workload: 14 tensors (7 projections x 2 layers), 256 tokens, 64 seq-forwards/step
+BR2 bridge-vs-production composition: PASS (scales/codes/fwd/dx/dl bit-compared per tensor)
+BR3 step-time decomposition (ms/step):
+  cpu_production=265.618 (896 ternarize + 3584 fwd + 3584 tr + 3584 ste + add_into)
+  cpu_hoisted=185.091 (14 ternarize — the pure-hoist control)
+  gpu_bridge_kernels=60.826 (42 batched launches, prefetched scales)
+  gpu_bridge_full=67.072 (quantize + scale-sync + kernels)
+  gpu_bridge_roundtrip=68.219 (full + per-step crossings: h2d x/d_y + d2h grads)
+BR3 seams: scale_sync=0.114 ms/step (14x4B D2H, the launch-scalar dependency; rung-3 lever: batched scale buffer)
+BR3 verdict: the 64x re-quantization kill is 80.5 ms/step on the CPU alone; the GPU bridge runs the ternary step-class 4.4x vs the production CPU form (kernels-only) and 4.0x (full step)
+BR4 wide-bridge composition w=8: PASS
+BR4 coalesced bridge w=8: full=18.148 ms/step roundtrip=19.246 ms/step — 14.6x vs cpu_production (full), 13.8x (roundtrip)
+BR4 wide-bridge composition w=16: PASS
+BR4 coalesced bridge w=16: full=14.379 ms/step roundtrip=15.552 ms/step — 18.5x vs cpu_production (full), 17.1x (roundtrip)
+BR4 wide-bridge composition w=32: PASS
+BR4 coalesced bridge w=32: full=10.062 ms/step roundtrip=11.319 ms/step — 26.4x vs cpu_production (full), 23.5x (roundtrip)
+BR5a+BR5b batched-crossing bridge: PASS
+BR5a codes bytes: PASS
+BR5c fault injection: TRIPPED (PASS)
+BR5d batched scale read: 0.005821 ms/step (ONE 14x4B D2H + sync; BR3 unbatched: 0.114 ms over 14 reads)
+BR5d batched crossings (3 H2D + 2 D2H, 13.6 MB): 0.257 ms/step vs BR3's 42 unbatched copies (~1.2 ms)
+BR5d batched bridge full step (incl. staging fill + all crossings): 11.411 ms/step — 23.3x vs cpu_production, vs BR4 full 10.062 / roundtrip 11.319 ms
+G8 batched-bridge gpu-output fingerprint: 0xfb5fc49a728e6ab8
+B8a+8b segmented STE vs the two-level reference: PASS
+B8d adversarial control: segmented==grouped_ref (0 mismatches), flat!=grouped_ref (128 mismatches), refs differ (128) — PASS (the grouping is real)
+G9 segmented-STE gpu-output fingerprint: 0x062a72fe13a20daf
+E1+E2 bitexact_exp realistic[-40,0]: bit_mismatches_vs_cpu=0 det=0 (n=4096)
+E1+E2 bitexact_exp boundary: bit_mismatches_vs_cpu=0 det=0 (n=11)
+E3 fault injection: TRIPPED (PASS)
+E4 accuracy seam vs libm: max relative error 1.402e-5 (worst at x=-86.9) — the construction's recorded cost (Horner rounding ×256 amplification)
+E verdict: PASS
+G10 bitexact-exp gpu-output fingerprint: 0x717b09302b7fdb63
+C1+C2 wide n=128 k=128 m=256 w=8 draw=realistic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=128 m=256 w=16 draw=realistic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=128 m=256 w=32 draw=realistic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=128 m=256 w=8 draw=stress: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=128 m=256 w=16 draw=stress: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=128 m=256 w=32 draw=stress: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=512 k=128 m=256 w=8 draw=realistic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=512 k=128 m=256 w=16 draw=realistic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=512 k=128 m=256 w=32 draw=realistic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=512 k=128 m=256 w=8 draw=stress: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=512 k=128 m=256 w=16 draw=stress: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=512 k=128 m=256 w=32 draw=stress: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=512 m=256 w=8 draw=realistic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=512 m=256 w=16 draw=realistic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=512 m=256 w=32 draw=realistic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=512 m=256 w=8 draw=stress: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=512 m=256 w=16 draw=stress: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=128 k=512 m=256 w=32 draw=stress: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=3 k=8 m=4 w=8 draw=generic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1+C2 wide n=5 k=16 m=4 w=16 draw=generic: fwd=0/0.0e0 tr=0/0.0e0 ste=0/0.0e0 det=0/0/0 PASS
+C1b ternarize-wide n=128 k=128 w=8: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+C1b ternarize-wide n=128 k=128 w=16: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+C1b ternarize-wide n=128 k=128 w=32: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+C1b ternarize-wide n=512 k=128 w=8: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+C1b ternarize-wide n=512 k=128 w=16: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+C1b ternarize-wide n=512 k=128 w=32: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+C1b ternarize-wide n=128 k=512 w=8: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+C1b ternarize-wide n=128 k=512 w=16: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+C1b ternarize-wide n=128 k=512 w=32: scale_bits=PASS codes_bytes=PASS det=PASS PASS
+C3 throughput table (ms per step-class workload, 256 tokens):
+  n=128 k=128 x8 w=8: fwd 5.46 -> 1.20 ms (4.5x vs scalar, 21.3x vs cpu) | tr 4.86 -> 0.93 (5.2x, 6.6x vs cpu) | ste 5.33 -> 1.02 (5.2x, 10.1x vs cpu)
+  n=128 k=128 x8 w=16: fwd 5.46 -> 1.03 ms (5.3x vs scalar, 24.9x vs cpu) | tr 4.86 -> 0.52 (9.4x, 11.8x vs cpu) | ste 5.33 -> 0.71 (7.5x, 14.5x vs cpu)
+  n=128 k=128 x8 w=32: fwd 5.46 -> 0.90 ms (6.0x vs scalar, 28.4x vs cpu) | tr 4.86 -> 0.36 (13.4x, 16.9x vs cpu) | ste 5.33 -> 0.39 (13.6x, 26.3x vs cpu)
+  n=128 k=128 x8 cpu-arm: fwd=25.64 tr=6.14 ste=10.35 ms
+  n=512 k=128 x4 w=8: fwd 10.70 -> 2.24 ms (4.8x vs scalar, 22.9x vs cpu) | tr 8.67 -> 1.60 (5.4x, 7.6x vs cpu) | ste 10.33 -> 1.74 (5.9x, 12.8x vs cpu)
+  n=512 k=128 x4 w=16: fwd 10.70 -> 1.84 ms (5.8x vs scalar, 27.9x vs cpu) | tr 8.67 -> 0.85 (10.3x, 14.4x vs cpu) | ste 10.33 -> 0.97 (10.7x, 23.1x vs cpu)
+  n=512 k=128 x4 w=32: fwd 10.70 -> 1.63 ms (6.6x vs scalar, 31.4x vs cpu) | tr 8.67 -> 0.57 (15.2x, 21.4x vs cpu) | ste 10.33 -> 0.52 (19.8x, 42.7x vs cpu)
+  n=512 k=128 x4 cpu-arm: fwd=51.28 tr=12.21 ste=22.30 ms
+  n=128 k=512 x2 w=8: fwd 5.39 -> 1.28 ms (4.2x vs scalar, 30.9x vs cpu) | tr 4.73 -> 0.81 (5.8x, 7.5x vs cpu) | ste 5.27 -> 0.86 (6.1x, 11.4x vs cpu)
+  n=128 k=512 x2 w=16: fwd 5.39 -> 0.96 ms (5.6x vs scalar, 41.2x vs cpu) | tr 4.73 -> 0.42 (11.3x, 14.5x vs cpu) | ste 5.27 -> 0.48 (11.0x, 20.5x vs cpu)
+  n=128 k=512 x2 w=32: fwd 5.39 -> 0.82 ms (6.5x vs scalar, 48.1x vs cpu) | tr 4.73 -> 0.23 (20.4x, 26.3x vs cpu) | ste 5.27 -> 0.26 (20.3x, 37.9x vs cpu)
+  n=128 k=512 x2 cpu-arm: fwd=39.60 tr=6.11 ste=9.82 ms
+G7 wide-kernel gpu-output fingerprint: 0xeb9e4563c19c350a
+C5a pipe-transpose n=128 k=128 w=32: mismatches_vs_cpu=0 det=0 max_delta=0.0e0 PASS
+C5b pipe-transpose timing n=128 k=128 x8: plain=0.36 ms piped=0.51 ms -> 0.71x
+C5a pipe-transpose n=512 k=128 w=32: mismatches_vs_cpu=0 det=0 max_delta=0.0e0 PASS
+C5b pipe-transpose timing n=512 k=128 x4: plain=0.57 ms piped=0.88 ms -> 0.65x
+C5a pipe-transpose n=128 k=512 w=32: mismatches_vs_cpu=0 det=0 max_delta=0.0e0 PASS
+C5b pipe-transpose timing n=128 k=512 x2: plain=0.23 ms piped=0.35 ms -> 0.67x
+R1+R2 rmsnorm d=128 rows=256 draw=realistic: fwd mismatches=0 (max|d|=0.0e0) bwd dx=0 (max|d|=0.0e0) dw=0 (max|d|=0.0e0) det=0/0/0 PASS
+R1+R2 rmsnorm d=128 rows=256 draw=stress: fwd mismatches=0 (max|d|=0.0e0) bwd dx=0 (max|d|=0.0e0) dw=0 (max|d|=0.0e0) det=0/0/0 PASS
+R1+R2 rmsnorm d=128 rows=5 draw=realistic: fwd mismatches=0 (max|d|=0.0e0) bwd dx=0 (max|d|=0.0e0) dw=0 (max|d|=0.0e0) det=0/0/0 PASS
+R1+R2 rmsnorm d=128 rows=5 draw=stress: fwd mismatches=0 (max|d|=0.0e0) bwd dx=0 (max|d|=0.0e0) dw=0 (max|d|=0.0e0) det=0/0/0 PASS
+R1+R2 rmsnorm d=32 rows=16 draw=realistic: fwd mismatches=0 (max|d|=0.0e0) bwd dx=0 (max|d|=0.0e0) dw=0 (max|d|=0.0e0) det=0/0/0 PASS
+R1+R2 rmsnorm d=32 rows=16 draw=stress: fwd mismatches=0 (max|d|=0.0e0) bwd dx=0 (max|d|=0.0e0) dw=0 (max|d|=0.0e0) det=0/0/0 PASS
+R1+R2 rmsnorm d=8 rows=3 draw=realistic: fwd mismatches=0 (max|d|=0.0e0) bwd dx=0 (max|d|=0.0e0) dw=0 (max|d|=0.0e0) det=0/0/0 PASS
+R1+R2 rmsnorm d=8 rows=3 draw=stress: fwd mismatches=0 (max|d|=0.0e0) bwd dx=0 (max|d|=0.0e0) dw=0 (max|d|=0.0e0) det=0/0/0 PASS
+R3 rmsnorm fault injection: TRIPPED (PASS)
+R5 rmsnorm-fd d=32 rows=4: fd_formula=PASS f32_band=PASS bit_vs_cpu(dx=0,dw=0) PASS
+R5 rmsnorm-fd d=8 rows=3: fd_formula=PASS f32_band=PASS bit_vs_cpu(dx=0,dw=0) PASS
+R rmsnorm verdict: PASS
+G11 rmsnorm gpu-output fingerprint: 0xb2cfd348c45c34df
+A1+A2 attention-bitexact t=4 d=32 draw=realistic: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+A4 attention seam vs production t=4 d=32: mean|d|=8.167e-7 max_rel=1.291e-4 (the bitexact-exp construction's recorded cost)
+A1+A2 attention-bitexact t=4 d=32 draw=stress: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+A1+A2 attention-bitexact t=4 d=8 draw=realistic: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+A4 attention seam vs production t=4 d=8: mean|d|=8.342e-7 max_rel=7.337e-5 (the bitexact-exp construction's recorded cost)
+A1+A2 attention-bitexact t=4 d=8 draw=stress: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+A1+A2 attention-bitexact t=1 d=32 draw=realistic: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+A4 attention seam vs production t=1 d=32: mean|d|=0.000e0 max_rel=0.000e0 (the bitexact-exp construction's recorded cost)
+A1+A2 attention-bitexact t=1 d=32 draw=stress: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+A1+A2 attention-bitexact t=7 d=8 draw=realistic: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+A4 attention seam vs production t=7 d=8: mean|d|=8.153e-7 max_rel=1.127e-4 (the bitexact-exp construction's recorded cost)
+A1+A2 attention-bitexact t=7 d=8 draw=stress: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+A3 attention fault injection: TRIPPED (PASS)
+A attention verdict: PASS
+G12 attention gpu-output fingerprint: 0xd31f7f194b10b49e
+CE1+CE2 softmax-ce v=98 rows=64 draw=realistic: loss mismatches=0 (max|d|=0.0e0) d_logits mismatches=0 (max|d|=0.0e0) stats mismatches=0 (max|d|=0.0e0) det=0/0/0 PASS
+CE4 softmax-ce seam vs production v=98: loss mean|d|=4.604e-6 max|d|=1.097e-5; d_logits mean|d|=2.077e-9 max|d|=2.049e-8 (the exp+ln constructions' recorded cost)
+CE1+CE2 softmax-ce v=98 rows=64 draw=stress: loss mismatches=0 (max|d|=0.0e0) d_logits mismatches=0 (max|d|=0.0e0) stats mismatches=0 (max|d|=0.0e0) det=0/0/0 PASS
+CE1+CE2 softmax-ce v=14 rows=16 draw=realistic: loss mismatches=0 (max|d|=0.0e0) d_logits mismatches=0 (max|d|=0.0e0) stats mismatches=0 (max|d|=0.0e0) det=0/0/0 PASS
+CE4 softmax-ce seam vs production v=14: loss mean|d|=5.022e-6 max|d|=9.537e-6; d_logits mean|d|=1.188e-8 max|d|=8.661e-8 (the exp+ln constructions' recorded cost)
+CE1+CE2 softmax-ce v=14 rows=16 draw=stress: loss mismatches=0 (max|d|=0.0e0) d_logits mismatches=0 (max|d|=0.0e0) stats mismatches=0 (max|d|=0.0e0) det=0/0/0 PASS
+CE1+CE2 softmax-ce v=5 rows=8 draw=realistic: loss mismatches=0 (max|d|=0.0e0) d_logits mismatches=0 (max|d|=0.0e0) stats mismatches=0 (max|d|=0.0e0) det=0/0/0 PASS
+CE4 softmax-ce seam vs production v=5: loss mean|d|=5.066e-6 max|d|=8.702e-6; d_logits mean|d|=2.293e-8 max|d|=1.267e-7 (the exp+ln constructions' recorded cost)
+CE1+CE2 softmax-ce v=5 rows=8 draw=stress: loss mismatches=0 (max|d|=0.0e0) d_logits mismatches=0 (max|d|=0.0e0) stats mismatches=0 (max|d|=0.0e0) det=0/0/0 PASS
+CE3 softmax-ce fault injection: TRIPPED (PASS)
+CE5 softmax-ce-fd v=5 rows=3: f32_band=PASS bit_vs_companion=0 PASS
+CE softmax-ce verdict: PASS
+G13 softmax-ce gpu-output fingerprint: 0x6afe598e29b2e064
+G18 softmax-ce-stats gpu-output fingerprint: 0x024265027994b969
+AB1+AB2 attention-batched seqs=16 h=4 hd=32 draw=realistic: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+AB1+AB2 attention-batched seqs=16 h=4 hd=32 draw=stress: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+AB1+AB2 attention-batched seqs=1 h=4 hd=32 draw=realistic: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+AB1+AB2 attention-batched seqs=1 h=4 hd=32 draw=stress: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+AB1+AB2 attention-batched seqs=4 h=2 hd=8 draw=realistic: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+AB1+AB2 attention-batched seqs=4 h=2 hd=8 draw=stress: bit_mismatches_vs_companion=0 (max|d|=0.0e0) det=0 PASS
+AB3 attention-batched fault injection: TRIPPED (PASS)
+AB4 attention-companion fd t=4 d=32: fd_formula=PASS f32_band=PASS PASS
+AB5 attention wrapper-vs-per-head bits: PASS
+AB attention-batched verdict: PASS
+G14 attention-batched gpu-output fingerprint: 0x50c7f3e5329674b4
+AB6a+6b attention-bwd-batched seqs=16 h=4 hd=32 draw=realistic: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=16 h=4 hd=32 draw=stress: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=1 h=4 hd=32 draw=realistic: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=1 h=4 hd=32 draw=stress: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=4 h=2 hd=8 draw=realistic: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6a+6b attention-bwd-batched seqs=4 h=2 hd=8 draw=stress: bit_mismatches_vs_companion dq=0 dk=0 dv=0 det=0/0/0 PASS
+AB6c attention-bwd-batched fault injection: TRIPPED (PASS)
+AB6 attention-bwd-batched verdict: PASS
+G17 attention-bwd-batched gpu-output fingerprint: 0x4bd5f3794e97b9eb
+G19 attention-bwd-stats gpu-output fingerprint: 0xa5fd5ff20c9155dd
+L1 lm fwd v=98 k=128 m=256 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=128 m=256 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=128 m=256 seq=4 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=128 m=256 W=16 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=128 m=256 W=16 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=128 m=256 seq=4 W=16 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=128 m=256 W=32 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=128 m=256 W=32 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=128 m=256 seq=4 W=32 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=128 m=256 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=128 m=256 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=128 m=256 seq=4 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=128 m=256 W=16 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=128 m=256 W=16 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=128 m=256 seq=4 W=16 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=128 m=256 W=32 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=128 m=256 W=32 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=128 m=256 seq=4 W=32 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=32 m=64 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=32 m=64 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=32 m=64 seq=4 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=32 m=64 W=16 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=32 m=64 W=16 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=32 m=64 seq=4 W=16 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=32 m=64 W=32 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=32 m=64 W=32 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=32 m=64 seq=4 W=32 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=32 m=64 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=32 m=64 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=32 m=64 seq=4 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=32 m=64 W=16 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=32 m=64 W=16 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=32 m=64 seq=4 W=16 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=98 k=32 m=64 W=32 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=98 k=32 m=64 W=32 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=98 k=32 m=64 seq=4 W=32 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=14 k=8 m=8 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=14 k=8 m=8 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=14 k=8 m=8 seq=2 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=14 k=8 m=8 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=14 k=8 m=8 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=14 k=8 m=8 seq=2 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=5 k=16 m=6 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=5 k=16 m=6 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=5 k=16 m=6 seq=3 W=8 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=5 k=16 m=6 W=16 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=5 k=16 m=6 W=16 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=5 k=16 m=6 seq=3 W=16 draw=realistic: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=5 k=16 m=6 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=5 k=16 m=6 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=5 k=16 m=6 seq=3 W=8 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L1 lm fwd v=5 k=16 m=6 W=16 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L2 lm dx v=5 k=16 m=6 W=16 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L3 lm dw v=5 k=16 m=6 seq=3 W=16 draw=stress: mismatches_vs_cpu=0 mismatches_launch2=0 max_delta=0.000e0 PASS
+L4 lm dw adversarial: bound_discriminates=YES bound_mismatches=0 grouping_discriminates=YES grouping_mismatches=0 PASS
+L5 lm fd/band v=98 k=128 m=8: fd_formula=PASS f32_band=PASS PASS
+L6 lm fault injection: perturbed_w mismatches=16 TRIPPED
+L lm_head verdict: PASS
+G15 lm_head gpu-output fingerprint: 0xfe52abfe70006a34
+== verdict: 0 failure(s) ==
+ALL GATES PASS

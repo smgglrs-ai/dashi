@@ -1,5 +1,58 @@
 # dashi status — current
 
+Last updated: 2027-01-02 midday (dashi #4 **THE EVAL-PATH BATCH
+ROUND — THE M1c DECOMPOSITION'S NEXT LEVER LANDED: the amortized
+per-seq eval (~96% of the det-gate's ms/step) batched through the
+M1b pattern, ALL GATES GREEN, THE ANCHOR SHAS UNCHANGED
+(f8e6208b…/c5d4c42f…/94bd185c… — identity-preserving, no new
+anchor)**. Receipts: `results/eval-batch-rung/`; branch
+`dashi4-eval-batch` @ 97b94f2 off main @ cc3deea, pushed NOT merged
+(the owner's flip). THE LEVER (one commit, wiring only — no new
+kernel surface, no G21): `TinyMLM::batch_logits` (the M1b forward
+half standalone) + `eval_subset_batched` (the probes in seqs-sized
+chunks at the init-validated batch, the partial tail PADDED —
+bit-invisible by construction, per-(seq|row) programs, MG6's
+argument) + the host CE fold verbatim pairs-ascending (the
+softmax-CE site's libm seam stays CPU in BOTH arms) + the per-call
+launch-delta anti-vacuity (17/layer/chunk + 2 head — a silent
+fallback is a red) reconciled into the run/det-gate asserts. **THE
+NUMBERS (a772, X925-pinned, baseline BEFORE any edit then the tip):
+the eval record 16.03-16.36 s → 0.568 s (28.2×; the evalbench's
+bit-compare IDENTICAL); the 64-step det-gate gpu arm 534.5 → 42.6
+ms/step (12.5× end-to-end; ×3 reps); the 8-step gate 4108 → 165.8
+(25.9×); the 200-step anchor run 50 → 18 s (2.8× run-path
+throughput); the train step UNTOUCHED (23.29 → 23.54 = noise).**
+THE GATES: the tripwire pair M1a-exact at the tip (8-step
+`0xb8d5145adc928b84`, 64-step ×3 `0x1715b46384822e24`), the probe
+batteries unchanged (MG 52/0 G20 exact, ternary G5/G6/G15 exact,
+siluglu G16 exact), the workspace battery green both feature sets
+(252/0 aarch64 cutile, 249/0 default + the 249/0 laptop default),
+THE ANCHOR: fresh 0→200 vs resumed 100→200 both --gpu-offload —
+chronology BYTE-IDENTICAL, step-200/resume-200 MATCH, all three
+shas EQUAL the standing record; anti-vacuity exact through the
+anchor (fresh 11644 input + 9012 ffn + 1116 mixer + 1316 head =
+steps×layers×sites + records×79 chunks×sites; the resumed arm
+5822/4506/558/658); the recorded eval line verbatim
+(val_loss 4.596737 / val_acc 0.0087 @ 200). NO red first run, NO
+wedge at the ~2.8k-launches-per-record chunk loop. THE HONEST
+REGISTER: the projected ~0.4-0.7 s/record band held (measured
+0.568); the residual eval wall = the CPU silu-glu seam (the
+declared-identity class) + the per-chunk QuantW recompute
+(cacheable per eval record — bit-invisible, the phase-0 pattern) +
+the BatchForwardCache alloc churn + the 36 launches/chunk.
+NEXT-DECISION (the owner's): (1) the whole-step async/L-B sweep for
+tinymlm (the M1c lever-3 remainder); (2) the two declared-identity
+seams (softmax-CE + silu-glu) as ONE swap round — a NEW anchor;
+kills the CE crossings AND the silu-glu CPU time (now the largest
+single eval-chunk cost class); (3) the eval-side micro-levers
+(codes-once-per-eval, forward-only cache, wider chunks —
+bit-invisible, measured-then-landed); (4) the production flip
+(`run`'s `Auto` → the batched arm for tinymlm): the bit-identity
+evidence now spans the train step AND the eval path through four
+rounds. BLOCKERS: none.
+
+# dashi status — current
+
 Last updated: 2027-01-02 midday (dashi #5 **THE STANDING AUDIT RESIDUE
 CLOSED — both rungs landed and gated: the CI vacuity arm (test + fmt +
 TLC live and green on main) and the cross-repo path-dep tail → git
@@ -66,6 +119,8 @@ in the flip commit). Relay note: sshfs missing on both hosts — the
 bundle+anchor relayed via plain scp over ssh (small files, no NFS
 involved). Board: smgglrs-ai/dashi#5 (rung-1 comment 8306275925 + the
 close).)
+
+# dashi status — current
 
 Last updated: 2027-01-02 early morning (dashi #4 **M1c — THE REMAINING
 TINYMLM LEVERS LANDED: the CE head's identity-neutral sites + the

@@ -1,0 +1,2 @@
+tinymlm-eval-bench: per-seq 16.031 s (3.206 ms/probe) vs batched 0.568 s (0.114 ms/probe) — 28.2x over 5000 pairs at batch 64
+tinymlm-eval-bench: bit-compare IDENTICAL — per-seq (loss 4.628725, acc 0.0110) vs batched (loss 4.628725, acc 0.0110)
