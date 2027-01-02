@@ -1,0 +1,42 @@
+# TLC model checking for dashi's TLA+ specs (org #5 wiring).
+#
+# The specs were previously checked MANUALLY (tla/run-tlc.sh + the README's
+# recorded results) -- no CI gate: a spec that stops verifying fails no CI
+# run. This job runs the five real gates via the shared reusable workflow
+# (smgglrs-ai/.github@v1; see smgglrs-ai/org#5).
+#
+# MANIFEST mode: the deliberately-broken non-vacuity companions
+# (DpStepBroken / DpStepLossy / DpStepStutter -- expected-FAIL mutation
+# specs, see tla/README.md) stay OUT of the gate, and DpStepLiveness /
+# DpStepN3Liveness are variant configs pairing with the DpStep base spec.
+# A NEW cfg added under tla/ is NOT picked up automatically -- it must be
+# added to the manifest below.
+
+name: TLC Model Checking
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tla/**'
+      - '.github/workflows/tlc.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tla/**'
+      - '.github/workflows/tlc.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tlc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tlc:
+    uses: smgglrs-ai/.github/.github/workflows/tlc.yml@v1
+    with:
+      spec-dir: tla
+      configs: '["DpStep:DpStep", "DpStep:DpStepLiveness", "DpStep:DpStepN3", "DpStep:DpStepN3Liveness", "DpStep:DpStepN3Rich"]'
