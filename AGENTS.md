@@ -1002,7 +1002,20 @@ as a record but no longer replays under the current build. The
 bit-identity contract spans the offload arms within one identity:
 the offloaded run is bit-identical to the same-identity CPU run
 (det-gate ON≡OFF at smoke AND the arm shape; the gen-2 checksums
-0x490866d13f1afa5b smoke / 0x5c76e1720e7e1cd8 arm).
+0x490866d13f1afa5b smoke / 0x5c76e1720e7e1cd8 arm). THE TINYMLM
+IDENTITY (the identity-swap round, 2027-01-02, the master's
+prioritization ruling): the same grammar — the M1a-M1c+flip tinymlm
+identity's seam set was {MLGRU}; the swap extends it to
+{MLGRU, silu-glu, softmax-CE} (the gen-2-mlm identity: the glu/ce
+dispatch helpers in tinymlm.rs + the bitexact transcendentals in the
+eval fold, BOTH arms under `cutile`); the M-series anchor
+(results/eval-batch-rung/tinymlm-eval-anchor-shas.txt +
+tinymlm-flipauto-anchor-shas.txt) is the OLD identity's record,
+preserved — the NEW identity's own anchor
+(results/eval-batch-rung/tinymlm-identity2-anchor-shas.txt) is the
+replay base; cross-identity byte-comparisons are meaningless by
+declaration, never by failure; feature-off builds keep libm verbatim
+so the OLD identity replays byte-identically there.
 
 The GB10 target: aarch64 + CUDA 13.5, sm_121. The cutile JIT path is
 PROVEN on sm_121 (2026-12-22 probe: cold-cache compile+launch PASS;

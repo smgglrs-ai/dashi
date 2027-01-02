@@ -75,8 +75,10 @@
 //!   gradient accumulates t ASCENDING;
 //! - loss aggregation: per-position sum ascending, divide once.
 
+#[cfg(not(feature = "cutile"))]
 use dashi_kernels::glu::{silu_glu_backward, silu_glu_forward};
 use dashi_kernels::linear::{linear_backward, linear_forward};
+#[cfg(not(feature = "cutile"))]
 use dashi_kernels::loss::{softmax_ce_backward, softmax_ce_forward};
 #[cfg(not(feature = "cutile"))]
 use dashi_kernels::mlgru::{mlgru_backward, mlgru_forward};
@@ -93,7 +95,13 @@ use crate::tiny::{add_into, mean_over_positions, QuantW};
 /// initialized, the CPU bitexact companion otherwise — BOTH arms the
 /// bitexact class, so ON≡OFF holds bit-for-bit; a cutile tinymlm run is
 /// a NEW experiment identity by declaration); feature-off keeps the
-/// production libm kernels verbatim.
+/// production libm kernels verbatim. THE IDENTITY SWAP ROUND
+/// (2027-01-02, the master's prioritization ruling) extends the
+/// tinymlm seam set: the silu-glu + softmax-CE sites join the bitexact
+/// class in BOTH arms (the glu/ce dispatch helpers below) — the
+/// gen-2-mlm identity {MLGRU, silu-glu, softmax-CE}; the M-series
+/// anchor is the OLD identity's record (preserved, never replayed
+/// under this build).
 #[cfg(feature = "cutile")]
 fn mixer_fwd(
     layer: usize,
@@ -161,6 +169,61 @@ fn mixer_bwd(
     d_a_g: &mut [f32],
 ) {
     mlgru_backward(t_len, d, a_f, a_c, a_g, h, d_op, d_a_f, d_a_c, d_a_g);
+}
+
+// The glu-site dispatch (dashi #4, the identity swap round, the
+// master's prioritization): under `cutile` the bitexact companions
+// (the silu-glu rung's construction — glu.rs's op sequences verbatim,
+// the ONE exp site the shared fixed-order polynomial); feature-off
+// keeps the production libm forms verbatim. BOTH arms of a cutile
+// build run the same class, so ON≡OFF holds bit-for-bit — and a
+// cutile tinymlm run is a NEW experiment identity BY DECLARATION (the
+// seam set extends {MLGRU} -> {MLGRU, silu-glu, softmax-CE}; the
+// M-series anchor is the OLD identity's record, preserved — never
+// byte-compared across identities).
+#[cfg(feature = "cutile")]
+fn glu_fwd_site(g: &[f32], u: &[f32], out: &mut [f32]) {
+    dashi_kernels::cutile_rung4::silu_glu_forward_bitexact(g, u, out);
+}
+
+#[cfg(not(feature = "cutile"))]
+fn glu_fwd_site(g: &[f32], u: &[f32], out: &mut [f32]) {
+    silu_glu_forward(g, u, out);
+}
+
+#[cfg(feature = "cutile")]
+fn glu_bwd_site(g: &[f32], u: &[f32], d_out: &[f32], d_g: &mut [f32], d_u: &mut [f32]) {
+    dashi_kernels::cutile_rung4::silu_glu_backward_bitexact(g, u, d_out, d_g, d_u);
+}
+
+#[cfg(not(feature = "cutile"))]
+fn glu_bwd_site(g: &[f32], u: &[f32], d_out: &[f32], d_g: &mut [f32], d_u: &mut [f32]) {
+    silu_glu_backward(g, u, d_out, d_g, d_u);
+}
+
+#[cfg(feature = "cutile")]
+fn ce_fwd_site(logits: &[f32], target: u32, loss: &mut f32) {
+    dashi_kernels::cutile_rung4::softmax_ce_forward_bitexact(logits, target as usize, loss);
+}
+
+#[cfg(not(feature = "cutile"))]
+fn ce_fwd_site(logits: &[f32], target: u32, loss: &mut f32) {
+    softmax_ce_forward(logits, target, loss);
+}
+
+#[cfg(feature = "cutile")]
+fn ce_bwd_site(logits: &[f32], target: u32, d_loss: f32, d_logits: &mut [f32]) {
+    dashi_kernels::cutile_rung4::softmax_ce_backward_bitexact(
+        logits,
+        target as usize,
+        d_loss,
+        d_logits,
+    );
+}
+
+#[cfg(not(feature = "cutile"))]
+fn ce_bwd_site(logits: &[f32], target: u32, d_loss: f32, d_logits: &mut [f32]) {
+    softmax_ce_backward(logits, target, d_loss, d_logits);
 }
 
 /// RMSNorm epsilon — matches the kernel fixtures / the paper's 1e-6.
@@ -643,7 +706,7 @@ impl TinyMLM {
                 );
             }
             let mut p = vec![0.0f32; t_len * f];
-            silu_glu_forward(&gt, &up, &mut p);
+            glu_fwd_site(&gt, &up, &mut p);
 
             let mut nd = vec![0.0f32; t_len * f];
             let mut x_out = x_attn.clone();
@@ -743,7 +806,7 @@ impl TinyMLM {
         let mut per_position = Vec::with_capacity(positions);
         let mut l = 0.0f32;
         for t in 0..positions {
-            softmax_ce_forward(&cache.logits[t * v..(t + 1) * v], tokens[t + 1], &mut l);
+            ce_fwd_site(&cache.logits[t * v..(t + 1) * v], tokens[t + 1], &mut l);
             per_position.push(l);
         }
         mean_over_positions(&per_position)
@@ -778,7 +841,7 @@ impl TinyMLM {
             // the d_loss/P scaling is applied ONCE, here, not per position
             let d_ce = d_loss / positions as f32;
             for t in 0..positions {
-                softmax_ce_backward(
+                ce_bwd_site(
                     &cache.logits[t * v..(t + 1) * v],
                     tokens[t + 1],
                     d_ce,
@@ -881,7 +944,7 @@ impl TinyMLM {
                     &mut d_gain_scratch[..f],
                 );
                 add_into(&mut grads, off_gain_down, &d_gain_scratch[..f]);
-                silu_glu_backward(
+                glu_bwd_site(
                     &lc.gt[t * f..(t + 1) * f],
                     &lc.up[t * f..(t + 1) * f],
                     &d_p,
@@ -1255,7 +1318,7 @@ impl TinyMLM {
             let mut per_position = Vec::with_capacity(positions);
             let mut l = 0.0f32;
             for t in 0..positions {
-                softmax_ce_forward(
+                ce_fwd_site(
                     &cache.logits[s * t_len * v + t * v..s * t_len * v + (t + 1) * v],
                     tokens[t + 1],
                     &mut l,
@@ -1560,7 +1623,7 @@ impl TinyMLM {
                 // the silu-glu seam: per seq on CPU, VERBATIM (the OFF
                 // arm's own slice form)
                 for s in 0..b {
-                    silu_glu_forward(
+                    glu_fwd_site(
                         &gt[s * tf..(s + 1) * tf],
                         &up[s * tf..(s + 1) * tf],
                         &mut p[s * tf..(s + 1) * tf],
@@ -1633,7 +1696,7 @@ impl TinyMLM {
                         );
                     }
                     let p = &mut p[s * tf..(s + 1) * tf];
-                    silu_glu_forward(&gt, &up, p);
+                    glu_fwd_site(&gt, &up, p);
                     let nd = &mut nd[s * tf..(s + 1) * tf];
                     let x_out = &mut x_out[s * m..(s + 1) * m];
                     // x_out starts as x_attn (the OFF arm's `x_attn.clone()`)
@@ -1832,7 +1895,7 @@ impl TinyMLM {
                     let logits = &cache.logits[s * t_len * v..(s + 1) * t_len * v];
                     let d_logits_s = &mut d_logits[s * t_len * v..(s + 1) * t_len * v];
                     for t in 0..positions {
-                        softmax_ce_backward(
+                        ce_bwd_site(
                             &logits[t * v..(t + 1) * v],
                             tokens[t + 1],
                             d_ce,
@@ -1874,7 +1937,7 @@ impl TinyMLM {
                 // the d_loss/P scaling is applied ONCE, here, not per position
                 let d_ce = d_loss / positions as f32;
                 for t in 0..positions {
-                    softmax_ce_backward(
+                    ce_bwd_site(
                         &logits[t * v..(t + 1) * v],
                         tokens[t + 1],
                         d_ce,
@@ -1998,7 +2061,7 @@ impl TinyMLM {
                     let gt = &lc.gt[s * tf..(s + 1) * tf];
                     let up = &lc.up[s * tf..(s + 1) * tf];
                     for t in 0..t_len {
-                        silu_glu_backward(
+                        glu_bwd_site(
                             &gt[t * f..(t + 1) * f],
                             &up[t * f..(t + 1) * f],
                             &d_p_rows[s * tf + t * f..s * tf + (t + 1) * f],
@@ -2096,7 +2159,7 @@ impl TinyMLM {
                             &mut d_gain_scratch[..f],
                         );
                         add_into(&mut slab[s], off_gain_down, &d_gain_scratch[..f]);
-                        silu_glu_backward(
+                        glu_bwd_site(
                             &gt[t * f..(t + 1) * f],
                             &up[t * f..(t + 1) * f],
                             &d_p,

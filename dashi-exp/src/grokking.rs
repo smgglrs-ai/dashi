@@ -514,14 +514,30 @@ pub fn host_provenance() -> String {
 /// The response-row CE + argmax fold — ONE definition shared by the
 /// per-seq and the batched eval paths (the op order IS the recorded
 /// identity: max, ascending-index exp sum, `m + ln(sum) - logit`;
-/// argmax keeps the LOWEST index on ties).
+/// argmax keeps the LOWEST index on ties). The two transcendentals
+/// are the identity seam (dashi #4, the identity swap round): under
+/// `cutile` the bitexact constructions (exp = the shared fixed-order
+/// polynomial, ln = the Chebyshev-seed Newton-log) — the fold's own
+/// form otherwise VERBATIM (it is NOT softmax_ce_forward's form, and
+/// stays its own definition); feature-off keeps libm.
 fn eval_row_fold(row: &[f32], target: usize) -> (f32, bool) {
     let m = row.iter().fold(f32::NEG_INFINITY, |acc, &x| acc.max(x));
     let mut sum = 0.0f32;
     for &x in row {
-        sum += (x - m).exp();
+        #[cfg(feature = "cutile")]
+        {
+            sum += dashi_kernels::cutile_ternary::bitexact_exp(x - m);
+        }
+        #[cfg(not(feature = "cutile"))]
+        {
+            sum += (x - m).exp();
+        }
     }
-    let loss = (m + sum.ln()) - row[target];
+    #[cfg(feature = "cutile")]
+    let ln_s = dashi_kernels::cutile_rung4::bitexact_ln(sum);
+    #[cfg(not(feature = "cutile"))]
+    let ln_s = sum.ln();
+    let loss = (m + ln_s) - row[target];
     let mut best = 0usize;
     let mut best_v = row[0];
     for (i, &x) in row.iter().enumerate().skip(1) {
