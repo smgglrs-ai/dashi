@@ -1,0 +1,61 @@
+dashi #4 — the identity swap round: receipts
+=============================================
+(the master's prioritization ruling: next-decision (2) — the softmax-CE
++ silu-glu declared-identity swap as ONE round)
+
+Host: gx10-a772.local (aarch64, GB10, sm_121), driver 620.70.10, kernel
+6.12.0-264.24.1 RUNNING (the M-series platform, unchanged). Branch
+`dashi4-identity-swap` off main @ d7f838d, pushed NOT merged (the
+owner's flip per the M-series convention). Three commits:
+- c185e63 — THE IDENTITY DECLARATION + the companion swap (both arms)
+- 6521cd8 — the silu-glu offload wiring (the glu site GPU-resident)
+- c009eb2 — the softmax-CE offload wiring (the CE site GPU-resident)
+
+THE DECLARATION (issuecomment-8313625193, BEFORE any code or gate):
+the tinymlm cutile identity's seam set extends {MLGRU} ->
+{MLGRU, silu-glu, softmax-CE} (the gen-2-mlm identity). The M-series
+anchor (f8e6208b.../c5d4c42f.../94bd185c...) is the OLD identity's
+record: PRESERVED, never replayed under this build; cross-identity
+byte-comparisons are meaningless BY DECLARATION, not by failure.
+Feature-off builds keep libm verbatim (the old identity replays
+byte-identically there). The new identity's own ON≡OFF pair + anchor
+gate this round's close.
+
+THE CONSTRUCTIONS: no new kernel surface — the CPU companions
+(silu_glu_forward/backward_bitexact, softmax_ce_forward/backward_
+bitexact, bitexact_ln) + the GPU kernels (silu_glu_forward/backward_
+wide, softmax_ce_forward_bitexact + the stats+apply pair) are the
+LANDED, GATED constructions from the silu-glu rung + the CE-bwd form
+round (tiny-ternary's own seam set since 2026-12-30). This round
+routes tinymlm's call sites to them:
+
+1. THE IDENTITY SWAP (c185e63): the glu/ce dispatch helpers (the
+   mixer_fwd pattern) — under cutile the companions, feature-off the
+   production libm forms; the eleven call sites (per-seq fwd/bwd,
+   loss_from, backward_from, the batched folds/seams/fallbacks); the
+   harness eval fold's two transcendentals (exp -> bitexact_exp, ln ->
+   bitexact_ln) with the fold's own op order otherwise VERBATIM (the
+   fold's form (m + ln(s)) - row[target] is NOT softmax_ce_forward's
+   form and stays its own definition).
+
+2. THE SILU-GLU WIRING (6521cd8): the pre-glu phase writes the
+   PER-LAYER packed gu [2*btf] (gt at 0, up at btf — the glu kernel's
+   own layout; persists fwd->bwd as the glu backward's operand, the
+   op-slot lesson) + ONE glu forward launch writing p DEVICE-SIDE;
+   the gt/up D2H, the CPU seam, and the p H2D all die. The backward:
+   the down phase's d_p rows land DEVICE-SIDE in the ffn_dp scratch,
+   ONE glu backward launch feeds d_g/d_u device-resident into the
+   packed ffn_dgu (the gate/up phase's H2D dies). FFN_LAUNCHES
+   17 -> 19/layer/step; the eval chunk 36 -> 38 launches.
+
+3. THE SOFTMAX-CE WIRING (c009eb2): forward_ce_batched (NEW phase) —
+   ONE launch over the batch's rows (the per-row bitexact losses
+   reading the head forward's device-resident logits; the target
+   logits gathered host-side from the D2H'd copy); the CE backward as
+   the stats+apply pair INSIDE backward_head_batched (d_logits written
+   DEVICE-SIDE INTO head_logits — the ternary overwrite contract; only
+   the one-hot delta crosses up). The host CE fwd/bwd loops die.
+   HEAD_LAUNCHES 5 -> 8/step (3 fwd + 5 bwd); the eval path's head
+   phase stays 2 (its fold is the harness's own).
+
+(THE GATES' NUMBERS TO FOLLOW AT CLOSE)

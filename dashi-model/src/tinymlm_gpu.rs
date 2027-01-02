@@ -578,6 +578,7 @@ pub fn init(
         fslots,
         down_out: down_out_buf,
         ffn_dy: ffn_dy_buf,
+        ffn_dp: ffn_dp_buf,
         ffn_dn_out: ffn_dn_out_buf,
         ffn_dgu: ffn_dgu_buf,
         ffn_gateup_out: ffn_gateup_out_buf,
@@ -2183,7 +2184,6 @@ pub fn forward_ffn_pre_glu_batched(
     }
     let t0 = Instant::now();
     let rows = seqs * t_len;
-    let bm = rows * d;
     let btf = rows * d_ff;
     let df = d * d_ff;
     // stage: x_attn, the three gains, the two code sets
@@ -2293,7 +2293,6 @@ pub fn forward_ffn_post_glu_batched(
     }
     let t0 = Instant::now();
     let rows = seqs * t_len;
-    let bm = rows * d;
     let btf = rows * d_ff;
     let df = d * d_ff;
     // stage: the gain_down + codes_down slots (the pin re-uploads the
