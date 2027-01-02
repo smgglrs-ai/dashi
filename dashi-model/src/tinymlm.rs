@@ -1598,9 +1598,13 @@ impl TinyMLM {
             let mut nd = vec![0.0f32; btf];
             let mut x_out = vec![0.0f32; bm];
             if crate::tinymlm_gpu::ffn_side_ready(li_ix, t_len, d, f, b) {
-                // the pre-glu sites: n2 + gate/up rmsnorms + accumulates
-                // (ONE batched GPU phase; n2/ngate/nup stay ZERO on host —
-                // device-resident, the backward's own sites read them)
+                // the pre-glu + glu sites: n2 + gate/up rmsnorms +
+                // accumulates into the PER-LAYER device `gu`, then the
+                // glu forward writing `p` device-side (ONE batched GPU
+                // phase, 6 launches; n2/ngate/nup/gt/up/p stay ZERO on
+                // host — device-resident, the backward's own sites read
+                // the twins; the identity-swap round killed the CPU
+                // seam and its gt/up D2H + p H2D crossings)
                 let ok = crate::tinymlm_gpu::forward_ffn_pre_glu_batched(
                     li_ix,
                     t_len,
@@ -1616,22 +1620,12 @@ impl TinyMLM {
                     q_gate.scale,
                     &q_up.codes,
                     q_up.scale,
-                    &mut gt,
-                    &mut up,
                 );
                 assert!(ok, "the pre-decided FFN forward arm must not fall back");
-                // the silu-glu seam: per seq on CPU, VERBATIM (the OFF
-                // arm's own slice form)
-                for s in 0..b {
-                    glu_fwd_site(
-                        &gt[s * tf..(s + 1) * tf],
-                        &up[s * tf..(s + 1) * tf],
-                        &mut p[s * tf..(s + 1) * tf],
-                    );
-                }
-                // the post-glu sites: nd rmsnorm + down accumulate + the
-                // residual add (ONE batched GPU phase; nd stays ZERO on
-                // host — the device twin is the down STE's own operand)
+                // the post-glu sites: nd rmsnorm reading the
+                // device-resident p + down accumulate + the residual
+                // add (ONE batched GPU phase; nd stays ZERO on host —
+                // the device twin is the down STE's own operand)
                 let ok = crate::tinymlm_gpu::forward_ffn_post_glu_batched(
                     li_ix,
                     t_len,
@@ -1639,7 +1633,6 @@ impl TinyMLM {
                     f,
                     b,
                     EPS,
-                    &p,
                     self.params.view_at(li.ffn.gain_down),
                     &q_down.codes,
                     q_down.scale,
@@ -2025,9 +2018,13 @@ impl TinyMLM {
             // d_x_attn, so it hoists out of the per-seq loop ----
             let mut d_x_attn = d_resid.clone();
             if crate::tinymlm_gpu::ffn_side_ready(l, t_len, d, f, b) {
-                // ---- the down site (GPU): ONE transpose + ONE segmented
-                // STE + ONE f-wide gain rmsnorm backward ----
-                let mut d_p_rows = vec![0.0f32; btf];
+                // ---- the down site + the glu backward (GPU): ONE
+                // transpose + ONE segmented STE + ONE f-wide gain
+                // rmsnorm backward (d_p DEVICE-RESIDENT into the glu
+                // backward's own operand slot), then ONE glu backward
+                // launch writing d_g/d_u device-side into the packed
+                // ffn_dgu — the identity-swap round killed the CPU
+                // seam and its d_p D2H + dgu H2D crossings ----
                 let mut gain_down_dw = vec![0.0f32; btf];
                 let mut down_ste = vec![0.0f32; d * f];
                 let ok = crate::tinymlm_gpu::backward_ffn_down_batched(
@@ -2039,7 +2036,6 @@ impl TinyMLM {
                     EPS,
                     &d_resid,
                     lc.q_down.scale,
-                    &mut d_p_rows,
                     &mut gain_down_dw,
                     &mut down_ste,
                 );
@@ -2052,25 +2048,8 @@ impl TinyMLM {
                 {
                     *g += *x;
                 }
-                // ---- the silu-glu bwd seam: per seq per position on CPU,
-                // VERBATIM (the OFF arm's own slice forms — d_p from the
-                // phase's rows, gt/up from the cache) ----
-                let mut dgt_flat = vec![0.0f32; btf];
-                let mut dup_flat = vec![0.0f32; btf];
-                for s in 0..b {
-                    let gt = &lc.gt[s * tf..(s + 1) * tf];
-                    let up = &lc.up[s * tf..(s + 1) * tf];
-                    for t in 0..t_len {
-                        glu_bwd_site(
-                            &gt[t * f..(t + 1) * f],
-                            &up[t * f..(t + 1) * f],
-                            &d_p_rows[s * tf + t * f..s * tf + (t + 1) * f],
-                            &mut dgt_flat[s * tf + t * f..s * tf + (t + 1) * f],
-                            &mut dup_flat[s * tf + t * f..s * tf + (t + 1) * f],
-                        );
-                    }
-                }
-                // ---- the gate/up + ffn_norm sites (GPU) ----
+                // ---- the gate/up + ffn_norm sites (GPU): reading the
+                // glu backward's device-resident dgu output ----
                 let mut gain_gate_dw = vec![0.0f32; bm];
                 let mut gain_up_dw = vec![0.0f32; bm];
                 let mut ste_gate = vec![0.0f32; f * d];
@@ -2084,8 +2063,6 @@ impl TinyMLM {
                     f,
                     b,
                     EPS,
-                    &dgt_flat,
-                    &dup_flat,
                     lc.q_gate.scale,
                     lc.q_up.scale,
                     &mut gain_gate_dw,

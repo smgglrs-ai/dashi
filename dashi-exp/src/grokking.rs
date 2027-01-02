@@ -628,8 +628,9 @@ pub fn eval_subset_batched(
             }
         }
     }
-    // anti-vacuity: 17 batched launches per layer per chunk (9 input
-    // + 1 mixer + 7 ffn) + 2 head — a silent fallback is a red
+    // anti-vacuity: 18 batched launches per layer per chunk (9 input
+    // + 1 mixer + 8 ffn: pre-glu 5 + glu 1 + post-glu 2) + 2 head —
+    // a silent fallback is a red
     let (di, dm, df, dh) = (
         dashi_model::tinymlm_gpu::input_launches() - i0,
         dashi_model::tinymlm_gpu::batched_launches() - m0,
@@ -639,7 +640,7 @@ pub fn eval_subset_batched(
     let (ei, em, ef, eh) = (
         n_chunks * layers * 9,
         n_chunks * layers,
-        n_chunks * layers * 7,
+        n_chunks * layers * 8,
         n_chunks * 2,
     );
     assert!(
@@ -1104,9 +1105,9 @@ fn run_loop(
     // (22 per layer per step: 9 fwd + 13 bwd) plus one mixer launch
     // pair per layer per step. A green run whose ON arm silently fell
     // back to the per-seq loops is a VACUOUS PASS = a red run; the
-    // counters make it detectable. The batched eval (the eval-path
-    // round) adds its own term — 17 launches per layer per chunk
-    // (9 input + 1 mixer + 7 ffn) + 2 head, chunks = the per-record
+    // counters make it detectable. The batched eval adds its own term
+    // — 18 launches per layer per chunk (9 input + 1 mixer + 8 ffn:
+    // pre-glu 5 + glu 1 + post-glu 2) + 2 head, chunks = the per-record
     // count over BOTH subsets at the init-validated batch width (the
     // eval twin asserts its own per-call delta; this is the whole-run
     // reconciliation). Prints the measured windows for
@@ -1120,7 +1121,7 @@ fn run_loop(
             .saturating_add(cfg.eval_val_pairs.div_ceil(cfg.batch));
         let eval_chunks = records.len() * chunks_per_record;
         let exp_input = steps_run * cfg.n_layers * 22 + eval_chunks * cfg.n_layers * 9;
-        let exp_ffn = steps_run * cfg.n_layers * 17 + eval_chunks * cfg.n_layers * 7;
+        let exp_ffn = steps_run * cfg.n_layers * 19 + eval_chunks * cfg.n_layers * 8;
         let exp_mixer = steps_run * cfg.n_layers * 2 + eval_chunks * cfg.n_layers;
         let exp_head = steps_run * 5 + eval_chunks * 2;
         let got_input = dashi_model::tinymlm_gpu::input_launches();
@@ -1694,12 +1695,12 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         "anti-vacuity: input-side launches {input_launches} != expected \
          {expected_input} (steps x layers x 22 + records x chunks x layers x 9) — the ON arm fell back"
     );
-    let expected_ffn = cfg.steps * cfg.n_layers * 17 + eval_chunks * cfg.n_layers * 7;
+    let expected_ffn = cfg.steps * cfg.n_layers * 19 + eval_chunks * cfg.n_layers * 8;
     let ffn_launches = dashi_model::tinymlm_gpu::ffn_launches();
     assert!(
         ffn_launches > 0 && ffn_launches == expected_ffn,
         "anti-vacuity: FFN launches {ffn_launches} != expected \
-         {expected_ffn} (steps x layers x 17 + records x chunks x layers x 7) — the ON arm fell back"
+         {expected_ffn} (steps x layers x 19 + records x chunks x layers x 8) — the ON arm fell back"
     );
     // anti-vacuity, part 4 (the M1c head): the head phases must have
     // ACTUALLY run — exactly 5 launches per step (2 fwd: the final-norm
@@ -1833,7 +1834,7 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         input_launches,
     );
     println!(
-        "det-gate-gpu-mlm: ffn window {:.3} ms/step ({} ffn launches = steps x layers x 17 + records x chunks x layers x 7; the silu-glu seam CPU, not counted)",
+        "det-gate-gpu-mlm: ffn window {:.3} ms/step ({} ffn launches = steps x layers x 19 + records x chunks x layers x 8; the glu site GPU-resident since the identity-swap round)",
         ffn_window_secs * 1e3 / cfg.steps.max(1) as f64,
         ffn_launches,
     );
