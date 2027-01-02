@@ -954,6 +954,21 @@ pub fn is_ready() -> bool {
     GPU.get().is_some()
 }
 
+/// The init-validated batch width (0 when the state is not live) —
+/// the batched eval's own chunk size: the phase dispatchers' liveness
+/// matches `gpu.seqs` exactly, so a chunk at any other width would
+/// silently fall back to the per-seq companion loops (bit-identical,
+/// but the eval path would pay the per-seq cost the round removes).
+pub fn seqs() -> usize {
+    match GPU.get() {
+        Some(g) => {
+            let gpu = g.lock().expect("mlgru gpu state poisoned");
+            gpu.seqs
+        }
+        None => 0,
+    }
+}
+
 /// The batched GPU launches executed since init (the anti-vacuity
 /// counter — fwd+bwd per layer per step on the batched path ONLY).
 pub fn batched_launches() -> usize {

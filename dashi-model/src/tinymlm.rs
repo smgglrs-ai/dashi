@@ -1268,6 +1268,40 @@ impl TinyMLM {
         (loss_sum, grads)
     }
 
+    /// The batched eval forward (dashi #4, the eval-path round): the
+    /// M1b batched composition's forward half STANDALONE — no
+    /// backward, no gradient work, the SAME phase dispatchers and
+    /// fallbacks the batched step drives (a chunk whose width != the
+    /// init-validated `seqs` runs the per-seq companion loops,
+    /// bit-identical). Returns the full logits flat
+    /// `[b][t_len][vocab]` — the harness's eval fold reads the
+    /// response rows on host (the softmax-CE site stays CPU in BOTH
+    /// arms, the libm seam). The per-value bit-identity argument is
+    /// the batched step's own: every site is a zero-delta kernel or a
+    /// verbatim CPU loop, each value a pure function of its own
+    /// sequence's inputs — no cross-seq reductions — so the logits
+    /// are bit-identical to the per-seq `forward`'s at every probe.
+    pub fn batch_logits(&self, seqs_tokens: &[Vec<u32>]) -> Vec<f32> {
+        assert!(
+            !seqs_tokens.is_empty(),
+            "the batched forward needs at least one sequence"
+        );
+        let t_len = self.check_tokens(&seqs_tokens[0]);
+        assert!(
+            t_len >= 2,
+            "the batched forward needs at least one (input, target) pair per sequence"
+        );
+        for tokens in seqs_tokens {
+            assert_eq!(
+                tokens.len(),
+                t_len,
+                "the batched forward needs uniform sequence lengths"
+            );
+            self.check_tokens(tokens);
+        }
+        self.batch_forward_cached(seqs_tokens).logits
+    }
+
     /// The batched forward: per layer, the input side runs per seq
     /// (the OFF-arm loops verbatim on the seq's flat slices), then
     /// ONE batched mixer launch, then the output side + FFN per seq
