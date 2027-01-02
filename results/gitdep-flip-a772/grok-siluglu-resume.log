@@ -1,0 +1,12 @@
+[start] p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=2000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=500
+[grok-resume] from step 1000 of run "grok-siluglu-tip" (parent fingerprint 0x4558c3d239152736)
+[host] host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+[eval   1250] train_loss=0.463736 train_acc=0.9250 val_loss=3.917954 val_acc=0.3633 (+41.7s)
+[checkpoint   1500] results/grok-siluglu-resume-store/run-2416795373/step-1500.dshk
+[resume-ckpt   1500] results/grok-siluglu-resume-store/run-2416795373/resume-1500.dshk
+[eval   1500] train_loss=0.265678 train_acc=0.9630 val_loss=3.961489 val_acc=0.3947 (+18.9s)
+[eval   1750] train_loss=0.181285 train_acc=0.9820 val_loss=4.106785 val_acc=0.4030 (+18.9s)
+[checkpoint   2000] results/grok-siluglu-resume-store/run-2416795373/step-2000.dshk
+[resume-ckpt   2000] results/grok-siluglu-resume-store/run-2416795373/resume-2000.dshk
+[eval   2000] train_loss=0.156522 train_acc=0.9800 val_loss=4.173938 val_acc=0.4023 (+18.9s)
+[done] wall 0h01m38s

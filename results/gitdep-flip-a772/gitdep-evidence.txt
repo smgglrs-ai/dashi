@@ -1,0 +1,1 @@
+   Compiling cuda-core v0.5.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)

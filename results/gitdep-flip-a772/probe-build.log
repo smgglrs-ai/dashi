@@ -1,0 +1,30 @@
+   Compiling rand_core v0.10.1
+   Compiling getrandom v0.4.4
+   Compiling rustix v1.1.6
+   Compiling linux-raw-sys v0.12.1
+   Compiling bitflags v2.13.2
+   Compiling fastrand v2.5.0
+   Compiling wait-timeout v0.2.1
+   Compiling quick-error v1.2.3
+   Compiling bit-vec v0.10.2
+   Compiling fnv v1.0.7
+   Compiling unarray v0.1.4
+   Compiling core_detect v1.0.0
+   Compiling rand_xorshift v0.5.0
+   Compiling chacha20 v0.10.2
+   Compiling bit-set v0.11.1
+   Compiling uuid v1.30.0
+   Compiling rand v0.10.5
+   Compiling cutile-ir v0.6.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling tempfile v3.27.0
+   Compiling rusty-fork v0.3.1
+   Compiling proptest v1.12.0
+   Compiling cutile-compiler v0.6.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling cutile v0.6.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling dashi-kernels v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-kernels)
+   Compiling dashi-data v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-data)
+    Finished `release` profile [optimized] target(s) in 33.09s
+   Compiling dashi-kernels v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-kernels)
+    Finished `release` profile [optimized] target(s) in 2.81s
+   Compiling dashi-kernels v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-kernels)
+    Finished `release` profile [optimized] target(s) in 2.95s

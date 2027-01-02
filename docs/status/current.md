@@ -1,5 +1,72 @@
 # dashi status — current
 
+Last updated: 2027-01-02 midday (dashi #5 **THE STANDING AUDIT RESIDUE
+CLOSED — both rungs landed and gated: the CI vacuity arm (test + fmt +
+TLC live and green on main) and the cross-repo path-dep tail → git
+refs (the five manifest sites flip; the deny.yml three-checkout
+deviation RETIRED).** THE FLIP (`98f0c16`): cutile/cuda-core →
+workspace-level git deps pinned to the fork tag **v2027.01-ww1**
+(1845af942) — NOT the issue's named v2026.12-capture: that is
+tempura's pin (c47e0ce15); dashi's standing GPU records sit ONE LEVER
+AHEAD at v2027.01-ww1 (the #4 toolchain round's one-worker-warp
+compiler default — the tag annotation names dashi; the local sibling
+content was identical), so the older tag would revert a landed lever
+of the active GPU line — the deviation recorded on the issue.
+tempura-engine → git dep pinned to **REV 2de320d7** (tempura#55's
+merge: the validated serve-oracle surface af5e32c8 + the git-dep
+conversion that makes the subtree bare-checkout-resolvable; NO
+tempura tag covers the engine surface and dashi may not create tags
+there — the pinning-convention call per the org #10 audit's §3
+tension: tag pins where tags exist, rev-pin recorded where they do
+not; moves to a tag when tempura grows one). The lock diff: **+13
+source lines ONLY** (9 cuda-oxide packages at v2027.01-ww1#1845af94,
+4 tempura packages at the rev) — zero version/edge changes; tp-ring
+single-sources at v0.2.1 through the serve-oracle subtree too (org #9
+wave 3's recorded split self-heals). THE GATES (the ee8df0a round
+class — dep-wiring, gate-neutral by construction and by proof):
+workspace **249/0 pre- and post-flip (laptop, identical)**;
+serve-oracle build green at the pinned rev (API compat through
+2de320d7); cargo-deny default tree advisories/bans/licenses/sources
+ok; **cargo metadata green on a BARE clone** (no siblings, full
+battery 249/0 there too); and the a772 close (gx10-a772,
+bundle-staged with NO tempura/cuda-oxide sibling — cargo fetched the
+fork tag itself, the tempura#55 A/B pattern at dashi's scale): the
+release build through the git tag (`cuda-core v0.5.0
+(github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)`), the
+batteries **252/0 cutile + 249/0 default across 19 suites each (both
+EXACT)**, the probe batteries ternary 203/0 + siluglu 39/0 + MG 52/0
+with G15 `0xfe52abfe70006a34` / G16 `0xb939a5d2dc06f19b` / G20
+`0x26606e4682d92640` EXACT, the host-class fingerprint
+`0x4558c3d239152736` PASS, and **THE RESUME-TAIL BYTE-GATE FULL
+MATCH** — resume-1500/2000 + step-1500/2000 + chronology.dshl shas +
+all 5 CSV rows + every manifest identity line ==
+`results/siluglu-tip-anchor-shas.txt` BYTE-IDENTICALLY (both
+full-file diffs EMPTY — even the provenance lines aligned; wall 1m38s
+@ 10.2 steps/s, final 0.156522/0.9800/4.173938/0.4023 == the anchor
+exactly). Receipts `results/gitdep-flip-a772/` (driver + provenance +
+the full battery/probe/resume logs); a772 drained post-collection.
+THE CI (`dd56299` + `0425751` + `6665be1`): **ci.yml** —
+`cargo test --workspace` (default features; **249/0 across 19
+ok-lines on a real GitHub runner**, run 53293491482) + `cargo fmt
+--check` (the .githooks' own scoped -p list, 13 s) on every push/PR —
+dashi's FIRST runner-run test CI; **tlc.yml** — the reviewed diff
+VERBATIM (org #5 issuecomment-8075934494, waiting since 2026-12-25):
+run 53293492369 `Checked 5 specs, 0 failures`, DpStep 314,129/179,041
+EXACTLY the recorded manual results; **deny.yml** — the three-checkout
+deviation RETIRED for the turnkey shared call (smgglrs-ai/.github
+cargo-deny.yml@v6, `config: deny.toml`, default-feature scope
+preserved): run 53293492318 advisories/bans/licenses/sources ok
+through the container's own git fetches. Sequencing note (recorded
+honestly): the flip landed BEFORE the CI jobs — `cargo metadata`
+hard-fails on a bare checkout while the path deps stand, so rung 2's
+flip is rung 1's precondition; a test/fmt CI landed first would have
+been a guaranteed-red first run. The sibling-checkout requirement is
+DEAD on every host (AGENTS.md + .githooks + deny.toml wording updated
+in the flip commit). Relay note: sshfs missing on both hosts — the
+bundle+anchor relayed via plain scp over ssh (small files, no NFS
+involved). Board: smgglrs-ai/dashi#5 (rung-1 comment 8306275925 + the
+close).)
+
 Last updated: 2027-01-02 early morning (dashi #4 **M1c — THE REMAINING
 TINYMLM LEVERS LANDED: the CE head's identity-neutral sites + the
 mixer packing + the residual-join drop, ALL GATES GREEN, THE ANCHOR

@@ -1,0 +1,28 @@
+[2027-01-02 12:54:42] === dashi #5 git-dep A/B + byte-gates start: host gx10-a772.local ===
+[2027-01-02 12:54:43] staged dashi at 6665be1 (bundle clone; NO tempura/cuda-oxide siblings staged)
+[2027-01-02 12:54:43] stage 0: staging is BARE (no siblings) — the flip's own precondition
+[2027-01-02 12:54:43] stage 0: anchor 13/13 sha-verified pre-run
+[2027-01-02 12:54:43] stage 1: release build --features cutile (cargo resolves cuda-oxide from the TAG)
+[2027-01-02 12:55:37] stage 1: build green; git-dep evidence:    Compiling cuda-core v0.5.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+[2027-01-02 12:55:37] stage 1: binary sha256 2a6162e28a3c7bb4
+[2027-01-02 12:55:37] stage 2: cargo test --workspace --features cutile
+[2027-01-02 12:57:17] stage 2: cutile battery 252/0 across 19 suites
+[2027-01-02 12:57:45] stage 2: default battery 249/0 across 19 suites
+[2027-01-02 12:57:45] stage 3: probe batteries (each standalone, release)
+[2027-01-02 13:00:06] stage 3: ternary_gpu_probe PASS (194 gate lines)
+[2027-01-02 13:00:12] stage 3: siluglu_gpu_probe PASS (39 gate lines)
+[2027-01-02 13:00:37] stage 3: mlgru_gpu_probe PASS (52 gate lines)
+[2027-01-02 13:00:37] stage 3: fingerprint exact: G15 lm_head gpu-output fingerprint: 0xfe52abfe70006a34
+[2027-01-02 13:00:37] stage 3: fingerprint exact: G16 silu-glu gpu-output fingerprint: 0xb939a5d2dc06f19b
+[2027-01-02 13:00:37] stage 3: fingerprint exact: G20 mg-class 0x26606e4682d92640
+[2027-01-02 13:00:37] stage 4: fingerprint gate PASS (0x4558c3d239152736)
+[2027-01-02 13:00:37] stage 5: resume-tail run starting (resume-1000 -> 2000, offload ACTIVE expected)
+[2027-01-02 13:02:16] stage 5: run complete — wall: 0h01m38s (10.2 steps/s), final @ step 2000: train_loss=0.156522 train_acc=0.9800 val_loss=4.173938 val_acc=0.4023
+[2027-01-02 13:02:16] stage 5: MATCH resume-1500.dshk (1a4486aace09d1437cba13a0270a1a47fcdf6214a40582394b50710b4d1c3bdc)
+[2027-01-02 13:02:16] stage 5: MATCH resume-2000.dshk (e692a1f3b2daa0d6b783541e64514da25d0c2f700bfdeb32f5d679c119c34e55)
+[2027-01-02 13:02:16] stage 5: MATCH step-1500.dshk (e4f21a2db8007fe5e490bea72a74832d6a941a0df1c9f45ff15e0edc50477d06)
+[2027-01-02 13:02:16] stage 5: MATCH step-2000.dshk (bceef94f97860449f9dc000efbaa458cfb348ab0ee9250a9d5d13c4e6a452dfe)
+[2027-01-02 13:02:16] stage 5: MATCH chronology.dshl (a56050ec52c32116d2c02393a400f6b3ad6c6353d0a0cef214e73a48da09c012)
+[2027-01-02 13:02:16] stage 5: MATCH CSV data rows (5 rows, byte-identical)
+[2027-01-02 13:02:16] stage 5: MATCH manifest identity lines (tag/resume_from/fingerprint/kind/config/dataset_hash/config_hash/parent_*/delta)
+[2027-01-02 13:02:16] === DASHI5 A772 CLOSE COMPLETE ===

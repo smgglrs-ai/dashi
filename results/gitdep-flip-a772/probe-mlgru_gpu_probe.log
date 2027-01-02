@@ -1,0 +1,63 @@
+== dashi #4 M1a: the MLGRU t-scan gate battery ==
+MG1 mlgru fwd T=4 d=128 seqs=64 W=8 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=64 W=8 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=64 W=16 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=64 W=16 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=64 W=32 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=64 W=32 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=64 W=8 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=64 W=8 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=64 W=16 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=64 W=16 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=64 W=32 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=64 W=32 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=1 W=8 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=1 W=8 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=1 W=16 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=1 W=16 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=1 W=32 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=1 W=32 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=1 W=8 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=1 W=8 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=1 W=16 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=1 W=16 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=4 d=128 seqs=1 W=32 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=4 d=128 seqs=1 W=32 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=64 d=128 seqs=4 W=8 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=64 d=128 seqs=4 W=8 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=64 d=128 seqs=4 W=16 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=64 d=128 seqs=4 W=16 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=64 d=128 seqs=4 W=32 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=64 d=128 seqs=4 W=32 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=64 d=128 seqs=4 W=8 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=64 d=128 seqs=4 W=8 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=64 d=128 seqs=4 W=16 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=64 d=128 seqs=4 W=16 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=64 d=128 seqs=4 W=32 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=64 d=128 seqs=4 W=32 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=1 d=8 seqs=1 W=8 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=1 d=8 seqs=1 W=8 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=1 d=8 seqs=1 W=8 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=1 d=8 seqs=1 W=8 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=5 d=48 seqs=3 W=8 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=5 d=48 seqs=3 W=8 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=5 d=48 seqs=3 W=16 draw=realistic: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=5 d=48 seqs=3 W=16 draw=realistic: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=5 d=48 seqs=3 W=8 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=5 d=48 seqs=3 W=8 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG1 mlgru fwd T=5 d=48 seqs=3 W=16 draw=stress: mismatches_vs_companion=0+0 mismatches_launch2=0+0 max_delta=0.000e0/0.000e0 PASS
+MG2 mlgru bwd T=5 d=48 seqs=3 W=16 draw=stress: mismatches_vs_companion=0+0+0 mismatches_launch2=0+0+0 max_delta=0.000e0/0.000e0/0.000e0 PASS
+MG3 mlgru fault injection: perturbed_a_f mismatches=4 TRIPPED
+MG4 mlgru fd/band T=4 d=8: fd_formula=PASS f32_band=PASS gpu_eq_companion=PASS PASS
+MG5 mlgru libm-seam: mismatches_vs_libm=32339+31730/32768 max_delta=2.146e-5/2.301e-5 — the identity seam is REAL (the declared boundary)
+MG6 mlgru batched_vs_perseq: mismatches=0+0+0+0+0 PASS
+MG mlgru verdict: PASS
+G20 mlgru gpu-output fingerprint: 0x26606e4682d92640
+== M1a mixer-window bench ==
+BENCH-a cpu companion window (per-seq, 64 seqs fwd+bwd): 1.298 ms/window
+BENCH-b gpu batched window (1+1 launches, launch+sync wall): 0.030 ms/window
+BENCH-c gpu per-seq window (the M1a wiring form: xfers+launches+syncs): 13.628 ms/window
+BENCH-d scan profile T=4 (seqs=64, 32768 elems, batched fwd launch+sync): 0.013 ms
+BENCH-d scan profile T=64 (seqs=4, 32768 elems, batched fwd launch+sync): 0.046 ms
+== verdict: 0 failure(s) ==
+ALL MG GATES PASS

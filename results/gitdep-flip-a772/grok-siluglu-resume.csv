@@ -1,0 +1,8 @@
+# dashi grokking pilot chronology
+# config: p=97 train_frac=0.4 split_seed=0x5eed5411 batch_seed=0xba7ce5 model_seed=0x900d5eed B=64 steps=2000 eval_every=250 ckpt_every=500 eval_train=2000 eval_val=3000 d_model=128 n_heads=4 n_layers=2 d_ff=512 lr=0.001 beta1=0.9 beta2=0.999 eps=0.00000001 wd=0.1 model=tiny-ternary resume_every=500
+# host: gx10-a772.local aarch64 | glibc: ldd (GNU libc) 2.39 | rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+step,train_loss,train_acc,val_loss,val_acc
+1250,0.463736,0.925000,3.917954,0.363333
+1500,0.265678,0.963000,3.961489,0.394667
+1750,0.181285,0.982000,4.106785,0.403000
+2000,0.156522,0.980000,4.173938,0.402333

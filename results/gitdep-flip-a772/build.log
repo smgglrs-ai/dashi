@@ -1,0 +1,148 @@
+    Updating git repository `https://github.com/smgglrs-ai/cuda-oxide`
+    Updating git repository `https://github.com/smgglrs-ai/tempura`
+    Updating git submodule `https://github.com/aaranxu/adidoks.git`
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.192
+   Compiling memchr v2.8.4
+   Compiling cfg-if v1.0.5
+   Compiling glob v0.3.4
+   Compiling prettyplease v0.2.37
+   Compiling version_check v0.9.5
+   Compiling either v1.19.0
+   Compiling crc32fast v1.5.6
+   Compiling zerocopy v0.8.66
+   Compiling regex-syntax v0.8.12
+   Compiling minimal-lexical v0.2.1
+   Compiling bindgen v0.72.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling log v0.4.35
+   Compiling shlex v1.3.0
+   Compiling libloading v0.8.9
+   Compiling rustc-hash v2.1.5
+   Compiling object v0.39.1
+   Compiling bitflags v2.13.2
+   Compiling object v0.36.7
+   Compiling cc v1.16.0
+   Compiling parking_lot_core v0.9.12
+   Compiling crossbeam-utils v0.8.23
+   Compiling thiserror v1.0.69
+   Compiling anyhow v1.0.105
+   Compiling itertools v0.13.0
+   Compiling getrandom v0.4.4
+   Compiling cuda-core v0.5.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling clang-sys v1.9.1
+   Compiling linkme v0.3.40
+   Compiling futures-core v0.3.34
+   Compiling typenum v1.20.1
+   Compiling generic-array v0.14.7
+   Compiling foldhash v0.1.5
+   Compiling futures-sink v0.3.34
+   Compiling linkme-impl v0.3.40
+   Compiling aho-corasick v1.1.5
+   Compiling nom v7.1.3
+   Compiling hashbrown v0.15.5
+   Compiling futures-channel v0.3.34
+   Compiling slab v0.4.12
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-task v0.3.34
+   Compiling futures-io v0.3.34
+   Compiling indexmap v2.15.0
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling smallvec v1.16.7
+   Compiling cutile-compiler v0.6.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling block-buffer v0.10.4
+   Compiling regex-automata v0.4.19
+   Compiling crypto-common v0.1.7
+   Compiling cuda-repr v0.5.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling once_cell v1.21.4
+   Compiling serde_core v1.0.230
+   Compiling cexpr v0.6.0
+   Compiling hashbrown v0.14.5
+   Compiling digest v0.10.7
+   Compiling stacker v0.1.25
+   Compiling uuid v1.30.0
+   Compiling cpufeatures v0.2.17
+   Compiling zmij v1.0.23
+   Compiling dashmap v6.2.1
+   Compiling autocfg v1.5.2
+   Compiling sha2 v0.10.9
+   Compiling serde v1.0.230
+   Compiling unicode-segmentation v1.14.0
+   Compiling num-traits v0.2.19
+   Compiling serde_json v1.0.157
+   Compiling itertools v0.14.0
+   Compiling itoa v1.0.19
+   Compiling dashi-kernel-api v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-kernel-api)
+   Compiling ar_archive_writer v0.5.5
+   Compiling convert_case v0.8.0
+   Compiling tp-ring v0.2.0 (https://github.com/smgglrs-ai/collectives?tag=v0.2.1#abb68705)
+   Compiling dashi-opt v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-opt)
+   Compiling regex v1.13.2
+   Compiling psm v0.1.32
+   Compiling dashi-train v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-train)
+   Compiling bytemuck_derive v1.12.1
+   Compiling futures-macro v0.3.34
+   Compiling oxide-artifacts v0.2.1
+   Compiling serde_derive v1.0.230
+   Compiling futures-util v0.3.34
+   Compiling zerocopy-derive v0.8.66
+   Compiling thiserror-impl v1.0.69
+   Compiling cuda-core-derive v0.5.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling bytemuck v1.25.2
+   Compiling futures-executor v0.3.34
+   Compiling futures v0.3.34
+   Compiling cuda-bindings v0.5.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling half v2.7.1
+   Compiling cutile-ir v0.6.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling cuda-async v0.5.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling cutile-macro v0.6.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling cutile v0.6.0 (https://github.com/smgglrs-ai/cuda-oxide?tag=v2027.01-ww1#1845af94)
+   Compiling dashi-kernels v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-kernels)
+   Compiling dashi-data v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-data)
+   Compiling dashi-model v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-model)
+warning: variable does not need to be mutable
+    --> dashi-model/src/tinymlm_gpu.rs:1265:13
+     |
+1265 |     let mut gpu = match GPU.get() {
+     |         ----^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `bm`
+    --> dashi-model/src/tinymlm_gpu.rs:2083:9
+     |
+2083 |     let bm = rows * d;
+     |         ^^ help: if this is intentional, prefix it with an underscore: `_bm`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `bm`
+    --> dashi-model/src/tinymlm_gpu.rs:2186:9
+     |
+2186 |     let bm = rows * d;
+     |         ^^ help: if this is intentional, prefix it with an underscore: `_bm`
+
+warning: field `dqv_pin` is never read
+   --> dashi-model/src/tiny/gpu_offload.rs:235:5
+    |
+110 | pub struct GpuOffload {
+    |            ---------- field in this struct
+...
+235 |     dqv_pin: PinnedHostBuffer<f32>,
+    |     ^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling dashi-exp v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-exp)
+warning: `dashi-model` (lib) generated 4 warnings (run `cargo fix --lib -p dashi-model` to apply 3 suggestions)
+    Finished `release` profile [optimized] target(s) in 53.62s

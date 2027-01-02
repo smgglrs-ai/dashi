@@ -1,0 +1,376 @@
+   Compiling dashi-kernels v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-kernels)
+   Compiling once_cell v1.21.4
+   Compiling num-traits v0.2.19
+   Compiling tempfile v3.27.0
+   Compiling dashi-data v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-data)
+   Compiling rusty-fork v0.3.1
+   Compiling dashi-model v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-model)
+   Compiling dashi-opt v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-opt)
+   Compiling dashi-train v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-train)
+   Compiling proptest v1.12.0
+   Compiling dashi-exp v0.1.0 (/home/fdupont/dashi5-gitdep-a772/smgglrs-ai/dashi/dashi-exp)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.11s
+     Running unittests src/lib.rs (target/debug/build/dashi-data/1c50e3e48db7511a/out/dashi_data-1c50e3e48db7511a)
+
+running 15 tests
+test corpus::tests::seek_moves_the_cursor_purely ... ok
+test corpus::tests::stride_advances_and_wraps_deterministically ... ok
+test tests::assignment_is_deterministic_and_world_one_owns_everything ... ok
+test tests::shards_preserve_corpus_order ... ok
+test fingerprint::tests::fnv1a64_known_vectors_and_input_sensitivity ... ok
+test corpus::tests::window_stream_wraps_at_epoch_boundaries ... ok
+test fingerprint::tests::fingerprint_is_deterministic_on_this_host ... ok
+test corpus::tests::from_docs_concatenates_with_separator_between_neighbors ... ok
+test corpus::tests::batch_at_is_pure_in_the_index ... ok
+test fingerprint::tests::fingerprint_battery_is_seed_pure ... ok
+test tests::splitmix64_known_vector ... ok
+test corpus::tests::batch_input_target_alignment ... ok
+test corpus::tests::invalid_configurations_error_not_panic ... ok
+test corpus::tests::error_messages_are_actionable ... ok
+test tests::shards_partition_the_corpus_for_every_world_layout ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/dashi-exp/0e0cb834b95e5f6b/out/dashi_exp-0e0cb834b95e5f6b)
+
+running 77 tests
+test branch::tests::model_kind_reads_the_optional_field ... ok
+test curv::tests::parse_rejects_garbage_and_orders ... ok
+test branch::tests::delta_reports_changed_fields_and_excludes_steps ... ok
+test curv::tests::curvature_finds_the_peak_and_slopes ... ok
+test curv::tests::aligned_join_matches_on_relative_steps ... ok
+test fourier::tests::dft_dc_bin_is_the_sum ... ok
+test fourier::tests::ablated_reconstruction_is_the_projection_complement ... ok
+test fourier::tests::best_k_exclusion_skips_the_target_and_keeps_k ... ok
+test fourier::tests::full_reconstruction_round_trips_within_f32_tolerance ... ok
+test fourier::tests::restricted_ce_and_argmax_match_reference_semantics ... ok
+test fourier::tests::control_bin_is_deterministic_mid_power_and_excluded ... ok
+test gguf_export::tests::f16_conversion_vectors ... ok
+test fourier::tests::ablation_hand_check_on_pure_frequencies ... ok
+test fourier::tests::parseval_identity_holds_in_f32 ... ok
+test fourier::tests::dft_pure_frequency_lands_in_one_bin_pair ... ok
+test fourier::tests::ablation_zeroed_bin_equals_keep_set_exclusion_bitwise ... ok
+test grokking::tests::analyze_detects_the_signature_and_its_absence ... ok
+test gguf_export::tests::tq2_0_packer_matches_the_stride_geometry ... ok
+test gguf_export::tests::export_refuses_the_f32_model ... ok
+test grokking::tests::batches_are_train_only_deterministic_and_step_pure ... ok
+test grokking::tests::default_schedule_one_line_is_unchanged_and_scheduled_arms_record_theirs ... ok
+test gguf_export::tests::mlm_arch_key_never_falls_through ... ok
+test gguf_export::tests::mlm_initial_state_is_explicit_zeros ... ok
+test gguf_export::tests::mlm_no_positional_machinery_in_the_kv_set ... ok
+test gguf_export::tests::mlm_f32_flavor_is_the_dequantized_stage1_payload ... ok
+test gguf_export::tests::gguf_layout_round_trips_through_a_minimal_reader ... ok
+test gguf_export::tests::mlm_export_is_byte_deterministic ... ok
+test grokking::tests::large_batch_is_pure_and_prefixed_by_the_default_batch ... ok
+test gguf_export::tests::mlm_tensor_inventory_round_trips_both_flavors ... ok
+test grokking::tests::encoding_roundtrip ... ok
+test grokking::tests::split_membership_is_a_pure_function_of_pair_and_seed ... ok
+test grokking::tests::split_partitions_all_pairs_disjoint_and_complete ... ok
+test grokking::tests::subsample_is_deterministic_and_within_bounds ... ok
+test grokking::tests::eval_at_init_is_chance_level ... ok
+test grokking::tests::provenance_line_carries_host_glibc_and_rustc ... ok
+test grokking::tests::default_model_one_line_has_no_model_field ... ok
+test gguf_export::tests::tq2_0_row_grain_at_the_d256_arm_shape ... ok
+test inspect::tests::carry_partition_matches_the_classifier ... ok
+test inspect::tests::crossing_finder_brackets_intervals ... ok
+test fourier::tests::ablation_plan_runs_and_is_bit_deterministic ... ok
+test branch::tests::provenance_load_cites_a_real_parent_run ... ok
+test grokking::tests::constant_lr_small_task_loss_bits_are_pinned ... ok
+test inspect::tests::probes_are_pure_val_only_disjoint_and_correctly_classified ... ok
+test inspect::tests::stream_checkpoint_roundtrip_rejects_corruption ... ok
+test branch::tests::provenance_load_accepts_a_tiny_ternary_parent ... ok
+test gguf_export::tests::mlm_tq2_0_row_grain_at_the_d256_shape ... ok
+test svd::tests::cum_shares_and_eff_rank_edge_cases ... ok
+test svd::tests::direction_fourier_shares_detect_a_known_frequency ... ok
+test svd::tests::grok_tern_plan_pins_the_ternary_window ... ok
+test svd::tests::jacobi_matches_analytic_2x2 ... ok
+test svd::tests::jacobi_recovers_known_rank ... ok
+test grokking::tests::csv_parse_roundtrips_and_rejects_garbage ... ok
+test svd::tests::jacobi_top_sigma_matches_power_iteration ... ok
+test svd::tests::transpose_gram_eigenvalues_agree_on_both_sides ... ok
+test wnorm::tests::real_streams_load_and_stats_hold ... ok
+test wnorm::tests::step_spec_parses_ranges_and_lists ... ok
+test wnorm::tests::tensor_stats_pin_the_ternarize_doc_vector ... ok
+test grokking::tests::run_writes_the_v2_store_and_it_roundtrips ... ok
+test grokking::tests::run_learns_small_task_and_is_bit_deterministic ... ok
+test grokking::tests::tiny_ternary_trajectory_differs_from_f32 ... ok
+test fourier::tests::full_plan_runs_and_is_bit_deterministic ... ok
+test grokking::tests::tiny_ternary_learns_small_task_and_is_bit_deterministic ... ok
+test inspect::tests::stream_loader_dispatches_v2_and_bin_streams ... ok
+test grokking::tests::tinymlm_learns_small_task_and_is_bit_deterministic ... ok
+test grokking::tests::v2_capture_leaves_the_csv_and_trajectory_bits_untouched ... ok
+test grokking::tests::scheduled_run_is_bit_deterministic_and_differs_from_constant ... ok
+test grokking::tests::loss_scale_is_inverse_batch_size ... ok
+test wnorm::tests::wnorm_runs_on_both_model_paths_and_is_bit_deterministic ... ok
+test svd::tests::svd_plan_runs_and_is_bit_deterministic ... ok
+test inspect::tests::probe_draw_survives_a_tiny_prime ... ok
+test inspect::tests::full_plan_runs_and_is_bit_deterministic ... ok
+test grokking::tests::in_process_resume_is_bit_identical_to_uninterrupted ... ok
+test grokking::tests::branch_diverges_from_the_parent_and_cites_it ... ok
+test fourier::tests::analyze_checkpoint_is_well_formed ... ok
+test fourier::tests::aligned_wave_offset_histogram_matches_the_inspection_harness ... ok
+test inspect::tests::offset_histogram_and_top_offsets_are_well_formed ... ok
+test inspect::tests::sum_profile_is_complete_and_deterministic ... ok
+
+test result: ok. 77 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.23s
+
+     Running unittests src/main.rs (target/debug/build/dashi-exp/3618254e965e3e21/out/dashi_exp-3618254e965e3e21)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/branch_demo.rs (target/debug/build/dashi-exp/c4bb8d74bcb73056/out/branch_demo-c4bb8d74bcb73056)
+
+running 1 test
+test branch_demo_the_first_step_n_branch_experiment ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.84s
+
+     Running tests/fossil_load.rs (target/debug/build/dashi-exp/566824b7f02a523a/out/fossil_load-566824b7f02a523a)
+
+running 1 test
+test the_recorded_bin_fossil_stream_still_loads ... ignored, reads the main checkout's git-ignored fossil stream; set DASHI_FOSSIL_DIR
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/dashi-kernel-api/7fcb11a0fa4b431d/out/dashi_kernel_api-7fcb11a0fa4b431d)
+
+running 1 test
+test tests::traits_compose ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/dashi-kernels/9362ec422ee236b1/out/dashi_kernels-9362ec422ee236b1)
+
+running 65 tests
+test attention::tests::t2_d1_asymmetric_matches_f64_hand_eval ... ok
+test attention::tests::shape_mismatches_panic ... ok
+test attention::tests::backward_t1_softmax_of_one_has_zero_score_gradient ... ok
+test attention::tests::t1_forward_is_v0_exactly ... ok
+test attention::tests::forward_and_backward_are_deterministic ... ok
+test embedding::tests::backward_scatters_and_zeroes_untouched_tokens ... ok
+test embedding::tests::backward_shapes_must_match ... ok
+test embedding::tests::backward_accumulates_in_ascending_position_order ... ok
+test attention::tests::t2_d1_hand_computed ... ok
+test attention::tests::multi_head_t1_degenerates_per_head ... ok
+test embedding::tests::forward_copies_rows ... ok
+test glu::tests::known_value ... ok
+test glu::tests::zero_gate_zeroes_output_regardless_of_up ... ok
+test embedding::tests::forward_id_out_of_vocab_panics ... ok
+test glu::tests::backward_zero_gate_kills_both_gradients ... ok
+test linear::tests::backward_identity_weight ... ok
+test linear::tests::backward_resizes_preallocated_outputs ... ok
+test glu::tests::shapes_must_match ... ok
+test linear::tests::free_kernel_shapes_must_match ... ok
+test linear::tests::free_kernel_roundtrip_against_matmul ... ok
+test linear::tests::param_count_is_mk ... ok
+test loss::tests::target_out_of_range_panics ... ok
+test linear::tests::identity_matrix_copies_x ... ok
+test loss::tests::backward_shapes_must_match ... ok
+test linear::tests::known_product ... ok
+test loss::tests::d_loss_scales_the_gradient ... ok
+test loss::tests::confident_correct_prediction_has_near_zero_loss ... ok
+test loss::tests::two_logit_known_values ... ok
+test loss::tests::uniform_logits_backward_sums_to_zero ... ok
+test loss::tests::uniform_logits_loss_is_ln_n ... ok
+test linear::tests::trait_shape_errors_not_panics ... ok
+test matmul::tests::identity_matrix ... ok
+test matmul::tests::known_product ... ok
+test matmul::tests::backward_identity_matrices ... ok
+test matmul::tests::forward_backward_shapes_must_match ... ok
+test mlgru::tests::backward_forward_consistency_t1 ... ok
+test mlgru::tests::saturated_forget_gate_carries_state_and_forgets_input ... ok
+test mlgru::tests::forward_and_backward_deterministic ... ok
+test mlgru::tests::state_accumulates_when_forget_gate_open ... ok
+test mlgru::tests::shapes_must_match ... ok
+test mlgru::tests::t1_hand_computed ... ok
+test rmsnorm::tests::backward_constant_w_zero_when_x_is_zero ... ok
+test rmsnorm::tests::unit_norm_scaled_by_w ... ok
+test rmsnorm_block::tests::param_count_and_access ... ok
+test rmsnorm_block::tests::trait_backward_matches_free_kernel_bitexact ... ok
+test rmsnorm_block::tests::trait_forward_matches_free_kernel_bitexact ... ok
+test rmsnorm_block::tests::trait_shape_errors_not_panics ... ok
+test ternary::tests::accumulate_known_value ... ok
+test ternary::tests::accumulate_matches_dequantized_linear_up_to_factored_scale ... ok
+test ternary::tests::known_absmean_codes ... ok
+test ternary::tests::ste_weight_grad_is_the_outer_product ... ok
+test ternary::tests::transpose_is_the_exact_adjoint_of_accumulate ... ok
+test ternary::tests::shapes_must_match ... ok
+test ternary::tests::codes_always_ternary_and_zero_latent_stays_zero ... ok
+test embedding::proptests::backward_matches_finite_differences ... ok
+test linear::proptests::backward_matches_finite_differences ... ok
+test loss::proptests::backward_matches_finite_differences ... ok
+test ternary::proptests::transpose_matches_finite_differences ... ok
+test glu::proptests::backward_matches_finite_differences ... ok
+test matmul::proptests::backward_matches_finite_differences ... ok
+test attention::proptests::multi_head_matches_per_head_bits ... ok
+test rmsnorm_block::proptests::backward_matches_finite_differences ... ok
+test rmsnorm::proptests::backward_matches_finite_differences ... ok
+test mlgru::proptests::backward_matches_finite_differences ... ok
+test attention::proptests::backward_matches_finite_differences ... ok
+
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running unittests src/lib.rs (target/debug/build/dashi-model/1b65b9d52cb9856a/out/dashi_model-1b65b9d52cb9856a)
+
+running 68 tests
+test checkpoint::tests::schedule_decides_save_points_and_layout ... ok
+test chronology::tests::chronology_records_in_step_order ... ok
+test param_store::tests::init_deterministic_same_seed_bit_identical ... ok
+test param_store::tests::init_respects_scale_bounds ... ok
+test param_store::tests::init_draw_order_is_manifest_then_storage ... ok
+test param_store::tests::manifest_is_contiguous_and_ordered ... ok
+test tiny::tests::config_validation_panics ... ok
+test param_store::tests::duplicate_names_panic ... ok
+test param_store::tests::view_view_mut_roundtrip ... ok
+test param_store::tests::unknown_name_panics ... ok
+test checkpoint::tests::v1_fixture_decodes_unchanged ... ok
+test tiny::tests::attention_probs_rows_are_causal_and_sum_to_one ... ok
+test checkpoint::tests::v2_body_decodes_to_the_f32_path ... ok
+test manifest::tests::host_facts_are_gathered_once_and_stable ... ok
+test manifest::tests::resume_segment_manifest_roundtrips ... ok
+test tiny::tests::forward_shape_and_finiteness ... ok
+test manifest::tests::text_roundtrip_is_exact ... ok
+test manifest::tests::corrupt_manifests_fail_closed ... ok
+test manifest::tests::save_atomic_writes_loadable_files_and_leaves_no_tmp ... ok
+test manifest::tests::host_class_check_gates_on_fingerprint ... ok
+test tiny::tests::forward_probe_logits_bit_identical_to_forward ... ok
+test checkpoint::tests::sidecar_log_append_read_count_and_truncate ... ok
+test tiny::tests::loss_near_ln_vocab_at_init ... ok
+test tiny::tests::probe_residual_chain_is_consistent ... ok
+test tiny::tests::loss_per_position_matches_the_forward_logits_row_by_row ... ok
+test checkpoint::tests::v3_ternary_config_roundtrips ... ok
+test tinymlm::tests::config_validation_panics ... ok
+test tiny::tests::ternary_manifest_and_param_count ... ok
+test tiny::tests::loss_per_position_shape_and_agreement_with_loss ... ok
+test checkpoint::tests::truncated_and_corrupt_files_error_not_panic ... ok
+test tiny::tests::from_params_rebuilds_the_model_bit_exactly ... ok
+test tiny::tests::backward_gradient_magnitudes_nonzero_across_block_types ... ok
+test tiny::tests::ternary_from_params_rebuilds_the_model_bit_exactly ... ok
+test tiny::tests::ternary_backward_gradient_magnitudes_nonzero_across_param_types ... ok
+test tinymlm::tests::forward_shape_and_finiteness ... ok
+test train::tests::capture_rejects_bad_configuration_with_errors_not_panics ... ok
+test tinymlm::tests::backward_gradient_magnitudes_nonzero_across_param_types ... ok
+test tinymlm::tests::loss_near_ln_vocab_at_init ... ok
+test tinymlm::tests::from_params_rebuilds_the_model_bit_exactly ... ok
+test tiny::tests::ternary_capture_entry_matches_loss_and_backward_bit_exactly ... ok
+test tiny::tests::capture_entry_matches_loss_and_backward_bit_exactly ... ok
+test tiny::tests::forward_and_backward_deterministic ... ok
+test checkpoint::tests::v2_roundtrip_is_bit_exact_model_only_and_resume_grade ... ok
+test train::tests::schedule_line_roundtrips_all_kinds ... ok
+test checkpoint::tests::load_resume_rebuilds_model_and_state_and_rejects_bad_files ... ok
+test tiny::tests::ternary_loss_and_backward_bit_stable_across_calls ... ok
+test tinymlm::tests::loss_and_backward_bit_stable_across_calls ... ok
+test tinymlm::tests::forward_and_backward_deterministic ... ok
+test tiny::tests::ternary_forward_finite_and_backward_deterministic ... ok
+test train::tests::train_step_matches_direct_adamw ... ok
+test tiny::tests::end_to_end_gradient_check_f32_central_fd ... ok
+test tinymlm::tests::end_to_end_gradient_check_f32_central_fd_non_ternary ... ok
+test train::tests::captured_checkpoints_reference_the_sidecar_range ... ok
+test tiny::tests::ternary_end_to_end_gradient_check_f32_central_fd_non_latent ... ok
+test train::tests::resume_rejects_a_log_shorter_than_the_resume_point ... ok
+test train::tests::in_process_resume_is_bit_identical_to_uninterrupted ... ok
+test train::tests::in_process_scheduled_resume_is_bit_identical_to_uninterrupted ... ok
+test train::tests::scheduled_capture_differs_from_constant_and_records_the_schedule ... ok
+test train::tests::resume_truncates_a_crashed_tail_bit_identically ... ok
+test train::tests::train_with_capture_two_runs_bit_identical_chronology_and_files ... ok
+test train::tests::constant_lr_smoke_loss_bits_are_pinned ... ok
+test tinymlm::tests::training_smoke_loss_drops ... ok
+test tiny::tests::ternary_training_bit_deterministic_every_step ... ok
+test tiny::tests::ternary_training_smoke_loss_drops ... ok
+test tinymlm::tests::training_bit_deterministic_every_step ... ok
+test train::tests::training_smoke_loss_drops_below_sixty_percent ... ok
+test train::tests::full_training_bit_deterministic_every_step ... ok
+test train::tests::train_with_capture_matches_plain_train_bit_for_bit ... ok
+
+test result: ok. 68 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.99s
+
+     Running unittests src/bin/resume-child.rs (target/debug/build/dashi-model/2e67cb7744c6a60c/out/resume_child-2e67cb7744c6a60c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/resume_gate.rs (target/debug/build/dashi-model/d565be5b7512f1dd/out/resume_gate-d565be5b7512f1dd)
+
+running 4 tests
+test fresh_process_resume_is_bit_identical_to_uninterrupted ... ok
+test fresh_process_resume_after_a_crashed_tail_is_bit_identical ... ok
+test fresh_process_scheduled_resume_is_bit_identical_to_uninterrupted ... ok
+test fresh_process_ternary_resume_is_bit_identical_to_uninterrupted ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+
+     Running unittests src/lib.rs (target/debug/build/dashi-opt/d1f4584c386cb61d/out/dashi_opt-d1f4584c386cb61d)
+
+running 16 tests
+test schedule::tests::constant_is_the_stored_value_bits_and_all ... ok
+test schedule::tests::cosine_decay_midpoint_is_halfway_and_endpoint_clamps_exactly ... ok
+test tests::from_state_resume_is_bit_identical_to_uninterrupted ... ok
+test tests::bit_deterministic_across_runs ... ok
+test schedule::tests::halving_floor_prevents_the_denormal_drift ... ok
+test tests::from_state_with_schedule_resume_is_bit_identical_to_uninterrupted ... ok
+test tests::scheduled_run_is_bit_deterministic_across_runs ... ok
+test tests::bias_correction_first_step_is_signed_gradient ... ok
+test schedule::tests::lr_is_pure_in_the_step_count ... ok
+test schedule::tests::halving_factor_is_the_exact_power_of_two ... ok
+test tests::shape_mismatch_is_an_error_not_a_panic ... ok
+test schedule::tests::halving_steps_at_the_configured_boundary ... ok
+test schedule::tests::cosine_with_warmup_equals_total_steps_decays_from_the_boundary ... ok
+test schedule::tests::cosine_warmup_is_linear_from_zero_and_hits_lr0_at_the_boundary ... ok
+test tests::resume_with_a_different_schedule_is_not_bit_identical ... ok
+test tests::state_roundtrip_is_exact_bits ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/dashi-train/0f934a283d0118dd/out/dashi_train-0f934a283d0118dd)
+
+running 2 tests
+test tests::dp_step_single_rank_matches_direct_optimization ... ok
+test tests::dp_step_ring_bit_exact_vs_reference_and_across_ranks ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dashi_data
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dashi_exp
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dashi_kernel_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dashi_kernels
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dashi_model
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dashi_opt
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dashi_train
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
