@@ -1,0 +1,59 @@
+# dashi's test + format CI (dashi #5 rung 1 — the org #10 audit's R3
+# vacuity arm: dashi had ZERO test/fmt CI, so every "battery green"
+# claim was lab-local; a test that stops passing failed no CI run).
+#
+# Scope: the DEFAULT-feature tree — `cargo test --workspace` on an
+# ubuntu runner. The GPU arms (cutile) need the CUDA toolkit + the
+# GB10s' sm_121 hardware and stay LAB-BATTERY class under claims (the
+# standing discipline); the serve-oracle arm stays opt-in
+# (required-features skips the dashi-oracle bin). The git deps
+# (collectives, cuda-oxide, tempura) are public and fetch on the
+# runner — the bare-checkout resolve is the dashi #5 flip's own gate.
+#
+# The toolchain comes from rust-toolchain.toml (1.101.0) through the
+# runner's rustup shim — the same pin the .githooks pre-commit gate
+# enforces locally. fmt uses the SAME scoped -p list as the pre-commit
+# gate (NEVER --all: the seven members are the scope, never a dep
+# tree).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: cargo test --workspace (default features)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: cargo test --workspace
+        run: cargo test --workspace
+
+  fmt:
+    name: cargo fmt --check (the 7 members)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: cargo fmt --check
+        run: |
+          cargo fmt \
+            -p dashi-kernel-api -p dashi-kernels -p dashi-opt \
+            -p dashi-data -p dashi-train -p dashi-model -p dashi-exp \
+            -- --check
