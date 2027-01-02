@@ -965,7 +965,13 @@ GPU hosts (the GB10s, fishtank-class CUDA hosts) build and run
 `--features cutile`** — every dashi-exp entry (run, det-gate, resume)
 then auto-offloads the tiny-ternary batch step when a GPU is present,
 falling back to the CPU path verbatim otherwise; `--no-gpu-offload`
-forces the CPU arm. CPU-only hosts (the laptop) build default — the
+forces the CPU arm. **The tinymlm batched arm joined the default with
+the eval-path round's production flip (owner-ruled 2027-01-02 "flip to
+the best option"): `Auto` runs the batched train step AND the batched
+eval for tinymlm whenever a GPU is present** (silent CPU fallback —
+a host capability; the explicit `--gpu-offload` keeps its FAIL-CLOSED
+semantics for the anchor/det-gate arms). CPU-only hosts (the laptop)
+build default — the
 `cutile` feature needs the CUDA toolkit at build time and stays
 default-off there BY DESIGN. THE IDENTITY GRAMMAR (the wiring round,
 owner-ruled 2026-12-30 "Do all"): the OFFLOAD MODE remains a host

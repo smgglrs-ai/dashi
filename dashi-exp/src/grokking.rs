@@ -100,25 +100,34 @@ impl ModelKind {
 
 /// The production offload mode (dashi #4 rung 3.5, behind `cutile`).
 /// `Auto` — the production default on GPU hosts: offload the ternary
-/// class's batch step to the GPU whenever one is present at runtime,
-/// fall back to the CPU path otherwise. `Off` — `--no-gpu-offload`:
-/// force the CPU arm (the det-gate's explicit control). NOT recorded in
-/// the manifest's config line: the offload is bit-identical to the CPU
-/// path (det-gated ON-vs-OFF), so it is a host capability, not part of
-/// the experiment's numerical identity — recorded trajectories replay
-/// byte-identically either way.
+/// class's batch step AND (the production flip, owner-ruled 2027-01-02
+/// "flip to the best option") the tinymlm batched arm — train step
+/// AND eval path, one launch per site per layer per step — to the GPU
+/// whenever one is present at runtime, falling back to the CPU
+/// companion path otherwise (a HOST capability: the fallback is
+/// silent and bit-identical). `Off` — `--no-gpu-offload`: force the
+/// CPU arm (the det-gate's explicit control). NOT recorded in the
+/// manifest's config line: the offload is bit-identical to the CPU
+/// path (det-gated ON-vs-OFF across the train step AND the eval
+/// path, 8/64 steps + the 200-step anchor + the resume machinery),
+/// so it is a host capability, not part of the experiment's
+/// numerical identity — recorded trajectories replay byte-identically
+/// either way.
 #[cfg(feature = "cutile")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OffloadMode {
     Auto,
     Off,
-    /// `--gpu-offload` on the run path (the M1b round, dashi #4): force
-    /// the tinymlm BATCHED arm — the mixer bridge + the input side,
-    /// ONE launch per site per layer per step, the det-gate-proven
-    /// bit-identical GPU composition. `Auto` deliberately keeps the
-    /// companion arm for tinymlm (the production flip is the owner's
-    /// call — the class-1 record's next-decision); this variant is the
-    /// anchor's explicit ON-arm driver. For the ternary model it
+    /// `--gpu-offload` on the run path (the M1b round, dashi #4): the
+    /// tinymlm BATCHED arm's EXPLICIT driver — same composition `Auto`
+    /// runs since the production flip (the mixer bridge + the input
+    /// side + the FFN sites + the head + the batched eval, one launch
+    /// per site per layer per step, the det-gate-proven bit-identical
+    /// GPU composition), but FAILS CLOSED on any CUDA error instead of
+    /// falling back (an explicitly requested ON arm that silently fell
+    /// back to the companion path would be a VACUOUS PASS; the run's
+    /// closing anti-vacuity assert is the tripwire). The anchor's
+    /// ON-arm driver + the det-gate's arm C. For the ternary model it
     /// behaves as `Auto`.
     MlmBatched,
 }
@@ -739,22 +748,27 @@ fn build_offload(
     }
 }
 
-/// The M1b batched arm's constructor (dashi #4, behind `cutile`): with
-/// `--gpu-offload` on a tinymlm run, initialize the mixer GPU state
-/// (paying the JIT for BOTH launch forms + the input side's five
-/// kernel forms) and route the training step through
-/// [`dashi_model::tinymlm_gpu::batch_step`]. FAILS CLOSED on any CUDA
-/// error — an explicitly requested ON arm that silently fell back to
-/// the companion path is a VACUOUS PASS, and the run's closing
-/// anti-vacuity assert (run_loop) is the tripwire. The arm is
-/// bit-identical to the companion path (the det-gate's ON≡OFF
-/// bit-identity at 8 AND 64 steps), so the recorded trajectory is the
-/// companion's own — the M1b anchor rides this arm.
+/// The M1b batched arm's constructor (dashi #4, behind `cutile`): the
+/// tinymlm batched arm runs whenever a GPU is present at runtime —
+/// `Auto` (the production default since the owner's 2027-01-02 "flip
+/// to the best option" ruling; the four rounds' bit-identity evidence:
+/// the train step AND the eval path, 8/64 steps + the 200-step anchor
+/// + the resume machinery) and the explicit `--gpu-offload` driver
+/// alike. `--no-gpu-offload` keeps the CPU companion arm. The two
+/// drivers differ ONLY in the CUDA-failure semantics: the explicit
+/// arm FAILS CLOSED (an explicitly requested ON arm that silently
+/// fell back to the companion path is a VACUOUS PASS, and the run's
+/// closing anti-vacuity assert is the tripwire); `Auto` falls back to
+/// the CPU companion path silently — a host capability, never
+/// experiment identity. The arm is bit-identical to the companion
+/// path, so the recorded trajectory is the companion's own — the
+/// anchors ride either driver.
 #[cfg(feature = "cutile")]
 fn mlm_batched_arm(cfg: &GrokConfig) -> bool {
-    if cfg.gpu_offload != OffloadMode::MlmBatched || cfg.model != ModelKind::TinyMLM {
+    if cfg.gpu_offload == OffloadMode::Off || cfg.model != ModelKind::TinyMLM {
         return false;
     }
+    let explicit = cfg.gpu_offload == OffloadMode::MlmBatched;
     match dashi_model::tinymlm_gpu::init(
         SEQ_LEN,
         cfg.d_model,
@@ -764,20 +778,33 @@ fn mlm_batched_arm(cfg: &GrokConfig) -> bool {
         (cfg.p + 1) as usize,
     ) {
         Ok(()) => {
+            let driver = if explicit {
+                "--gpu-offload"
+            } else {
+                "Auto — the production default (the 2027-01-02 owner flip)"
+            };
             println!(
-                "run: tinymlm batched GPU arm ACTIVE (dashi #4 M1b+M1c: one launch per site \
-                 per layer per step — the mixer bridge + the input side + the FFN sites + the \
-                 head, bit-identical to CPU)"
+                "run: tinymlm batched GPU arm ACTIVE via {driver} (dashi #4: one launch per \
+                 site per layer per step, train step AND eval path — the mixer bridge + the \
+                 input side + the FFN sites + the head + the batched eval, bit-identical to \
+                 CPU)"
             );
             true
         }
-        Err(e) => {
+        Err(e) if explicit => {
             println!(
                 "run: tinymlm batched GPU arm UNAVAILABLE ({e}) — FAIL CLOSED (the \
                  --gpu-offload arm must not silently fall back; use --no-gpu-offload for the \
                  companion arm)"
             );
             std::process::exit(1);
+        }
+        Err(e) => {
+            println!(
+                "run: tinymlm batched GPU arm UNAVAILABLE ({e}) — CPU companion path (the \
+                 Auto default's host-capability fallback, bit-identical)"
+            );
+            false
         }
     }
 }
@@ -1559,8 +1586,17 @@ fn det_gate_gpu_mlm(cfg: &GrokConfig) -> bool {
         fnv1a64(&bytes)
     };
 
-    // arm A: the production entry
-    let a = run(cfg, &mut None);
+    // arm A: the production entry — the CPU mode EXPLICITLY (the
+    // 2027-01-02 production flip made `Auto` arm the tinymlm batched
+    // path on GPU hosts, which would initialize the mixer state here
+    // and break arm B's CPU-companion premise below;
+    // `--no-gpu-offload` IS the production CPU entry, so this is still
+    // the real `run` path, and the flipped Auto arm is gated by the
+    // anchor replay at the default flags — the same batch_step +
+    // eval_subsets composition arm C drives)
+    let mut cfg_a = cfg.clone();
+    cfg_a.gpu_offload = OffloadMode::Off;
+    let a = run(&cfg_a, &mut None);
 
     // arm B: the driver, mixer state NOT initialized (the CPU companion)
     let mut model_b = TinyMLM::new(cfg.tinymlm_config());

@@ -1940,6 +1940,7 @@ source = "git+https://github.com/smgglrs-ai/tempura?rev=2de320d72e575e5d41c86b81
 dependencies = [
  "rand 0.9.5",
  "serde",
+ "serde_json",
  "thiserror 2.0.24",
 ]
 
